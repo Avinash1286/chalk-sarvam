@@ -1,0 +1,163 @@
+"""The gateway must never expose a storage URL or a service credential."""
+
+import hashlib
+import json
+
+import httpx
+import pytest
+
+from chalk.control import Control, ControlError, sha
+from chalk.gateway import create_app
+
+API = "a" * 40
+ENV = {
+    "CHALK_API_TOKEN": API,
+    "CHALK_EXTRA_TOKENS": "b" * 40,
+    "CHALK_GATEWAY_SECRET": "g" * 40,
+    "CHALK_CONVEX_SITE": "https://control.invalid",
+    "CHALK_CONVEX_URL": "https://files.invalid",
+}
+AUTH = {"Authorization": f"Bearer {API}"}
+JOB = "/v1/jobs/123"
+MOVIE = b"0123456789abcdef"
+OWNER = hashlib.sha256(API.encode()).hexdigest()
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+async def studio(anyio_backend):
+    calls = []
+    row = dict(id="123", status="running", segments=[], totalSeconds=4)
+
+    def send(request):
+        path = request.url.path
+        calls.append(path)
+        if request.url.host == "files.invalid":
+            assert "authorization" not in request.headers
+            if path == "/upload":
+                assert request.headers["Digest"] == "sha-256=" + sha(request.content)
+                return httpx.Response(200, json={"storageId": "private-file"})
+            return httpx.Response(200, content=MOVIE)
+        assert request.headers["Authorization"] == "Bearer " + ENV["CHALK_GATEWAY_SECRET"]
+        body = json.loads(request.content)
+        if body.get("owner", OWNER) != OWNER:
+            return httpx.Response(404)
+        if path == "/internal/upload":
+            return httpx.Response(200, json={"url": "https://files.invalid/upload"})
+        if path == "/internal/create":
+            assert body["source"]["storageId"] == "private-file" and body["key"] == "once"
+            assert body["kind"] == "render"
+            return httpx.Response(200, json={"id": "123", "status": "queued"})
+        if path == "/internal/file":
+            if row["status"] == "cancelled":
+                return httpx.Response(404)
+            return httpx.Response(
+                200,
+                json=dict(url="https://files.invalid/private", size=len(MOVIE), sha256=sha(MOVIE)),
+            )
+        if path == "/internal/cancel":
+            row["status"] = "cancelled"
+        return httpx.Response(200, json=row)
+
+    control = Control(ENV, "gateway", transport=httpx.MockTransport(send))
+    app = create_app(ENV, control=control)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", follow_redirects=True
+        ) as client,
+    ):
+        yield client, row, calls
+
+
+@pytest.mark.anyio
+async def test_opting_out_and_private_upload(studio):
+    client, _, calls = studio
+    assert (await client.get(JOB)).status_code == 401
+    headers = {**AUTH, "Idempotency-Key": "once"}
+    assert (
+        await client.post("/v1/jobs/generate", json={"topic": "Where is Mars?"}, headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post("/v1/jobs/render", content=b"invalid", headers=headers)
+    ).status_code == 415
+    assert not calls
+    headers["Content-Type"] = "application/zip"
+    response = await client.post("/v1/jobs/render", content=b"PK\x03\x04test", headers=headers)
+    assert response.status_code == 202 and response.json() == {"id": "123", "status": "queued"}
+    assert calls == ["/internal/upload", "/upload", "/internal/create"]
+
+
+@pytest.mark.anyio
+async def test_tickets_scope_and_cancellation(studio):
+    client, _, _ = studio
+    ticket = (await client.post(JOB + "/tickets", headers=AUTH)).json()["path"]
+    assert API not in ticket
+    assert (await client.get(ticket)).status_code == 200
+    assert (await client.get(ticket)).status_code == 401
+    assert (await client.get(JOB)).status_code == 200
+    assert (await client.get("/v1/jobs/456")).status_code == 401
+    assert (await client.delete(JOB)).status_code == 401
+    assert (
+        await client.get(JOB, headers={"authorization": "Bearer " + "b" * 40})
+    ).status_code == 404
+    assert (await client.get(JOB + "/lesson.mp4")).status_code == 200
+    assert (await client.delete(JOB, headers=AUTH)).json()["status"] == "cancelled"
+    assert (await client.get(JOB + "/lesson.mp4")).status_code == 404
+    assert (await client.get(JOB + "/index.m3u8")).status_code == 410
+    assert (await client.post(JOB + "/tickets", headers=AUTH)).status_code == 410
+
+
+@pytest.mark.anyio
+async def test_growing_playlist_and_private_segments(studio):
+    client, row, _ = studio
+    url = JOB + "/index.m3u8"
+    assert (await client.get(url, headers=AUTH)).status_code == 425
+    row["segments"] = [3]
+    live = await client.get(url, headers=AUTH)
+    assert live.text.startswith("#EXTM3U") and live.text.endswith("segments/0.ts\n")
+    assert "no-store" in live.headers["cache-control"] and "files.invalid" not in live.text
+    assert "ENDLIST" not in live.text
+    row.update(segments=[3, 1], status="complete")
+    final = await client.get(url, headers=AUTH)
+    assert final.text.startswith(live.text)
+    assert final.text.endswith("segments/1.ts\n#EXT-X-ENDLIST\n")
+    assert (await client.get(JOB + "/segments/1.ts")).status_code == 401
+    assert (await client.get(JOB + "/segments/1.ts", headers=AUTH)).content == MOVIE
+    assert (await client.get(JOB + "/segments/-1.ts", headers=AUTH)).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_mp4_single_range_suffix_and_unsatisfiable(studio):
+    client, _, calls = studio
+    url = JOB + "/lesson.mp4"
+    assert (await client.head(url, headers=AUTH)).headers["content-length"] == "16"
+    for spec, expected in [("2-6", MOVIE[2:7]), ("12-", MOVIE[12:]), ("-3", MOVIE[-3:])]:
+        response = await client.get(url, headers={**AUTH, "Range": "bytes=" + spec})
+        assert response.status_code == 206 and response.content == expected
+        assert response.headers["content-range"].endswith("/16")
+    assert (await client.get(url, headers={**AUTH, "Range": "bytes=50-"})).status_code == 416
+    assert calls.count("/private") == 1 and calls.count("/internal/file") == 5
+
+
+@pytest.mark.parametrize(
+    "url,size,hash_value",
+    [
+        ("https://untrusted.invalid/x", len(MOVIE), sha(MOVIE)),
+        ("https://files.invalid/x", len(MOVIE) - 1, sha(MOVIE)),
+        ("https://files.invalid/x", len(MOVIE), sha(b"bad")),
+    ],
+)
+def test_invalid_media_is_never_released(url, size, hash_value):
+    def send(request):
+        assert request.url.host == "files.invalid"
+        return httpx.Response(200, content=MOVIE)
+
+    client = Control(ENV, "gateway", transport=httpx.MockTransport(send))
+    with pytest.raises(ControlError):
+        b"".join(client.chunks(dict(url=url, size=size, sha256=hash_value)))
+    client.close()

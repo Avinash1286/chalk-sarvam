@@ -71,7 +71,41 @@ These are individual offline runs with existing media and reusable local caches.
 
 The reviewed export has 1,534 video frames, 61.354 seconds of narration and 5.83 ms of final picture hold. All three headings were within one output pixel of center. Both spoken labels were absent one frame before their onsets and visible in full at frames 219 and 885. All three completed RGB frames matched the centered boards before H.264 compression. The second drawing has an extra green mark above an arrow. It remains in the video because the board is preserved. This single example does not establish accuracy across subjects.
 
+## Stage 4 · FastAPI, Convex and progressive playback
+
+- [x] Add a private FastAPI gateway and a long-running Python worker with separate Convex roles.
+- [x] Queue idempotent jobs with scheduled mutations, heartbeat leases and bounded cron recovery.
+- [x] Transfer input bundles, HLS segments and MP4s through Convex File Storage with size and hash checks.
+- [x] Stream a growing EVENT playlist while encoding the remaining drawings. Reuse compressed packets for the MP4.
+- [x] Test ticket access, token isolation, cancellation, duplicate submissions, expired worker replacement, ordered publication and HTTP byte ranges.
+- [x] Run a saved one-minute lesson through the real gateway, local Convex, worker and Chrome through the last frame.
+- [x] Test fresh generation through the worker with offline provider fixtures. Paid provider calls stay disabled by default.
+
+### Browser replay · December 26, 2026
+
+The clock starts at the HTTP upload of an existing reviewed three-board lesson. The 11,061,590-byte transfer contains no rendered movie or trace cache. The worker started in a fresh directory. Planning, speech, illustration, alignment and manual cue review were already complete. Chrome was running before submission.
+
+| Observed milestone | Time from upload |
+|---|---:|
+| API accepted the job | 0.395 s |
+| Browser opened the private page | 0.581 s |
+| Worker running, first observed | 0.978 s |
+| First segment in Convex, first observed | 6.556 s |
+| Browser received playlist response | 6.837 s |
+| Browser received first segment response | 6.916 s |
+| First playing event, unmuted at media time zero | 12.980 s |
+| Completed MP4 visible in job status | 32.193 s |
+| Browser playback ended | 74.420 s |
+
+The initial player failed to initialize HLS.js because of an invalid live latency setting. After removing that override, Chrome started at 11.038 s but stalled for 5.061 s at a scene change. The worker now prepares the next scene during encoding and the player measures actual buffered time before starting. The machine was under variable load. These observations describe individual trials.
+
+In the final headless Chrome run, one player decoded audio and played the 21-segment video through 61.36 seconds. The browser reported 1,534 frames, zero dropped frames, zero waits after startup and zero resets. The playing event is a browser measurement, not a microphone measurement. The full MP4 downloaded from FastAPI matched the previously verified 9,864,014-byte 1080p25 MP4 byte for byte. The control check also abandoned a 45-second lease after publishing one segment and verified the replacement retained that segment and rejected the stale lease.
+
+249 local tests passed. TypeScript, browser script syntax and Python lint and formatting checks passed. See the [reproduction steps](STREAMING.md).
+
 ## Next milestones
-- [ ] Connect the private API, Convex scheduling and file storage, authentication and Studio.
-- [ ] Verify live playback, streamed MP4 assembly, recovery, deletion and account isolation.
-- [ ] Publish a measured browser demo and release notes.
+
+- [ ] Add hosted account sign-in, the private lesson library and Studio.
+- [ ] Implement durable deletion, retention and cleanup of abandoned uploads.
+- [ ] Measure a new provider-backed generation through the browser with explicit spending authorization.
+- [ ] Publish a hosted demo and release notes.

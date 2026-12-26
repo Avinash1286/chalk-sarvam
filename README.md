@@ -6,7 +6,9 @@
 
 Chalk is a whiteboard lesson generator. Its planner starts with one concrete object, changes one thing at a time and brings the final drawing back to the opening question.
 
-**Stage 3 · Animated lessons.** Give Chalk a question and a duration. It plans a lesson, draws each board and records the narration. The command-line renderer reveals marker strokes in sync with the voice, then produces a verified 1080p MP4.
+**Stage 4 · Progressive playback.** Give Chalk a question and a duration. It plans a lesson, draws each board and records the narration. You can start watching the animated whiteboard as the worker encodes later scenes, then download the verified 1080p MP4.
+
+[Run the private player and API](STREAMING.md) with FastAPI, a local Convex deployment and a Python worker. Replay a saved lesson without using provider credits or opt in to new generation.
 
 ## Try the planner
 
@@ -117,4 +119,4 @@ The suite uses offline HTTP fixtures and real WAV, PNG, H.264 and AAC codecs. It
 
 ## Next stages
 
-Next comes authenticated generation, storage, browser playback and streaming. See [implementation status](IMPLEMENTATION_STATUS.md).
+Next comes account sign-in, the lesson library and a hosted Studio. See [implementation status](IMPLEMENTATION_STATUS.md).

@@ -3,6 +3,7 @@
 import json
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,7 @@ from .paid import digest
 from .pruna import _verify_png
 from .regions import measure
 from .run import RunError, _encode, _save, run_directory
+from .stream_encode import SegmentHandler, encode_stream
 
 
 def _inputs(assets):
@@ -221,6 +223,7 @@ def render(
     review_path: Path | None = None,
     client: httpx.Client | None = None,
     key: str = "",
+    on_segment: SegmentHandler | None = None,
 ) -> dict:
     run = run_directory(root, run_id)
     assets = run / "assets"
@@ -248,21 +251,44 @@ def render(
             reports = []
             selections = {}
 
-            def frames():
-                # Bound memory to one board and its traces even on a long lesson.
-                for scene in lesson["scenes"]:
-                    begin = time.perf_counter()
-                    sid = scene["id"]
-                    renderer, summary, selections[sid] = _render_scene(
-                        assets, scene, work, cache, review.get(sid), key, client
-                    )
-                    summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
+            def prepare(scene):
+                begin = time.perf_counter()
+                sid = scene["id"]
+                renderer, summary, selection = _render_scene(
+                    assets, scene, work, cache, review.get(sid), key, client
+                )
+                summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
+                return renderer, summary, selection
+
+            def frames(ahead=None):
+                # While streaming, trace just the next board during this board's
+                # encode. The offline command keeps its single-board RAM limit.
+                scenes = lesson["scenes"]
+                pending = None
+                for i, scene in enumerate(scenes):
+                    renderer, summary, selection = pending.result() if pending else prepare(scene)
+                    pending = None
+                    if ahead and i + 1 < len(scenes):
+                        pending = ahead.submit(prepare, scenes[i + 1])
                     reports.append(summary)
+                    selections[scene["id"]] = selection
                     yield from renderer.frames()
                     del renderer
 
             out = work / "lesson.mp4"
-            encode_video(out, frames(), assets / "lesson.wav", frame_count=count, threads=threads)
+            audio = assets / "lesson.wav"
+            if on_segment is None:
+                encode_video(out, frames(), audio, frame_count=count, threads=threads)
+            else:
+                with ThreadPoolExecutor(max_workers=1) as ahead:
+                    encode_stream(
+                        out,
+                        frames(ahead),
+                        audio,
+                        frame_count=count,
+                        threads=threads,
+                        on_segment=on_segment,
+                    )
             encoded = time.perf_counter()
             metrics = verify_video(
                 out, frame_count=count, duration_samples=samples, sample_rate=SAMPLE_RATE

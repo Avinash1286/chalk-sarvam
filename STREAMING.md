@@ -1,0 +1,89 @@
+# Private streaming preview
+
+The gateway, Convex and the worker run as separate processes. Convex owns the queue, leases, job state, input file, published segments and completed movie. The browser sees same-origin URLs from FastAPI. The API can start a fresh lesson or render an existing set of scenes without contacting a provider.
+
+## Local setup
+
+Use Python 3.12, uv, Node 24 and npm. Use a clean checkout without existing Convex deployment overrides. The commands below use PowerShell. The first startup may need to download the native Convex binary. The browser uses the copy of HLS.js installed by npm.
+
+**Terminal 1** starts a separate local database on ports 3290 and 3291. Leave this process running.
+
+```powershell
+uv sync --locked
+npm ci
+$env:CONVEX_AGENT_MODE = "anonymous"
+npm run convex
+```
+
+Wait for the CLI to print that functions are ready. The CLI writes its local selection to .env.local. The integration run used local backend build `precompiled-2026-12-21-26984c6`. To request that build explicitly, append `-- --local-backend-version precompiled-2026-12-21-26984c6` to the npm command.
+
+**Terminal 2** creates three random secrets in the ignored .env.stage4 file and configures the two service secrets through the CLI's standard input. This helper checks the local deployment identity first and never configures a cloud project. Keep the generated file to preserve access to existing lessons.
+
+```powershell
+uv run --frozen python scripts/local.py
+uv run --frozen uvicorn chalk.gateway:create_app --factory --host 127.0.0.1 --port 8793 --no-access-log --no-proxy-headers
+```
+
+**Terminal 3** starts a warm, single-job worker. Add `--once` to stop after one job. Choose `--threads` to set H.264 thread count, default 2.
+
+```powershell
+uv run --frozen python -m chalk.worker
+```
+
+**Terminal 4** starts playback for a saved lesson. Replace `sky-01` with a run that completed [asset generation](README.md#create-the-illustrated-scenes). Include `--reviewed` to use its previously rendered assignment.json. Otherwise, the worker maps the graphics locally.
+
+```powershell
+uv run --frozen python -m chalk.studio replay --run-id sky-01 --key sky-preview-1
+```
+
+The command prints a lesson ID and opens a one-time link in your default browser. If the browser blocks audio, click **Play with sound**. Reuse the same key and source to get the same job. A different lesson or changed input needs a new key. If you close the tab, the worker continues. Reopen it with `uv run --frozen python -m chalk.studio watch YOUR_JOB_ID`.
+
+### New lessons with providers
+
+Generation is disabled by default. To enable it, set `CHALK_ENABLE_PAID=1` for both gateway and worker, add Sarvam and Pruna keys only to the worker's .env or process environment, and restart both processes. The following command prompts for a topic, spends credits and opens the viewer.
+
+```powershell
+uv run --frozen python -m chalk.studio generate --key unique-lesson-1 --seconds 60
+```
+
+A new request first runs the planner, scene direction, Bulbul narration, Pruna artwork and Saaras alignment. The current renderer starts when the full illustrated lesson and audio manifest are committed. Playback overlaps rendering, encoding and verification. It does not overlap the initial provider calls. The worker keeps generation receipts and intermediate provider inputs locally in `runs/generated-<id>/`. Keep this directory private.
+
+## HTTP interface
+
+Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Both creation routes require an `Idempotency-Key` header. A matching job belongs to the same token. A different token has a different private library. Replacing a token changes which jobs are accessible.
+
+| Request | Result |
+|---|---|
+| POST /v1/jobs/render | Private application/zip bundle, at most 256 MiB. Returns 202 with id and status. |
+| POST /v1/jobs/generate | JSON with topic, seconds and pace. Requires explicit provider enablement. |
+| GET /v1/jobs/{id} | State, attempt, measured duration, ordered segment durations, times and failure code. |
+| POST /v1/jobs/{id}/tickets | Relative viewing path valid for one use within 60 seconds. |
+| GET /v1/jobs/{id}/index.m3u8 | EVENT playlist. Returns 425 until the first segment is ready. |
+| GET /v1/jobs/{id}/segments/{n}.ts | Verified MPEG-TS bytes for a published segment. |
+| GET or HEAD /v1/jobs/{id}/lesson.mp4 | Completed file with byte ranges, 206 and 416 responses. |
+| DELETE /v1/jobs/{id} | Cancels work and revokes further media access. Stored files and job records remain. |
+
+The gateway checks the ticket and sets a one-hour, read-only HttpOnly cookie for the selected lesson. Ticket and cookie state is local to one gateway process. Restarting the gateway requires a fresh ticket. Keep access logging disabled for one-time links. Service roles authenticate separately on the Convex HTTP actions. Treat the entire local machine and the ZIP as private. There is no public signup, multi-process session service or public sharing in this preview.
+
+## Streaming and failure recovery
+
+- A scheduled mutation makes the job available. An atomic claim grants a 45-second lease. Heartbeats extend the deadline. A scheduled watchdog and a bounded recovery cron reclaim expired render jobs with up to three total attempts.
+- The worker checks the ZIP structure and hashes before touching the renderer. A replacement worker downloads the same bundle from Convex, rerenders from frame zero and checks already published segment hashes. It cannot replace published bytes. Keep worker codec versions and thread settings identical.
+- An interrupted paid generation is left failed for receipt inspection. Automatic worker recovery never starts a second paid generation. Cancellation stops new publication immediately. An already submitted provider operation may still be billed.
+- One H.264/AAC encode feeds both the three-second, keyframe-aligned TS segments and the MP4. The MP4 edit list handles AAC priming. The transport stream omits the negative-time priming packet. The renderer prepares the next board while encoding the current one. The ordered publisher holds at most two pending segments.
+- The player starts at the beginning. It uses the actual buffered interval and observed publication rate to decide when to start. The active HLS stream remains attached through completion. Later visits use the MP4. The gateway verifies the MP4 before caching it on temporary disk and checks access for every range request.
+
+## Reproduce the checks
+
+Run the control check only with an idle isolated queue and no worker polling it. It deliberately expires a real lease, which takes about a minute. No provider calls are made. Use Chrome for the full playback check, with the worker and gateway running again. The browser check submits a new replay, follows it until playback ends, verifies byte ranges and prints JSON. The exported archive is private. Choose a fresh output path each time.
+
+```powershell
+npm run check
+uv run --frozen python -m pytest -q
+uv run --frozen python -m scripts.check_control
+# Start the worker again before the browser check.
+uv run --frozen python -m chalk.studio export --run-id sky-01 --output runs/sky-01/test.zip
+node scripts/playback.mjs runs/sky-01/test.zip
+```
+
+See [the measured local results](IMPLEMENTATION_STATUS.md#stage-4--fastapi-convex-and-progressive-playback).

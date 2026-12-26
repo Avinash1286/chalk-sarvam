@@ -1,0 +1,18 @@
+{
+  "name": "chalk-sarvam",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "convex": "convex dev --local-cloud-port 3290 --local-site-port 3291 --tail-logs disable",
+    "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs"
+  },
+  "dependencies": {
+    "convex": "1.52.0",
+    "hls.js": "1.7.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "playwright": "^1.62.1",
+    "typescript": "~5.9.3"
+  }
+}

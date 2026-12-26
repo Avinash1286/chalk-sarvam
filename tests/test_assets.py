@@ -151,6 +151,67 @@ def offline(request):
     pytest.fail(f"Unexpected network call to {request.url.host}")
 
 
+def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
+    tmp_path, monkeypatch, orbit
+):
+    from PIL import ImageDraw
+
+    from chalk import worker
+
+    monkeypatch.chdir(tmp_path)
+    providers = Providers()
+    image = Image.new("RGB", pruna.SIZE, "white")
+    ImageDraw.Draw(image).ellipse((330, 340, 480, 490), fill="#e9761c", outline="black", width=5)
+    data = io.BytesIO()
+    image.save(data, format="PNG")
+    providers.png = data.getvalue()
+    planned = False
+
+    def mock(request):
+        nonlocal planned
+        if not planned:
+            assert str(request.url) == ENDPOINT
+            planned = True
+            return answer(orbit)
+        return providers(request)
+
+    original = httpx.Client
+
+    def client(**kwargs):
+        return original(**kwargs, transport=httpx.MockTransport(mock))
+
+    class Store:
+        def __init__(self):
+            self.events = []
+            self.files = []
+
+        def chunks(self, source):
+            yield json.dumps({"topic": QUESTION, "seconds": 60}).encode()
+
+        def upload(self, data, mime):
+            self.files.append((data, mime))
+            return {"size": len(data)}
+
+        def call(self, op, **body):
+            assert body["lease"] == "ours"
+            if op != "heartbeat":
+                self.events.append(op)
+            return {"ok": True}
+
+    monkeypatch.setattr(httpx, "Client", client)
+    settings = {"CHALK_ENABLE_PAID": "1", "PRUNA_API_KEY": P_KEY, "SARVAM_API_KEY": S_KEY}
+    store = Store()
+    job = dict(kind="generate", id="abc", lease="ours", source={})
+    assert worker.process(store, job, settings)
+    assert store.events == ["start", "segment", "segment", "finish"]
+    assert [mime for data, mime in store.files] == ["video/mp2t", "video/mp2t", "video/mp4"]
+    assert store.files[2][0][4:8] == b"ftyp"
+    counts = providers.calls.copy()
+    # A second attempt must stop at the immutable plan reservation.
+    assert not worker.process(store, job, settings)
+    assert providers.calls == counts and store.events[-1] == "fail"
+
+
 def test_real_asset_pipeline_overlap_timing_and_order(planned, monkeypatch, capsys):
     api = Providers(overlap=True)
     lesson = assets(planned, api)

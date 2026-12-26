@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.stage4.example
 *.pem
 *.key
 *.p12
@@ -24,3 +25,6 @@ build/
 dist/
 node_modules/
 .DS_Store
+
+# Local deployment and private generation workspace
+.convex/
