@@ -19,6 +19,9 @@ from .run import RunError
 
 DEFAULT_VOICE = "aparna_en_edtech"
 _PACE = {"slow": 0.9, "normal": 1.0, "brisk": 1.1}
+# This tutor delivered roughly 142 words/minute at 1.0 in our English trials.
+# The lesson budget assumes 132. Set pace before synthesis, never stretch PCM.
+_VOICE_PACE = {DEFAULT_VOICE: 0.93}
 _TEXT_LIMIT = 2_500
 _CLIP_FRAMES = 30 * SAMPLE_RATE
 
@@ -60,11 +63,18 @@ def _sections(text: str) -> list[str]:
     return [*sections, text]
 
 
+def lesson_pace(voice: str, pace: str, spoken: int, target: int) -> float:
+    """Fit one natural delivery rate to the whole lesson before recording."""
+    base = _PACE[pace] * _VOICE_PACE.get(voice, 1.0)
+    # Bound the correction to keep an unusually long script intelligible.
+    return round(base * min(1.15, max(0.85, spoken / target)), 2)
+
+
 def narrate(
-    *, client: httpx.Client, key: str, script: str, voice: str, pace: str, directory: Path
+    *, client: httpx.Client, key: str, script: str, voice: str, pace: float, directory: Path
 ) -> bytes:
     """Return a single WAV. Each request has a separate replayable receipt."""
-    if not script.strip() or not voice.strip() or pace not in _PACE:
+    if not script.strip() or not voice.strip() or not 0.5 <= pace <= 2:
         raise RunError("Provide narration, a Bulbul speaker and a supported pace.")
     parts = []
     for i, text in enumerate(_sections(script.strip()), 1):
@@ -78,7 +88,7 @@ def narrate(
                 "language_code": "en-IN",
                 "speaker": voice,
                 "text": text,
-                "pace": _PACE[pace],
+                "pace": pace,
                 "speech_sample_rate": SAMPLE_RATE,
                 "output_audio_codec": "wav",
             },

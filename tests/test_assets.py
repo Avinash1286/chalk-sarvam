@@ -26,21 +26,20 @@ QUESTION = "Why do satellites orbit?"
 DRAFT = {
     "teaching_point": "Gravity accelerates the falling stone downward.",
     "composition": "One stone moving down beside a cliff.",
-    "beats": [
-        {
-            "phrase": "Drop the stone.",
+    "beats": {
+        "ink_1": {
             "position": "top left",
             "drawing": "Round orange stone beside a cliff edge.",
             "labels": [],
         },
-        {
-            "phrase": "Gravity pulls it down.",
+        "ink_2": {
             "position": "below the stone",
             "drawing": "A straight downward blue arrow.",
             "labels": [{"text": "Gravity", "position": "right of arrow"}],
         },
-    ],
+    },
 }
+PHRASES = ["Drop the stone.", "Gravity pulls it down."]
 SCRIPT = "Drop the stone. Gravity pulls it down."
 
 
@@ -105,6 +104,12 @@ class Providers:
             assert body["model"] == "sarvam-105b"
             assert body["response_format"]["json_schema"]["strict"]
             assert "$ref" not in str(body["response_format"])
+            if body["response_format"]["json_schema"]["name"] == "lesson_voiceover":
+                return answer({k: PHRASES for k in ("s01", "s02", "s03")})
+            assert json.loads(body["messages"][1]["content"])["spoken_phrases"] == {
+                "ink_1": PHRASES[0],
+                "ink_2": PHRASES[1],
+            }
             if self.overlap:
                 self.directions.wait()
             return answer(DRAFT)
@@ -173,7 +178,8 @@ def test_real_asset_pipeline_overlap_timing_and_order(planned, monkeypatch, caps
             {"text": "Gravity", "start_sample": 18000, "source": "saaras"}
         ]
         assert (sub / "image" / "board.png").read_bytes() == api.png
-    for url in [TTS, STT, ENDPOINT, pruna.ENDPOINT]:
+    assert api.calls[ENDPOINT] == 5
+    for url in [TTS, STT, pruna.ENDPOINT]:
         assert api.calls[url] == 3
     for file in folder.rglob("*"):
         if file.is_file() and not file.name.startswith("."):
@@ -198,7 +204,8 @@ def test_resume_only_accepted_gets_after_interrupted_transfer(planned):
     lesson = assets(planned, api)
     assert len(lesson["scenes"]) == 3
     assert api.calls[pruna.ENDPOINT + "/delivery/finished.png"] == 4
-    for url in [TTS, STT, ENDPOINT, pruna.ENDPOINT]:
+    assert api.calls[ENDPOINT] == 5
+    for url in [TTS, STT, pruna.ENDPOINT]:
         assert api.calls[url] == 3
 
 
@@ -235,7 +242,7 @@ def test_no_paid_work_if_pruna_key_missing(planned):
 @pytest.mark.parametrize("valid_repair", [True, False])
 def test_only_one_correction_even_after_restart(planned, valid_repair):
     directory = planned / "orbit"
-    job = read(directory / "directors.json")[0]
+    job = {**read(directory / "directors.json")[0], "phrases": PHRASES}
     bodies = []
 
     def respond(request):
@@ -258,7 +265,7 @@ def test_only_one_correction_even_after_restart(planned, valid_repair):
 @pytest.mark.parametrize("failure", ["timeout", "malformed", "refused"])
 def test_no_creative_correction_on_missing_receipt(planned, failure):
     directory = planned / "orbit"
-    job = read(directory / "directors.json")[0]
+    job = {**read(directory / "directors.json")[0], "phrases": PHRASES}
     calls = []
 
     def timeout(request):

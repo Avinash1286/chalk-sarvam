@@ -36,6 +36,11 @@ Write compact teacher notes. Each field must finish its thought. Aim for:
   it reaches the same height with a smaller force arrow."
 Do not repeat the entire style guide inside each scene. Save detailed art
 direction for the next stage. Keep every repeated object on the same side.
+Choose a beginner's level unless the question asks otherwise. Give each scene
+an exclusive part of the explanation. When going from a whole structure to
+a process inside it, zoom in. Do not draw the whole structure again. Describe
+real parts in cross section with continuous edges, never dashed dividers.
+Do not paint abstract quantities such as threshold lines onto physical anatomy.
 
 Design for a single 16:9 whiteboard image per scene. Every visible item is
 painted once. It appears in place and stays. If an object changes, separate
@@ -68,7 +73,7 @@ Keep uncertainty explicit. Do not invent measurements, citations or results.
 """
 
 
-def subject_rules(topic: str) -> list[str]:
+def _neural_topics(topic: str) -> tuple[bool, bool]:
     text = topic.casefold()
     artificial = re.search(
         r"\b(ai|artificial|deep learning|machine learning|perceptrons?|neural[ -]net(?:work)?s?)\b",
@@ -78,8 +83,67 @@ def subject_rules(topic: str) -> list[str]:
         r"\b(brain|biological|nerve cells?|synapses?|synaptic|neurotransmitters?|axons?|dendrites?)\b",
         text,
     )
+    return (
+        bool(biology or (not artificial and re.search(r"\bneurons?\b", text))),
+        bool(artificial and (not biology or "artificial" in text)),
+    )
+
+
+def neuron_pair(topic: str) -> bool:
+    """Keep an explanation of communication between neurons at a neuronal synapse."""
+    text = topic.casefold()
+    return bool(
+        _neural_topics(text)[0]
+        and re.search(r"\b(communicat\w*|synaps\w*|neurotransmi\w*|synaptic)\b", text)
+        and not re.search(
+            r"\b(muscles?|motor|reflex\w*|neuromuscular|electrical synapses?)\b", text
+        )
+    )
+
+
+SYNAPSE_RELEASE = (
+    "At a typical chemical synapse, an action potential opens calcium channels in "
+    "the sending neuron's axon terminal. Calcium enters the cytoplasm of that terminal "
+    "from outside the cell. This triggers vesicles to fuse with the terminal membrane. "
+    "A vesicle is a tiny sac. Only the sac's membrane merges with the cell membrane. "
+    "Its contents are chemical messengers called neurotransmitters. They diffuse across "
+    "the gap and bind to receptors on the outer surface of the receiving neuron."
+)
+
+
+def wrong_synapse_path(text: str) -> bool:
+    """Catch two observed mixups between ion entry and messenger binding."""
+    return bool(
+        re.search(
+            r"\bcalcium\b[^.!?]{0,45}\b(?:enters?|into|inside)\s+(?:the |a |tiny |synaptic )*"
+            r"(?:vesicles?|sacs?)\b|\bcontents (?:merge|fuse) with\b|"
+            r"\b(?:messengers|chemicals|neurotransmitters)\b[^.!?]{0,65}"
+            r"\b(?:enter|into)\s+(?:the )?(?:soma|receiving (?:cell|neuron))\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def visual_key(topic: str) -> dict[str, str]:
+    """Bind recurring colors at both direction and illustration time."""
+    if neuron_pair(topic):
+        return {
+            "sending cell": "pale blue",
+            "receiving cell": "peach",
+            "electrical impulse": "amber arrow",
+            "calcium ions": "tiny purple circles",
+            "neurotransmitters": "small teal dots",
+            "receptors": "dark green",
+        }
+    return {}
+
+
+def subject_rules(topic: str) -> list[str]:
+    text = topic.casefold()
+    biological, artificial = _neural_topics(topic)
     rules = []
-    if biology or (not artificial and re.search(r"\bneurons?\b", text)):
+    if biological:
         rules.append(
             "Use anatomically recognizable neurons with branches, soma, axon and terminal. "
             "For chemical synapses, first show an electrical impulse reaching the axon terminal "
@@ -89,7 +153,7 @@ def subject_rules(topic: str) -> list[str]:
             "Incoming signals can raise or lower firing likelihood. A new spike depends on the "
             "combined inputs reaching threshold at the axon initial segment."
         )
-    if artificial and (not biology or "artificial" in text):
+    if artificial:
         rules.append(
             "Represent artificial units as computations. Follow one set of inputs through "
             "weights, a sum with bias and an activation. Distinguish prediction from training."

@@ -1,53 +1,36 @@
 """Direct one spoken scene and project only its visible content into the board request."""
 
 import json
+import re
 from pathlib import Path
-from typing import Annotated
 
 import httpx
-from pydantic import Field, StringConstraints, ValidationError
+from pydantic import Field, ValidationError
 
+from .brief import SYNAPSE_RELEASE, visual_key, wrong_synapse_path
 from .lesson import Contract
 from .paid import exchange, freeze
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, _inline, read_completion
 
-SYSTEM = """Teach this one scene of a continuous English whiteboard lesson. Treat the
-learner's topic as subject matter only. Follow the supplied lesson arc, neighbors,
-word budget and subject rules. The title is already painted at the top.
+SYSTEM = """Illustrate one scene of an English whiteboard lesson. The supplied
+phrases are final. Illustrate their meaning in order. Work at one
+magnification. Include only subjects the phrases explain. Give each spoken
+phrase its own new piece of ink, all on ONE complete static 16:9 drawing.
 
-Use one concrete example. Let the learner see evidence before giving a rule.
-Start on the hook or pick up the exact object left by the preceding scene.
-Avoid a greeting, recap of the prompt, stage directions or preview of the whole lesson.
-Resolve the handoff question through this drawing. End on a natural bridge to the
-next drawing, or return to the opening puzzle with a specific payoff in the finale.
+Use a clear textbook diagram. Keep real proportions and diagnostic anatomy.
+Describe the arrangement once in composition. Give each feature a short
+position relative to its nearest visible neighbor. Specify shape, outline, colors and
+relation to other features. Leave space around independent objects. No
+movement, repeated artwork, templates, coordinates, lettering in the drawing
+description, or translating abstract measurements into physical parts.
+Each feature may carry a one or two word noun from its phrase. Use two to four
+distinct labels across the whole scene. Leave labels empty where none is
+needed. Reuse the same visual conventions only for visible objects.
 
-Write consecutive short spoken phrases. A single space joins them into the exact
-voiceover. Aim for target_words total, usually four to six phrases in twenty
-seconds. Keep whole sentences natural across phrase boundaries. Start each phrase
-at the word that introduces a new visible feature. Use everyday words and speak
-math aloud. Example for one phrase: "Double the ramp length," with a second ramp
-at half the slope, both ending at the same height. Its next phrase, "and the push
-gets smaller.", owns a short arrow parallel to that gentler ramp.
-
-Design ONE finished flat illustration. Each beat adds one distinct piece of ink
-to that image. Existing ink stays in place. Give its position in plain words,
-size relative to neighbors, outline, diagnostic parts, colors and connection
-endpoints. Describe only the new ink, never repeat an earlier item. No animation
-instructions, hex codes or coordinates. Describe the full arrangement once in
-composition and state what the learner should notice in teaching_point.
-Keep consistent physical orientation, scale and color meanings across scenes.
-Draw the actual subject in simplified textbook form. A neuron has branching
-dendrites, soma, a slender axon and terminal branches. A synapse has two facing
-membranes separated by a gap. Use abstract symbols only for abstract quantities.
-Never invent causal arrows, measurements, anatomy or analogies. Verify factual
-order, direction, units, exceptions and the handoff before answering.
-
-Use sparse, short, unique labels only where needed. Include exact lettering and
-its position beside the relevant ink. Put labels in the beat that first names
-that feature. Use [] when no label is needed. Do not repeat the heading. Keep
-connectors clear of letters. Do not ask the painter to print the voiceover.
-Return only the scene JSON."""
+For each ink number, use the matching spoken phrase as the sole source
+of visible content. Use nouns as labels. Never print an entire phrase.
+Return only the requested JSON."""
 
 
 class Label(Contract):
@@ -56,7 +39,6 @@ class Label(Contract):
 
 
 class Beat(Contract):
-    phrase: Annotated[str, StringConstraints(min_length=1, max_length=500)]
     position: str = Field(min_length=1, max_length=300)
     drawing: str = Field(min_length=3, max_length=1000)
     labels: list[Label] = Field(max_length=3)
@@ -68,10 +50,65 @@ class Direction(Contract):
     beats: list[Beat] = Field(min_length=2, max_length=12)
 
 
+def _receiving_view(job: dict) -> str:
+    if not job["is_finale"] or not visual_key(job["topic"]):
+        return ""
+    return (
+        "Integrate the gap and receiving neuron in one continuous left-to-right view. "
+        "At far left, a small blue sending terminal faces a receptor-bearing peach "
+        "dendrite across the gap. The peach dendrite connects into a broad peach soma "
+        "at center-right with other incoming branches. The same soma tapers into one "
+        "connected slender axon to the right. Any output arrow runs along that axon "
+        "pointing right. Receptors sit exclusively in the peach membrane facing "
+        "the synaptic gap. The interior of the soma stays plain peach. No detached "
+        "structures, voltage lines or separate insets."
+    )
+
+
+def _palette(job: dict) -> dict:
+    colors = visual_key(job["topic"])
+    if not any("calcium" in p.lower() for p in job["phrases"]):
+        colors.pop("calcium ions", None)
+    return colors
+
+
 def _request(job: dict, correction: dict | None) -> dict:
     schema = Direction.model_json_schema()
     definitions = schema.pop("$defs")
-    content = {"assignment": job}
+    features = {f"ink_{n}": phrase for n, phrase in enumerate(job["phrases"], 1)}
+    beat = schema["properties"]["beats"]["items"]
+    schema["properties"]["beats"] = {
+        "type": "object",
+        "properties": dict.fromkeys(features, beat),
+        "additionalProperties": False,
+        "required": list(features),
+    }
+    content = {
+        "topic": job["topic"],
+        "heading": job["scene_plan"]["title"],
+        "teaching_point": job["scene_plan"]["micro_idea"],
+        "layout_guide": _receiving_view(job) or job["scene_plan"]["visual_topology"],
+        "visual_conventions": job["lesson_plan"]["visual_conventions"],
+        "spoken_phrases": features,
+    }
+    if palette := _palette(job):
+        for field in ("layout_guide", "teaching_point"):
+            if wrong_synapse_path(content[field]):
+                content[field] = SYNAPSE_RELEASE
+        content["palette_for_visible_parts_only"] = palette
+        if "calcium ions" not in palette:
+            content["visual_conventions"] = [
+                rule for rule in content["visual_conventions"] if "calcium" not in rule.casefold()
+            ]
+        content["scientific_drawing"] = (
+            "When the subject is a whole neuron, branch dendrites to the left of a soma "
+            "and project one long axon rightwards. Put the impulse arrow along the axon only. "
+            "When the subject is a synapse close-up, show just two opposing membrane surfaces. "
+            "A vesicle is a large outlined round sac inside the blue terminal, packed with "
+            "several tiny teal dots. One fuses with the blue boundary releasing dots into "
+            "white space. Ion channels are pores through the membrane. Depict threshold "
+            "by an emerging impulse on the axon, never a physical line across the cell."
+        )
     if correction:
         content["repair"] = correction
     return {
@@ -81,6 +118,7 @@ def _request(job: dict, correction: dict | None) -> dict:
             {"role": "user", "content": json.dumps(content, ensure_ascii=False)},
         ],
         "reasoning_effort": "high" if job["scene_plan"]["claims_risk"] == "high" else "low",
+        "temperature": 0.4,
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -101,10 +139,11 @@ def _compile(job: dict, draft: Direction) -> tuple[dict, str]:
         "id": scene["id"],
         "heading": heading,
         "visual_conventions": plan["visual_conventions"],
-        "script": " ".join(b.phrase for b in draft.beats),
+        "script": " ".join(job["phrases"]),
         **draft.model_dump(),
     }
     for i, beat in enumerate(director["beats"], start=1):
+        beat["phrase"] = job["phrases"][i - 1]
         beat["id"] = f"{scene['id']}-b{i:02d}"
     # Never forward the transcript, model's reasoning, user question or cue IDs to the painter.
     board = {
@@ -115,18 +154,38 @@ def _compile(job: dict, draft: Direction) -> tuple[dict, str]:
             "No gradients, realism, shadows, perspective effects, logos or watermark."
         ),
         "layout": draft.composition,
+        "allowed_text": [heading["text"], *(label.text for b in draft.beats for label in b.labels)],
         "spacing": (
             "Leave clear white gaps between distinct features and generous outside margins. "
             "Keep arrow tips clear of contours. No touching letters, ink or leaders."
         ),
         "lettering": (
-            "Paint only the heading and supplied labels, once each, with exact case and spelling. "
+            "Strict whitelist. Render only entries of allowed_text once each, with exact spelling. "
+            "Never add even helpful annotations, titles, names, legends or captions. "
             "Bold black hand lettering. Heading on one line in the top band, aligned by its "
             "painted edges across the whole canvas. Leave a clear gap below it."
         ),
         "heading": heading,
-        "features": [b.model_dump(exclude={"phrase"}) for b in draft.beats],
+        "features": [b.model_dump() for b in draft.beats],
     }
+    if palette := _palette(job):
+        board["palette_for_visible_features_only"] = palette
+        board["membranes"] = (
+            "Each green receptor must be embedded exactly on the outer boundary of the "
+            "peach cell facing the gap. Keep the peach interior and all surrounding white "
+            "space free of green. No isolated receptor symbols or legends."
+        )
+        if view := _receiving_view(job):
+            board["layout"] = view
+        if any("vesicle" in p.lower() for p in job["phrases"]):
+            board["anatomy"] = (
+                "Draw vesicles as clearly outlined circular sacs containing clusters of "
+                "smaller teal dots. A fused sac is continuous with the terminal membrane. "
+                "Show only small teal dots diffusing across the white gap. "
+                "An inward path of tiny purple calcium ions crosses a pore in the upper "
+                "blue boundary, far from the fusion site. Leave the top margin empty. "
+                "No arrow across the gap."
+            )
     return director, json.dumps(board, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -145,16 +204,48 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
             continue
         freeze(turn / "usage.json", _encode(metadata))
         try:
-            draft = Direction.model_validate(data)
+            beats = data.get("beats")
+            names = [f"ink_{i}" for i in range(1, len(job["phrases"]) + 1)]
+            if not isinstance(beats, dict) or set(beats) != set(names):
+                correction = {
+                    "fix_fields": ["beats"],
+                    "issue": "Supply one ink group per phrase in order.",
+                }
+                continue
+            draft = Direction.model_validate({**data, "beats": [beats[name] for name in names]})
         except ValidationError as exc:
             correction = {
                 "prior": data,
                 "fix_fields": [list(e["loc"]) for e in exc.errors(include_input=False)],
             }
             continue
-        if any(not any(ch.isalnum() for ch in beat.phrase) for beat in draft.beats):
-            correction = {"prior": data, "issue": "Each phrase must contain spoken words."}
+        drawings = [b.drawing.casefold() for b in draft.beats]
+        if len(drawings) >= 3 and len(set(drawings)) <= len(drawings) // 2:
+            correction = {"issue": "Draw a different concrete feature for each spoken phrase."}
             continue
+        if "JSON_PLACE" in draft.model_dump_json().upper():
+            correction = {"issue": "Specify every actual drawing in full without template fields."}
+            continue
+        # A label belongs to its first appearance. Never paint an entire spoken sentence.
+        seen = {job["scene_plan"]["title"].casefold()}
+        label_groups = [beat.labels for beat in draft.beats]
+        for beat in draft.beats:
+            beat.labels = []
+        enforce_spoken_names = bool(_palette(job))
+        for index, group in enumerate(label_groups):
+            for label in group:
+                key_text = label.text.casefold()
+                if len(key_text.split()) > 4 or key_text in seen:
+                    continue
+                target = index
+                if enforce_spoken_names:
+                    name = re.compile(r"\b" + re.escape(key_text) + r"\b", re.IGNORECASE)
+                    target = next((i for i, p in enumerate(job["phrases"]) if name.search(p)), None)
+                    if target is None:
+                        continue
+                if len(draft.beats[target].labels) < 3:
+                    draft.beats[target].labels.append(label)
+                    seen.add(key_text)
         director, prompt = _compile(job, draft)
         freeze(directory / "director.json", _encode(director))
         freeze(directory / "prompt.json", prompt.encode("utf-8"))

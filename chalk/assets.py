@@ -17,6 +17,7 @@ from .paid import digest, freeze
 from .planning import director_inputs
 from .run import RunError, _encode, run_directory
 from .sarvam import ReplyError, read_reply
+from .voiceover import write_script
 
 
 @contextmanager
@@ -74,7 +75,7 @@ def _voice(client: httpx.Client, key: str, director: dict, settings: dict, direc
         key=key,
         script=script,
         voice=settings["voice"],
-        pace=settings["pace"],
+        pace=settings["speech_rate"],
         directory=directory / "bulbul",
     )
     freeze(directory / "narration.wav", audio)
@@ -257,5 +258,21 @@ def build(
         directory.mkdir(mode=0o700, exist_ok=True)
         freeze(directory / "settings.json", _encode(settings))
         _verify_committed(directory, jobs)
-        _schedule(directory, jobs, settings, client, sarvam_key, pruna_key, min(workers, len(jobs)))
+        if not (directory / "manifest.json").exists():
+            if any(directory.glob("s[0-9][0-9]")) and not (directory / "script").is_dir():
+                raise RunError("Missing narration record for a partial run. Check previous usage.")
+            scripts = write_script(client=client, key=sarvam_key, jobs=jobs, directory=directory)
+            spoken = sum(len(p.split()) for phrases in scripts.values() for p in phrases)
+            rate = speech.lesson_pace(voice, brief.pace, spoken, brief.target_words)
+            freeze(directory / "speech-rate.json", _encode({"pace": rate, "spoken_words": spoken}))
+            assignments = [{**job, "phrases": scripts[job["scene_plan"]["id"]]} for job in jobs]
+            _schedule(
+                directory,
+                assignments,
+                {**settings, "speech_rate": rate},
+                client,
+                sarvam_key,
+                pruna_key,
+                min(workers, len(jobs)),
+            )
         return _assemble(directory, jobs, settings)

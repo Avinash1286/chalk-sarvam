@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from chalk.run import RunError
-from chalk.speech import DEFAULT_VOICE, narrate, transcribe
+from chalk.speech import DEFAULT_VOICE, lesson_pace, narrate, transcribe
 
 TEST_KEY = "offline-sarvam-example-value"
 SECOND = b"\x00\x01" * 24_000
@@ -39,8 +39,8 @@ def multipart(request):
 @pytest.mark.parametrize(
     ("pace", "factor", "voice"),
     [
-        ("slow", 0.9, DEFAULT_VOICE),
-        ("normal", 1, DEFAULT_VOICE),
+        ("slow", 0.84, DEFAULT_VOICE),
+        ("normal", 0.93, DEFAULT_VOICE),
         ("brisk", 1.1, "dev_en_conversational"),
     ],
 )
@@ -65,7 +65,12 @@ def test_bulbul_wire_contract(tmp_path, pace, factor, voice):
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         audio = narrate(
-            client=client, script=script, key=TEST_KEY, voice=voice, pace=pace, directory=tmp_path
+            client=client,
+            script=script,
+            key=TEST_KEY,
+            voice=voice,
+            pace=lesson_pace(voice, pace, 132, 132),
+            directory=tmp_path,
         )
     assert audio == wav()
 
@@ -83,7 +88,7 @@ def test_long_narration_splits_at_sentence_and_joins_pcm(tmp_path):
             client=client,
             key=TEST_KEY,
             voice=DEFAULT_VOICE,
-            pace="normal",
+            pace=1.0,
             script=" ".join(parts),
             directory=tmp_path,
         )
@@ -112,7 +117,7 @@ def test_malformed_audio_is_not_forwarded(tmp_path, response):
             script="private",
             key=TEST_KEY,
             voice=DEFAULT_VOICE,
-            pace="normal",
+            pace=1.0,
             directory=tmp_path,
         )
     assert "private" not in str(error.value)
@@ -175,3 +180,10 @@ def test_saaras_rejects_missing_or_invalid_word_data(tmp_path, response):
     with httpx.Client(transport=transport) as client, pytest.raises(RunError) as error:
         transcribe(client=client, key=TEST_KEY, wav=wav(), directory=tmp_path)
     assert "private" not in str(error.value)
+
+
+def test_script_pace_adjustment_is_bounded_and_tracks_actual_length():
+    assert lesson_pace(DEFAULT_VOICE, "normal", 131, 132) == 0.92
+    assert lesson_pace(DEFAULT_VOICE, "normal", 210, 132) == 1.07
+    assert lesson_pace(DEFAULT_VOICE, "normal", 20, 132) == 0.79
+    assert lesson_pace("another", "normal", 132, 132) == 1.0

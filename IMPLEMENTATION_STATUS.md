@@ -9,7 +9,7 @@
 - [x] Private local artifacts, recorded HTTP timing, request and response digests and a duplicate run guard.
 - [x] Offline coverage for single responses, streamed responses, usage, interrupted requests and malformed output.
 - [x] Exercise a live one-minute lesson plan and inspect the response.
-- [ ] Confirm the updated compact instructions and field handling with another live response.
+- [x] Confirm the updated compact instructions and field handling with another live response.
 - [ ] Exercise long-form streaming with a live account.
 
 ### First service check · December 26, 2026
@@ -29,11 +29,21 @@ The three-scene response parsed successfully but some descriptions ended mid-tho
 - [x] Verify hashes, reuse paid responses and resume image transfers by prediction ID.
 - [x] Assemble a continuous WAV and ordered scene timeline.
 - [x] Verify the three-scene flow offline, including simultaneous requests, a failed image download, zero new submissions on replay and file integrity failures.
-- [ ] Check live speech, transcription and artwork together. Inspect subject accuracy, lettering and cue placement before treating any live sample as approved.
+- [x] Test live speech, transcription and artwork together. Inspect the three drawings and verify cue timing against the measured audio.
 
 ### Offline verification · December 26, 2026
 
-147 tests passed locally. The three-scene integration test uses synchronized HTTP fixtures to exercise actual overlap between three speech requests and three board submissions. The interrupted transfer test completes all three scenes with three image submissions and four download attempts. These checks do not measure provider latency, speech quality or illustration accuracy.
+158 tests passed locally. The three-scene integration test uses synchronized HTTP fixtures to exercise actual overlap between three speech requests and three board submissions. The interrupted transfer test completes all three scenes with three image submissions and four download attempts. These checks do not measure provider latency, speech quality or illustration accuracy.
+
+### Live scene test · December 26, 2026
+
+The first 60-second request yielded 37.36 seconds of audio. Independent narrators repeated material across scenes. A shared script now sets the order of ideas and a single speaking rate. The worker keeps the better-length usable draft, removes long closing echoes, and checks for a small set of observed subject errors. Explicit visual guidance keeps recurring parts recognizable between views.
+
+The reviewed sample has three 1536 × 864 drawings and 61.354 seconds of audio. Saaras supplied timestamps for all 131 spoken words across 14 phrase cues. All intervals fit the 24 kHz sample clock. Coverage alone cannot establish perceptual accuracy.
+
+The initial media command took 10.377 seconds with a previously prepared plan and script. Two boards received a separate visual review pass, retaining the original audio. The reviewer selected the original first and second drawings and revised third drawing. Selection and review time are excluded from the command time. Two offline replays verified the selected files without network access.
+
+Four requests in other development trials timed out with uncertain billing. They were left untouched. The provider can still introduce unwanted diagram marks and imprecise explanations. Keep human review before use as teaching material. Animation, playback and streaming performance remain unmeasured.
 
 ## Next milestones
 

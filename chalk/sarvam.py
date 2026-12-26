@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from .brief import SYSTEM, lesson_brief
+from .brief import SYNAPSE_RELEASE, SYSTEM, lesson_brief, visual_key
 from .lesson import LessonPlan, LessonRequest
 from .planning import normalize_plan
 
@@ -42,13 +42,33 @@ def request_body(request: LessonRequest) -> dict:
     )
     definitions = schema.pop("$defs")
     schema = _inline(schema, definitions)
+    instructions = SYSTEM
+    colors = visual_key(request.topic)
+    if colors:
+        instructions += (
+            "\nFocus on a single chemical synapse between two neurons in the brain. Both "
+            "cells are neurons throughout. Exclude muscles and peripheral reflex arcs. "
+            "Progress from the whole sending neuron "
+            "to a magnified terminal, then to the receiving cell. Dendrites receive inputs. "
+            "Follow an action potential from the start of the axon to a terminal. Stop there. "
+            "Show calcium entry and release only in the close-up. Finish with how the "
+            "receiving cell combines inputs. Threshold is a voltage, never draw it as an "
+            "anatomical structure. Give the learner a puzzle about the gap. "
+            "Receptors bind neurotransmitters. It is the receiving neuron that integrates "
+            "many inputs. Use short noun phrases for headings. Avoid all drawing "
+            "instructions in micro_idea. Use this palette for visible parts only. "
+            + json.dumps(colors)
+            + "\nUse these facts to check the order of events. "
+            + SYNAPSE_RELEASE
+        )
     body = {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": instructions},
             {"role": "user", "content": json.dumps(lesson_brief(request), ensure_ascii=False)},
         ],
         "reasoning_effort": "low",
+        "temperature": 0.4,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "lesson_plan", "strict": True, "schema": schema},
