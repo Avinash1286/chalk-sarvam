@@ -1,12 +1,12 @@
 # Chalk AI
 
-![Planner checks](https://github.com/Avinash1286/chalk-sarvam/actions/workflows/planner.yml/badge.svg)
+![Lesson pipeline checks](https://github.com/Avinash1286/chalk-sarvam/actions/workflows/planner.yml/badge.svg)
 
 **Learn a New Skill · Sarvam Year-End Hackathon**
 
 Chalk is a whiteboard lesson generator. Its planner starts with one concrete object, changes one thing at a time and brings the final drawing back to the opening question.
 
-**Stage 1 · Lesson planning.** A private Python process takes a question and calls Sarvam 105B to plan the explanation. It saves a validated outline and individual briefs for the scene directors. This stage ends before narration, artwork and rendering.
+**Stage 2 · Illustrated, narrated scenes.** Give Chalk a question and a duration. It plans the lesson, draws each whiteboard and records the narration. It also produces the word and drawing times needed for animation. The current command-line release ends with PNGs, a continuous WAV and the scene manifest. Video rendering comes next.
 
 ## Try the planner
 
@@ -31,19 +31,57 @@ Open `runs/sky-01/plan.json` for the story arc and `runs/sky-01/directors.json` 
 | Pace | slow, normal (default) or brisk |
 | Run ID | A fresh identifier for each intended paid generation, such as `sky-01` |
 
+## Create the illustrated scenes
+
+Set `PRUNA_API_KEY` alongside `SARVAM_API_KEY` in the private worker environment. The next command spends credits with both providers. Use the ID of the completed plan.
+
+```sh
+uv run --frozen python -m chalk assets --run-id sky-01
+```
+
+Listen to `runs/sky-01/assets/lesson.wav` and open `runs/sky-01/assets/s01/image/board.png` to inspect the first illustration. The duration is measured from the audio. A 60-second request is a pacing target.
+
+| Option | Behavior |
+|---|---|
+| `--voice` | One [Bulbul v4 Flash speaker](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices) for the lesson. Defaults to `aparna_en_edtech` in English. |
+| `--quality` | `high` selects Pruna quality mode. Explicit `medium` selects speed mode. Both enable prompt enhancement. |
+| `--workers` | Concurrent scenes per operation, default 6. Set this to fit the account's available capacity. |
+
+Use the same voice and quality on resume. No Cerebras key is needed for these stages.
+
 ## How a lesson comes together
 
 1. [The brief](chalk/brief.py) sets the teaching goal, duration and subject guidance. A biological neuron needs recognizable structures. An artificial neural network needs a visible computation.
 2. [Sarvam 105B](chalk/sarvam.py) uses [V2 Chat Completions](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2) with structured JSON, low reasoning effort and the provider's output-token default. For four or more scenes the worker requests a private event stream. It waits for a complete answer before releasing any scene.
 3. [The planner](chalk/planning.py) assigns stable scene IDs, balances narration and passes visual context across each cut. Each scene can be directed independently. The first and final boards share a reference to the opening example.
+4. [Scene direction](chalk/direction.py) turns each brief into consecutive spoken phrases, with a drawing and any lettering for each phrase. It saves the full direction separately from the compact JSON sent to the illustrator. A structurally unusable answer can receive one correction, even across restarts.
+5. [The worker](chalk/assets.py) starts [Bulbul](https://docs.sarvam.ai/api-reference/text-to-speech/convert) and [Pruna P-Image-2](https://docs.pruna.ai/en/stable/docs_pruna_endpoints/performance_models/p-image-2.html) together as each direction finishes. Each board is one complete 1536 × 864 PNG, including the lettering. Each audio track is 24 kHz mono PCM16.
+6. [Saaras v4](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/word-level-timestamps) measures the words as soon as audio is ready. Longer clips split near quiet moments for the 30-second REST limit. [Alignment](chalk/alignment.py) matches the observations to the unmodified script, preserving repetitions, pauses and local offsets. A label uses the first word of its name in the assigned phrase, or the phrase onset for an unspoken caption.
 
 The planner assigns the duration across 2 to 14 connected scenes. Each director receives the same example and visual conventions, the state of its neighbors and the words available for narration. This lets directors work in parallel while maintaining continuity.
 
 For a one-minute lesson at normal pace the budget is 132 words over three scenes. The first scene can take up to 44 words. Timing is ultimately measured against recorded speech.
 
+## Reading the timeline
+
+The lesson manifest orders the scenes and records their start and end samples. All intervals use an inclusive start and exclusive end. To locate an event in seconds, add the scene's `start_sample` to the event's local `start_sample` and divide by 24,000. Audio is concatenated in plan order without trimming or stretching.
+
+| Path below `runs/<id>/assets/` | Contents |
+|---|---|
+| `manifest.json`, `lesson.wav` | Final ordered scene index with hashes and continuous audio |
+| `s01/director.json`, `s01/prompt.json` | Full script and visual instructions, then the exact compact board prompt |
+| `s01/image/board.png`, `s01/narration.wav` | Original drawing and corresponding scene audio |
+| `s01/observations.json` | Transcript words and their observed times in seconds |
+| `s01/timing.json` | Original script words, phrase cues, label onsets and matching beat IDs |
+| `s01/manifest.json` | Scene completion marker and file digests |
+
+Word sources distinguish measured times (`saaras`), shared observations divided across words (`split`) and estimated gaps (`interpolated`). Coverage is the fraction of script words supported by timestamped observations, including splits. It does not measure timing accuracy. Unspoken labels use `phrase`.
+
 ## Run privacy and recovery
 
-The [local worker](chalk/run.py) reserves a directory before submitting a request. The same run ID cannot submit twice in the same directory. Inspect `receipt.json` for status, request digest and response timing. A timeout can leave billing uncertain. Check provider history before creating a new run. The command never retries automatically.
+The [planner](chalk/run.py) reserves a directory for each paid plan. The assets command takes a process lock for that run, validates the plan and records separate receipts for direction, speech, transcription and artwork. The files include request hashes and elapsed milliseconds.
+
+After interruption, rerun **assets** with the same ID and settings. Completed scenes are checked locally. Unfinished scenes reuse recorded Sarvam responses and resume accepted Pruna predictions by ID. The worker can retry status reads. It stops on an uncertain submission, a rejected request or damaged files. Check the private receipt and provider usage before starting any replacement run. Deleting a receipt or changing run IDs can lose duplicate protection.
 
 The ignored `runs/` directory contains private topics and exact provider responses, which can include reasoning. Restrict access to it. Never attach it to issues or share it publicly. The key travels only in a request header. This local workflow provides no multi-host coordination.
 
@@ -55,8 +93,8 @@ uv run --frozen ruff format --check chalk tests
 uv run --frozen python -m pytest -q
 ```
 
-The tests run offline after installation, including malformed replies, incomplete streams, provider errors, timeout handling and duplicate run IDs. GitHub Actions does not need API keys.
+The suite uses offline HTTP fixtures and real WAV and PNG codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. GitHub Actions does not need API keys.
 
 ## Next stages
 
-Bulbul narration and Saaras word timing come next. Pruna will produce a complete illustrated board for each scene. Cerebras will resolve complex visual regions so the rendering engine can reveal the original ink on the spoken cue. See [implementation status](IMPLEMENTATION_STATUS.md).
+Next, locate lettering and drawings on the board, use Cerebras for ambiguous visual regions and reveal the original ink on the spoken cue. See [implementation status](IMPLEMENTATION_STATUS.md).

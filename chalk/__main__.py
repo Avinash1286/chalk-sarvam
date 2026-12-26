@@ -11,22 +11,75 @@ import httpx
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
+from .assets import build
 from .lesson import Duration, LessonRequest, Pace
 from .run import RunError, submit
 from .sarvam import MODEL, request_body
+from .speech import DEFAULT_VOICE
+
+
+def _credentials() -> tuple[str, str]:
+    values = dotenv_values(Path(".env"), encoding="utf-8-sig", interpolate=False)
+
+    def lookup(name: str) -> str:
+        return os.environ.get(name) or values.get(name) or ""
+
+    return lookup("SARVAM_API_KEY"), lookup("PRUNA_API_KEY")
+
+
+def _options(args: list[str] | None) -> argparse.Namespace:
+    cli = argparse.ArgumentParser(description="Create an English whiteboard lesson.")
+    commands = cli.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("preview", "Offline word allocation"),
+        ("plan", "Generate a paid plan with Sarvam"),
+    ):
+        parser = commands.add_parser(name, help=help_text)
+        parser.add_argument("--topic", help="Omit to read from standard input.")
+        parser.add_argument(
+            "--seconds", type=int, choices=get_args(Duration.__value__), default=180
+        )
+        parser.add_argument("--pace", choices=get_args(Pace.__value__), default="normal")
+        if name == "plan":
+            parser.add_argument("--run-id", required=True, help="New private lesson ID.")
+    assets = commands.add_parser(
+        "assets", help="Produce drawings, narration and word timing from a paid plan"
+    )
+    assets.add_argument("--run-id", required=True, help="Existing private plan ID.")
+    assets.add_argument("--voice", default=DEFAULT_VOICE, help="Bulbul v4 Flash English persona")
+    assets.add_argument("--quality", choices=("high", "medium"), default="high")
+    assets.add_argument("--workers", type=int, default=6, help="Parallel scenes per operation")
+    return cli.parse_args(args)
+
+
+def _assets(options: argparse.Namespace) -> dict:
+    sarvam, pruna = _credentials()
+    with httpx.Client(trust_env=False, timeout=httpx.Timeout(180.0, connect=15.0)) as client:
+        manifest = build(
+            root=Path("runs"),
+            run_id=options.run_id,
+            client=client,
+            sarvam_key=sarvam,
+            pruna_key=pruna,
+            voice=options.voice,
+            quality=options.quality,
+            workers=options.workers,
+        )
+    return {
+        "status": "assets_complete",
+        "scenes": len(manifest["scenes"]),
+        "seconds": round(manifest["duration_samples"] / manifest["sample_rate"], 3),
+        "words": sum(s["word_count"] for s in manifest["scenes"]),
+        "scene_coverage": [round(s["coverage"], 4) for s in manifest["scenes"]],
+    }
 
 
 def main(args: list[str] | None = None) -> int:
-    cli = argparse.ArgumentParser(description="Plan an English whiteboard lesson with Sarvam 105B.")
-    cli.add_argument("command", choices=["preview", "plan"], help="Only plan uses API credits.")
-    cli.add_argument("--topic", help="Omit to read the topic from standard input.")
-    cli.add_argument("--seconds", type=int, choices=get_args(Duration.__value__), default=180)
-    cli.add_argument("--pace", choices=get_args(Pace.__value__), default="normal")
-    cli.add_argument("--run-id", help="Required for plan. Use one ID per intended generation.")
-    options = cli.parse_args(args)
-    if options.command == "plan" and not options.run_id:
-        cli.error("plan requires --run-id")
+    options = _options(args)
     try:
+        if options.command == "assets":
+            print(json.dumps(_assets(options)))
+            return 0
         request = LessonRequest(
             topic=options.topic if options.topic is not None else sys.stdin.read(),
             seconds=options.seconds,
@@ -41,9 +94,7 @@ def main(args: list[str] | None = None) -> int:
         if options.command == "preview":
             summary.update(status="offline_preview", stream=request_body(request)["stream"])
         else:
-            key = os.environ.get("SARVAM_API_KEY") or dotenv_values(
-                Path(".env"), encoding="utf-8-sig", interpolate=False
-            ).get("SARVAM_API_KEY")
+            key, _ = _credentials()
             with httpx.Client(
                 trust_env=False, timeout=httpx.Timeout(180.0, connect=15.0)
             ) as client:

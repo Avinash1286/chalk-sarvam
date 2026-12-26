@@ -90,7 +90,7 @@ def _events(text: str):
     raise ReplyError("incomplete_stream")
 
 
-def read_reply(raw: bytes, request: LessonRequest, *, streaming: bool) -> tuple[LessonPlan, dict]:
+def read_completion(raw: bytes, *, streaming: bool) -> tuple[dict, dict]:
     """Decode a private HTTP response after receipt, including the final usage-only SSE chunk."""
     try:
         text = raw.decode("utf-8")
@@ -124,7 +124,20 @@ def read_reply(raw: bytes, request: LessonRequest, *, streaming: bool) -> tuple[
                 parts.append(content)
         if reason != "stop":
             raise ReplyError("missing_stop")
-        parsed = _object("".join(parts))
+        content = "".join(parts)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        raise ReplyError("invalid_response") from None
+    if not content.strip():
+        raise ReplyError("empty_answer")
+    try:
+        return _object(content), receipt
+    except (ValueError, RecursionError):
+        raise ReplyError("invalid_answer") from None
+
+
+def read_reply(raw: bytes, request: LessonRequest, *, streaming: bool) -> tuple[LessonPlan, dict]:
+    parsed, receipt = read_completion(raw, streaming=streaming)
+    try:
         return normalize_plan(parsed, request), receipt
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ReplyError("invalid_plan") from None

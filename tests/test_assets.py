@@ -1,0 +1,287 @@
+"""Exercise the full private pipeline without a live service or API keys."""
+
+import base64
+import io
+import json
+import threading
+from collections import Counter
+
+import httpx
+import pytest
+from PIL import Image
+
+from chalk import pruna, speech
+from chalk.__main__ import main
+from chalk.alignment import SAMPLE_RATE
+from chalk.assets import _exclusive, build
+from chalk.direction import direct
+from chalk.lesson import LessonRequest
+from chalk.paid import STT, TTS
+from chalk.run import RunError, submit
+from chalk.sarvam import ENDPOINT
+
+S_KEY = "test-sarvam-credential"
+P_KEY = "test-pruna-credential"
+QUESTION = "Why do satellites orbit?"
+DRAFT = {
+    "teaching_point": "Gravity accelerates the falling stone downward.",
+    "composition": "One stone moving down beside a cliff.",
+    "beats": [
+        {
+            "phrase": "Drop the stone.",
+            "position": "top left",
+            "drawing": "Round orange stone beside a cliff edge.",
+            "labels": [],
+        },
+        {
+            "phrase": "Gravity pulls it down.",
+            "position": "below the stone",
+            "drawing": "A straight downward blue arrow.",
+            "labels": [{"text": "Gravity", "position": "right of arrow"}],
+        },
+    ],
+}
+SCRIPT = "Drop the stone. Gravity pulls it down."
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def answer(obj):
+    return httpx.Response(
+        200,
+        json={
+            "id": "turn",
+            "choices": [{"message": {"content": json.dumps(obj)}, "finish_reason": "stop"}],
+            "usage": {"total_tokens": 95},
+        },
+    )
+
+
+@pytest.fixture
+def planned(tmp_path, orbit):
+    root = tmp_path / "runs"
+    with httpx.Client(transport=httpx.MockTransport(lambda request: answer(orbit))) as client:
+        submit(
+            LessonRequest(topic=QUESTION, seconds=60),
+            key=S_KEY,
+            root=root,
+            run_id="orbit",
+            client=client,
+        )
+    return root
+
+
+class Providers:
+    def __init__(self, *, overlap=False, interrupt=False):
+        self.calls = Counter()
+        self.overlap = overlap
+        self.interrupt = interrupt
+        self.directions = threading.Barrier(3, timeout=8)
+        self.media = threading.Barrier(6, timeout=8)
+        self.lock = threading.Lock()
+        data = io.BytesIO()
+        Image.new("RGB", pruna.SIZE, "white").save(data, format="PNG")
+        self.png = data.getvalue()
+        self.pcm = b"\x01\x00" * SAMPLE_RATE * 2
+
+    def __call__(self, request):
+        url = str(request.url)
+        with self.lock:
+            self.calls[url] += 1
+            number = self.calls[url]
+        if request.url.host == "api.sarvam.ai":
+            assert (
+                request.headers["api-subscription-key"] == S_KEY and "apikey" not in request.headers
+            )
+        else:
+            assert (
+                request.headers["apikey"] == P_KEY and "api-subscription-key" not in request.headers
+            )
+        if url == ENDPOINT:
+            body = json.loads(request.content)
+            assert "max_tokens" not in body and "max_completion_tokens" not in body
+            assert body["model"] == "sarvam-105b"
+            assert body["response_format"]["json_schema"]["strict"]
+            assert "$ref" not in str(body["response_format"])
+            if self.overlap:
+                self.directions.wait()
+            return answer(DRAFT)
+        if url == TTS:
+            if self.overlap:
+                self.media.wait()
+            assert json.loads(request.content)["text"] == SCRIPT
+            wav = speech.write_wav(self.pcm)
+            return httpx.Response(200, json={"audios": [base64.b64encode(wav).decode()]})
+        if url == STT:
+            assert self.pcm in request.content
+            observations = [
+                {"text": w, "start": i / 4, "end": i / 4 + 0.2}
+                for i, w in enumerate(SCRIPT.split())
+            ]
+            return httpx.Response(200, json={"words": observations})
+        if url == pruna.ENDPOINT:
+            if self.overlap:
+                self.media.wait()
+            return httpx.Response(201, json={"id": f"p{number}"})
+        if "/status/" in url:
+            return httpx.Response(
+                200, json={"status": "succeeded", "output": "/v1/predictions/delivery/finished.png"}
+            )
+        assert url == pruna.ENDPOINT + "/delivery/finished.png"
+        if self.interrupt and number == 1:
+            raise httpx.ReadTimeout("network failure")
+        return httpx.Response(200, content=self.png, headers={"Content-Type": "image/png"})
+
+
+def assets(root, handler, **kwargs):
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        return build(
+            root=root, run_id="orbit", client=client, sarvam_key=S_KEY, pruna_key=P_KEY, **kwargs
+        )
+
+
+def offline(request):
+    pytest.fail(f"Unexpected network call to {request.url.host}")
+
+
+def test_real_asset_pipeline_overlap_timing_and_order(planned, monkeypatch, capsys):
+    api = Providers(overlap=True)
+    lesson = assets(planned, api)
+    folder = planned / "orbit" / "assets"
+    assert lesson == read(folder / "manifest.json")
+    assert [s["id"] for s in lesson["scenes"]] == ["s01", "s02", "s03"]
+    assert lesson["duration_samples"] == 6 * SAMPLE_RATE
+    assert speech.read_pcm((folder / "lesson.wav").read_bytes()) == api.pcm * 3
+    for i, scene in enumerate(lesson["scenes"]):
+        sub = folder / scene["id"]
+        assert scene["start_sample"] == i * 2 * SAMPLE_RATE
+        assert scene["end_sample"] == (i + 1) * 2 * SAMPLE_RATE
+        assert scene["coverage"] == 1
+        director = read(sub / "director.json")
+        assert director["script"] == SCRIPT
+        prompt = (sub / "prompt.json").read_text(encoding="utf-8")
+        assert prompt == read(sub / "image" / "request.json")["input"]["prompt"]
+        assert SCRIPT not in prompt and "phrase" not in prompt and QUESTION not in prompt
+        assert json.loads(prompt)["features"][1]["labels"][0]["text"] == "Gravity"
+        track = read(sub / "timing.json")
+        assert track["heading"]["start_sample"] == 0
+        assert track["cues"][1]["beat_id"] == director["beats"][1]["id"]
+        assert track["cues"][1]["start_sample"] == 18000
+        assert track["cues"][1]["labels"] == [
+            {"text": "Gravity", "start_sample": 18000, "source": "saaras"}
+        ]
+        assert (sub / "image" / "board.png").read_bytes() == api.png
+    for url in [TTS, STT, ENDPOINT, pruna.ENDPOINT]:
+        assert api.calls[url] == 3
+    for file in folder.rglob("*"):
+        if file.is_file() and not file.name.startswith("."):
+            assert S_KEY.encode() not in file.read_bytes()
+            assert P_KEY.encode() not in file.read_bytes()
+    assert assets(planned, offline) == lesson
+    monkeypatch.chdir(planned.parent)
+    monkeypatch.setenv("SARVAM_API_KEY", S_KEY)
+    monkeypatch.setenv("PRUNA_API_KEY", P_KEY)
+    monkeypatch.setattr(httpx.Client, "send", lambda self, request, **kw: offline(request))
+    assert main(["assets", "--run-id", "orbit"]) == 0
+    output = capsys.readouterr().out
+    assert SCRIPT not in output and QUESTION not in output
+    assert json.loads(output)["seconds"] == 6
+
+
+def test_resume_only_accepted_gets_after_interrupted_transfer(planned):
+    api = Providers(interrupt=True)
+    with pytest.raises(RunError, match="transfer interrupted"):
+        assets(planned, api)
+    assert not (planned / "orbit" / "assets" / "manifest.json").exists()
+    lesson = assets(planned, api)
+    assert len(lesson["scenes"]) == 3
+    assert api.calls[pruna.ENDPOINT + "/delivery/finished.png"] == 4
+    for url in [TTS, STT, ENDPOINT, pruna.ENDPOINT]:
+        assert api.calls[url] == 3
+
+
+@pytest.mark.parametrize(
+    "name", ["plan.json", "brief.json", "response.bin", "directors.json", "request.json"]
+)
+def test_changed_plan_blocks_new_spend(planned, name):
+    (planned / "orbit" / name).write_bytes(b"{}")
+    with pytest.raises(RunError, match="unmodified"):
+        assets(planned, offline)
+
+
+def test_frozen_settings_and_integrity_checks(planned):
+    assets(planned, Providers())
+    with pytest.raises(RunError, match="settings"):
+        assets(planned, offline, voice="different")
+    (planned / "orbit" / "assets" / "s02" / "image" / "board.png").unlink()
+    with pytest.raises(RunError, match="missing or changed"):
+        assets(planned, offline)
+
+
+def test_duplicate_invocation_excluded(planned):
+    with _exclusive(planned / "orbit"), pytest.raises(RunError, match="already"):
+        assets(planned, offline)
+
+
+def test_no_paid_work_if_pruna_key_missing(planned):
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        with pytest.raises(RunError, match="PRUNA_API_KEY"):
+            build(root=planned, run_id="orbit", sarvam_key=S_KEY, pruna_key="", client=client)
+    assert not (planned / "orbit" / "assets").exists()
+
+
+@pytest.mark.parametrize("valid_repair", [True, False])
+def test_only_one_correction_even_after_restart(planned, valid_repair):
+    directory = planned / "orbit"
+    job = read(directory / "directors.json")[0]
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        return answer(DRAFT if valid_repair and len(bodies) == 2 else {"beats": []})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        for _ in range(2):
+            if valid_repair:
+                director, _ = direct(client=client, key=S_KEY, job=job, directory=directory)
+                assert director["script"] == SCRIPT
+            else:
+                with pytest.raises(RunError, match="one correction"):
+                    direct(client=client, key=S_KEY, job=job, directory=directory)
+                assert not (directory / "director.json").exists()
+    assert len(bodies) == 2
+    assert "fix_fields" in bodies[1]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "malformed", "refused"])
+def test_no_creative_correction_on_missing_receipt(planned, failure):
+    directory = planned / "orbit"
+    job = read(directory / "directors.json")[0]
+    calls = []
+
+    def timeout(request):
+        calls.append(request)
+        if failure == "malformed":
+            return httpx.Response(200, content=b"partial")
+        if failure == "refused":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": None, "refusal": "declined"},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+            )
+        raise httpx.ReadTimeout("lost")
+
+    with httpx.Client(transport=httpx.MockTransport(timeout)) as client:
+        for _ in range(2):
+            with pytest.raises(RunError):
+                direct(client=client, key=S_KEY, job=job, directory=directory)
+    assert len(calls) == 1
+    assert not (directory / "correction").exists()

@@ -1,4 +1,4 @@
-name: Lesson planner
+name: Lesson pipeline
 
 on: [push, pull_request]
 

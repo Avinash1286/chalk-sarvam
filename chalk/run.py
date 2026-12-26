@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 
@@ -20,12 +21,16 @@ class RunError(Exception):
 
 def _save(path: Path, data: bytes) -> None:
     # The run directory is claimed exclusively before any writes.
-    temp = path.with_suffix(path.suffix + ".partial")
-    with temp.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    temp.replace(path)
+    fd, name = tempfile.mkstemp(dir=path.parent, suffix=".partial")
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _encode(value: object) -> bytes:
@@ -43,16 +48,20 @@ def materialize(raw: bytes, request: LessonRequest, streaming: bool, directory: 
     return plan
 
 
+def run_directory(root: Path, run_id: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", run_id):
+        raise RunError("Use a short run ID with lowercase letters, digits, underscores or dashes.")
+    return root / run_id
+
+
 def submit(
     request: LessonRequest, *, key: str, root: Path, run_id: str, client: httpx.Client
 ) -> LessonPlan:
     if not key or not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
         raise RunError("Configure SARVAM_API_KEY in the environment or local .env.")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", run_id):
-        raise RunError("Use a short run ID with lowercase letters, digits, underscores or dashes.")
+    directory = run_directory(root, run_id)
     body = request_body(request)
     payload = _encode(body)
-    directory = root / run_id
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     except FileExistsError:
