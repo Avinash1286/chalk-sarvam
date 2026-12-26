@@ -1,0 +1,111 @@
+"""Local private worker. One immutable request and at most one submission per run."""
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import httpx
+
+from .lesson import LessonPlan, LessonRequest
+from .planning import director_inputs
+from .sarvam import ENDPOINT, MODEL, ReplyError, read_reply, request_body
+
+
+class RunError(Exception):
+    """An actionable message safe to display on the console."""
+
+
+def _save(path: Path, data: bytes) -> None:
+    # The run directory is claimed exclusively before any writes.
+    temp = path.with_suffix(path.suffix + ".partial")
+    with temp.open("xb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temp.replace(path)
+
+
+def _encode(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+
+
+def materialize(raw: bytes, request: LessonRequest, streaming: bool, directory: Path) -> LessonPlan:
+    """Revalidate recorded bytes without contacting Sarvam."""
+    plan, metadata = read_reply(raw, request, streaming=streaming)
+    handoffs = director_inputs(plan, request)
+    _save(directory / "directors.json", _encode(handoffs))
+    _save(directory / "usage.json", _encode(metadata))
+    # The plan is the final commit marker. Consumers never receive partial scenes.
+    _save(directory / "plan.json", _encode(plan.model_dump()))
+    return plan
+
+
+def submit(
+    request: LessonRequest, *, key: str, root: Path, run_id: str, client: httpx.Client
+) -> LessonPlan:
+    if not key or not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
+        raise RunError("Configure SARVAM_API_KEY in the environment or local .env.")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", run_id):
+        raise RunError("Use a short run ID with lowercase letters, digits, underscores or dashes.")
+    body = request_body(request)
+    payload = _encode(body)
+    directory = root / run_id
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except FileExistsError:
+        raise RunError(
+            "Run already exists. Check its local receipt before any further request."
+        ) from None
+
+    _save(directory / "request.json", payload)
+    _save(directory / "brief.json", _encode(request.model_dump()))
+    receipt = {
+        "model": MODEL,
+        "request_sha256": hashlib.sha256(payload).hexdigest(),
+        "status": "submitted",
+    }
+    path = directory / "receipt.json"
+    _save(path, _encode(receipt))
+    started = time.perf_counter()
+    try:
+        response = client.post(
+            ENDPOINT,
+            content=payload,
+            headers={"api-subscription-key": key, "content-type": "application/json"},
+            follow_redirects=False,
+        )
+    except httpx.RequestError:
+        receipt["status"] = "unknown"
+        _save(path, _encode(receipt))
+        raise RunError(
+            "No complete provider response. Check usage before doing anything else."
+        ) from None
+
+    receipt["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+    receipt["http_status"] = response.status_code
+    if not response.is_success:
+        receipt["status"] = "rejected" if 400 <= response.status_code < 500 else "unknown"
+        if "retry-after" in response.headers:
+            receipt["retry_after"] = response.headers["retry-after"]
+        _save(path, _encode(receipt))
+        raise RunError(f"Sarvam HTTP {response.status_code}. No retry was sent.")
+
+    raw = response.content
+    if key.encode() in raw:
+        receipt["status"] = "sensitive_response"
+        _save(path, _encode(receipt))
+        raise RunError("Response could not be stored safely.")
+    _save(directory / "response.bin", raw)
+    receipt["response_sha256"] = hashlib.sha256(raw).hexdigest()
+    try:
+        plan = materialize(raw, request, body["stream"], directory)
+    except ReplyError as exc:
+        receipt["status"] = str(exc)
+        _save(path, _encode(receipt))
+        raise RunError(f"Sarvam response unusable ({exc}). No retry was sent.") from None
+    receipt["status"] = "complete"
+    _save(path, _encode(receipt))
+    return plan

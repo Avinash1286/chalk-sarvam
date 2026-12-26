@@ -3,6 +3,7 @@
 import re
 from typing import get_args
 
+from .brief import subject_rules
 from .lesson import Heading, LessonPlan, LessonRequest, Role
 
 
@@ -69,6 +70,7 @@ def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
     """Give every scene its neighbors without waiting for their artwork."""
     scenes = plan.scenes
     shared = plan.model_dump(exclude={"scenes"})
+    constraints = {"relevant_subject_rules": subject_rules(request.topic)}
     outline = [
         s.model_dump(include={"id", "title", "micro_idea", "handoff_question"}) for s in scenes
     ]
@@ -79,6 +81,7 @@ def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
         job = {
             "topic": request.topic,
             "target_seconds": request.seconds,
+            "quality_contract": constraints,
             "lesson_plan": {
                 **shared,
                 "outline": outline[:2] if first and len(scenes) >= 4 else outline,
