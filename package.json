@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "convex": "convex dev --local-cloud-port 3290 --local-site-port 3291 --tail-logs disable",
-    "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs && node --check scripts/studio.mjs && node --check scripts/media-events.mjs && npm run build && npm run test:studio",
+    "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs && node --check scripts/studio.mjs && node --check scripts/media-events.mjs && npm run build && npm run test:studio && npm run test:control",
     "dev": "vite studio",
     "build": "tsc --noEmit -p studio && vite build studio",
     "test:studio": "node --experimental-strip-types --test studio/tests/*.test.mjs",
+    "test:control": "node --test tests/*.test.mjs",
     "test:chrome": "uv run --frozen python -m scripts.check_studio"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "convex-test": "0.0.76",
     "playwright": "^1.62.1",
     "postcss": "8.5.35",
     "prettier": "3.10.3",

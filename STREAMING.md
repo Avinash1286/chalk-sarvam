@@ -48,7 +48,7 @@ Generation is disabled by default. To enable it, set `CHALK_ENABLE_PAID=1` for b
 uv run --frozen python -m chalk.studio generate --key unique-lesson-1 --seconds 60
 ```
 
-A new request first runs the planner, scene direction, Bulbul narration, Pruna artwork and Saaras alignment. The current renderer starts when the full illustrated lesson and audio manifest are committed. Playback overlaps rendering, encoding and verification. It does not overlap the initial provider calls. The worker keeps generation receipts and intermediate provider inputs locally in `runs/generated-<id>/`. Keep this directory private.
+After planning and scripting, the worker starts scene direction and Bulbul narration in parallel. It requests Pruna artwork and Saaras timing as each input becomes available. Once the speech clock and the first verified scene are ready, rendering can begin while other drawings finish. The worker keeps generation receipts and intermediate provider inputs locally in `runs/generated-<id>/`. Keep this directory private and follow the [retention guide](RETENTION.md).
 
 ## HTTP interface
 
@@ -56,7 +56,9 @@ Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Studio uses it
 
 | Request | Result |
 |---|---|
-| POST, GET or DELETE /v1/session | Sign in, read the current user, catalog and preferences, or revoke a browser session. |
+| GET /v1/auth/config | Studio sign-in mode, either local or cognito. |
+| GET /v1/auth/start, /v1/auth/callback, /v1/auth/logout | Hosted mode only. Begin managed sign-in, exchange the one-time code, or redirect to Cognito sign-out after deleting the Studio session. |
+| POST, GET or DELETE /v1/session | Sign in with a local account (POST only in local mode), read the current user, catalog and preferences, or revoke browser credentials. |
 | GET or PUT /v1/settings | Read or replace per-account settings with an optimistic revision. |
 | GET /v1/jobs | Newest private lessons first. Follow the returned cursor until null. |
 | POST /v1/jobs/render | Private application/zip bundle, at most 256 MiB. Returns 202 with id and status. |
@@ -70,7 +72,7 @@ Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Studio uses it
 | GET or HEAD /v1/jobs/{id}/lesson.mp4 | Completed file with byte ranges, 206 and 416 responses. |
 | DELETE /v1/jobs/{id} | Cancels work and revokes further media access. A scheduled task removes the stored files in bounded batches. An idempotency tombstone remains. |
 
-The gateway checks the ticket and sets a one-hour, read-only HttpOnly cookie for the selected lesson. Ticket and cookie state is local to one gateway process. Restarting the gateway requires a fresh ticket. Keep access logging disabled for one-time links. Service roles authenticate separately on the Convex HTTP actions. Treat the entire local machine and the ZIP as private. There is no public signup, multi-process session service or public sharing in this preview.
+Any gateway replica can redeem a valid ticket once and set a one-hour, read-only HttpOnly cookie scoped to the selected lesson. Convex checks the job owner, session kind and expiry and consumes tickets atomically. Deleting the lesson revokes access. Keep access logs disabled for one-time links and sign-in callbacks. The gateway and worker use separate secrets for Convex HTTP actions. Treat the local machine and ZIP as private. See [hosted sign-in](HOSTING.md) for deployment boundaries.
 
 ## Streaming and failure recovery
 

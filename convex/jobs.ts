@@ -179,6 +179,19 @@ export const status = internalQuery({
   handler: async (ctx, args) => summary(await owned(ctx, args)),
 });
 
+// A worker may retire local copies only after a terminal generation. Do not
+// expose another worker's lease, private lesson details or any file URLs.
+export const retention = internalQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const jobId = ctx.db.normalizeId("jobs", id);
+    const job = jobId && (await ctx.db.get("jobs", jobId));
+    if (!job || job.kind !== "generate" ||
+        (job.status !== "complete" && job.status !== "cancelled")) return null;
+    return { id: job._id, status: job.status, updatedAt: job.updatedAt };
+  },
+});
+
 export const library = internalQuery({
   args: { owner: v.string(), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { owner, cursor }) => {

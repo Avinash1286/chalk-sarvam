@@ -11,7 +11,10 @@
 import type * as crons from "../crons.js";
 import type * as http from "../http.js";
 import type * as jobs from "../jobs.js";
+import type * as sessionSchema from "../sessionSchema.js";
+import type * as sessions from "../sessions.js";
 import type * as storage from "../storage.js";
+import type * as storageSchema from "../storageSchema.js";
 
 import type {
   ApiFromModules,
@@ -23,7 +26,10 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   http: typeof http;
   jobs: typeof jobs;
+  sessionSchema: typeof sessionSchema;
+  sessions: typeof sessions;
   storage: typeof storage;
+  storageSchema: typeof storageSchema;
 }>;
 
 /**

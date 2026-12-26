@@ -57,6 +57,8 @@ def check(gateway, worker):
             return job["id"], args
 
         job, initial = create("first")
+        expect(403, gateway.call, "retention", id=job)
+        assert worker.call("retention", id=job) is None
         target = dict(id=job, owner=owner)
         lease, source = acquire(worker, job)
         title = "Momentum"
@@ -105,6 +107,7 @@ def check(gateway, worker):
         print("Safe resume, worker fencing and multi-batch deletion passed.", flush=True)
 
         paid, _ = create("paid", "generate")
+        assert worker.call("retention", id=paid) is None
         lease, original = acquire(worker, paid)
         recovered = dict(
             id=paid,
@@ -164,9 +167,13 @@ def check(gateway, worker):
             poster=worker.upload(b"thumbnail", "image/jpeg"),
         )
         expected = gateway.call("file", owner=owner, id=ready, index=-3)
+        completed = worker.call("retention", id=ready)
+        assert completed == dict(id=ready, status="complete", updatedAt=completed["updatedAt"])
+        assert completed["updatedAt"] > 0
         assert b"".join(gateway.chunks(expected)) == b"thumbnail"
         expect(404, gateway.call, "file", owner=other, id=ready, index=-3)
         gateway.call("cancel", owner=owner, id=ready)
+        assert worker.call("retention", id=ready)["status"] == "cancelled"
         wait_for_deletion(gateway, bundle)
         wait_for_deletion(gateway, expected)
         ids = [paid, *(create(f"test-{i}")[0] for i in range(24))]

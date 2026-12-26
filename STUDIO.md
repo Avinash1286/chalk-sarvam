@@ -1,6 +1,6 @@
 # Chalk AI Studio
 
-Studio is a private React application served by FastAPI. Convex holds the lesson library, preferences, job state, verified media and playback manifests. Use a local machine you trust. The gateway supports a single process and local accounts here. Hosting and external identity providers are separate work.
+Studio is a private React application served by FastAPI. Convex holds the lesson library, preferences, sessions, job state, verified media and playback manifests. The instructions below use local accounts on a trusted machine. For managed sign-in see [hosted Studio](HOSTING.md).
 
 ## Run Studio
 
@@ -60,12 +60,13 @@ With approval for any missing paid operations, use the [asset command](README.md
 
 ## Privacy and checks
 
-Sign-in sets a private HttpOnly, SameSite=Strict cookie. The session expires after 12 hours or when the gateway restarts. Browser writes require a Studio header and matching origin. The gateway handles owner selection and checks access for every media request. Credentials for CLI access, Convex and inference stay on the server. Keep the gateway on loopback. This setup has no public self-registration, hosted identity provider or cross-process session store.
+Sign-in sets a private HttpOnly, SameSite=Strict cookie. Its 12-hour session survives gateway restarts. Convex stores a digest of the random credential. Signing out revokes the current browser's credentials across gateway replicas. Browser writes require a Studio header and matching origin. The gateway selects the owner and checks access for every media request. Keep CLI credentials, Convex secrets and inference keys on the server. Keep local accounts on loopback. Follow the [retention guide](RETENTION.md) for private worker data.
 
-Run `npm run check` for type checks, the production build and player tests. Run `uv run --frozen python -m pytest -q` for Python tests. With an **idle, dedicated local Convex deployment**, configured secrets and no other workers or gateway running, use the following checks.
+Run `npm run check` for type checks, the production build and player and control tests. Run `node studio/tests/auth.mjs` for the offline Chrome sign-in flow and `uv run --frozen python -m pytest -q` for Python tests. With an **idle, dedicated local Convex deployment**, configured secrets and no other workers or gateway running, use the following checks.
 
 ```powershell
 uv run --frozen python -m scripts.check_library
+uv run --frozen python -m scripts.check_sessions --expiry
 npm run test:chrome
 ```
 

@@ -1,14 +1,14 @@
 # Chalk AI
 
-![Lesson pipeline checks](https://github.com/Avinash1286/chalk-sarvam/actions/workflows/planner.yml/badge.svg)
-
 **Learn a New Skill · Sarvam Year-End Hackathon**
 
-Chalk is a whiteboard lesson generator. Its planner starts with one concrete object, changes one thing at a time and brings the final drawing back to the opening question.
+Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule. As the tutor explains scattering, the whiteboard fills in the path of the blue light. Chalk turns a question into a narrated lesson you can pause, replay and download.
 
-**Stage 5 · Chalk AI Studio.** Ask a question, choose a voice and length, and start watching while the lesson is still rendering. Search previous chats, browse the private gallery and download completed lessons in 1080p.
+[Watch the 15-second demo](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md) · [Chrome benchmarks](IMPLEMENTATION_STATUS.md#stage-6) · [Release notes](RELEASE.md)
 
-[Run Studio locally](STUDIO.md) with React, FastAPI, Convex and a Python worker. New provider requests are off by default. See [streaming and recovery](STREAMING.md) for the CLI, single-lesson player and API.
+Sarvam 105B plans the lesson and directs each board. Bulbul speaks the script, Saaras measures the words, and Chalk reveals the matching parts of each Pruna drawing as you listen. The player can start before the last scene finishes. In ten consecutive local Chrome trials with live providers, median time from Generate to playback was **21.98 seconds**. [See all attempts and limitations](IMPLEMENTATION_STATUS.md#stage-6).
+
+**Stage 7 · Private Studio and a read-only preview.** Run the [React workspace](STUDIO.md) with FastAPI, Convex and a Python worker. Keep a private gallery across restarts or configure [invite-only hosted sign-in](HOSTING.md). The separate [captioned demo page](showcase/) needs no account, API keys or worker. Fresh generation and automatic upload cleanup are disabled by default.
 
 ## Try the planner
 
@@ -112,13 +112,15 @@ The ignored `runs/` directory contains private topics and exact provider respons
 ## Verify the build
 
 ```sh
-uv run --frozen ruff check chalk tests
-uv run --frozen ruff format --check chalk tests
+uv run --frozen ruff check chalk tests scripts showcase
+uv run --frozen ruff format --check chalk tests scripts showcase
 uv run --frozen python -m pytest -q
+npm ci
+npm run check
 ```
 
 The suite uses offline HTTP fixtures and real WAV, PNG, H.264 and AAC codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. GitHub Actions does not need API keys.
 
-## Next stages
+## Operating the project
 
-Next comes hosted identity, deployment and retention management. See [implementation status](IMPLEMENTATION_STATUS.md).
+See [streaming and recovery](STREAMING.md), [worker and file retention](RETENTION.md) and the [implementation log](IMPLEMENTATION_STATUS.md) for measured results and remaining checks.

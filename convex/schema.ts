@@ -1,5 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { sessionTables } from "./sessionSchema";
+import { storageTables } from "./storageSchema";
 
 export const kind = v.union(v.literal("render"), v.literal("generate"));
 export const failure = v.union(
@@ -30,6 +32,8 @@ export const options = {
 export const details = v.object({ topic: v.string(), ...options });
 
 export default defineSchema({
+  ...sessionTables,
+  ...storageTables,
   resumes: defineTable({
     owner: v.string(),
     key: v.string(),

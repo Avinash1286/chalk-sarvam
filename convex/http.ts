@@ -56,6 +56,8 @@ function route(name: string, role: Role, target: Target) {
         return reply(400, { error: "invalid_request" });
       }
       if (name === "claim") args.lease = crypto.randomUUID();
+      // Request time comes from this action. Cached reads must never extend a session.
+      if (name === "session") args.now = Date.now();
       try {
         const result =
           "query" in target
@@ -78,6 +80,10 @@ function route(name: string, role: Role, target: Target) {
 }
 
 route("upload", "either", { mutation: internal.storage.upload });
+route("issueSession", "gateway", { mutation: internal.sessions.issueSession });
+route("consumeSession", "gateway", { mutation: internal.sessions.consumeSession });
+route("revokeSessions", "gateway", { mutation: internal.sessions.revokeSessions });
+route("session", "gateway", { query: internal.sessions.session });
 route("create", "gateway", { mutation: internal.jobs.create });
 route("status", "gateway", { query: internal.jobs.status });
 route("library", "gateway", { query: internal.jobs.library });
@@ -87,6 +93,7 @@ route("file", "gateway", { query: internal.jobs.file });
 route("cancel", "gateway", { mutation: internal.jobs.cancel });
 route("resume", "gateway", { mutation: internal.jobs.resume });
 route("claim", "worker", { mutation: internal.jobs.claim });
+route("retention", "worker", { query: internal.jobs.retention });
 route("restore", "worker", { mutation: internal.jobs.restore });
 route("heartbeat", "worker", { mutation: internal.jobs.heartbeat });
 route("start", "worker", { mutation: internal.jobs.start });

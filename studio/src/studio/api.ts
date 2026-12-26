@@ -182,15 +182,47 @@ sessions.onmessage = () => {
   clearLocal();
   location.reload();
 };
+export type AuthMode = "local" | "cognito";
 export const bootstrap = () => request<Session>("session");
+
+export async function restoreSession() {
+  // Consume the callback once, before another tab can trigger a reload.
+  // A URL flag is never proof that a session was established.
+  const url = new URL(location.href);
+  const outcome = url.searchParams.get("signin");
+  if (outcome !== null) {
+    url.searchParams.delete("signin");
+    history.replaceState(history.state, "", url);
+  }
+  const [{ mode }, session] = await Promise.all([
+    request<{ mode: AuthMode }>("auth/config"),
+    bootstrap().catch((error) => {
+      if (error instanceof ApiError && error.status === 401) return undefined;
+      throw error;
+    }),
+  ]);
+  if (mode !== "local" && mode !== "cognito")
+    throw new Error("Unknown sign-in method.");
+  let message = "";
+  if (mode === "cognito") {
+    if (outcome === "success" && session) sessions.postMessage("signed-in");
+    else if (outcome === "denied")
+      message = "This account doesn’t have access. Try an invited account.";
+    else if (outcome === "failed" || outcome === "success")
+      message = "We couldn’t finish signing you in. Please try again.";
+  }
+  return { mode, session, message };
+}
+
 export async function login(username: string, password: string) {
   await request("session", "POST", { username, password });
   sessions.postMessage("signed-in");
   return bootstrap();
 }
-export async function logout() {
+export async function logout(mode: AuthMode) {
   await request("session", "DELETE");
   clearLocal();
   expire();
   sessions.postMessage("signed-out");
+  if (mode === "cognito") location.replace("/v1/auth/logout");
 }

@@ -165,8 +165,33 @@ Actual duration follows speech and can differ from the requested length. Chrome 
 
 **Local verification.** 279 Python tests, ten Studio player tests, Ruff checks, TypeScript and the Vite production build passed. The isolated Convex checks covered ownership, checkpoint recovery, lease replacement, retained segments and deletion. Two separate fixture lessons played through installed Chrome with no recorded waits. These offline tests also covered the gallery, mobile layout, download, session isolation and deletion. Fixture timings are excluded from the fresh results.
 
-## Next milestones
+## Stage 7
 
-- [ ] Add hosted account sign-in and a multi-process session store.
-- [ ] Define worker receipt retention and clean up abandoned uploads.
-- [ ] Publish a hosted demo and release notes.
+### Private Studio and release · December 26, 2026
+
+- [x] Add an optional invite-only Cognito sign-in flow and keep local accounts as the default. Test state, nonce, audience, issuer, expiry, identity type, access group, redirect handling and sign-out with offline provider responses.
+- [x] Move Studio sessions, login transactions, one-use tickets and read-only viewing grants to Convex. Keep gateway credentials separate from worker permissions.
+- [x] Verify that restarting FastAPI preserves the browser session and that rotation and sign-out invalidate it on peer gateways. Test racing consumers, one-minute expiry in real time, cancellation and a bounded expiration sweep.
+- [x] Define [private receipt retention](RETENTION.md) and add a preview-first cleanup command. Keep unsettled work, operation receipts, idempotency records and recovery inputs. Test only on synthetic worker directories.
+- [x] Add a read-only Convex storage audit and an opt-in, paginated sweep for unbound uploads. Verify the grace interval and concurrent publication outcomes in isolation.
+- [x] Prepare the [read-only preview](showcase/) with the approved [15-second clip](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view), English captions and transcript. Verify the approved file digest and test complete playback, replay and network isolation at desktop and mobile widths.
+- [x] Document the [hosted configuration](HOSTING.md) and [release notes](RELEASE.md).
+
+### Local verification
+
+318 Python tests, ten player checks, four Convex tests, Ruff, TypeScript and the production Studio build passed locally and in a clean export of the Git index with freshly installed locked dependencies. Installed Chrome also exercised local and managed sign-in screens, callback errors, configuration failure, cross-tab sign-out and a successful return using simulated identity responses. The separate demo page passed at 320, 390, 930 and 1440 CSS pixels.
+
+The real local Convex deployment passed the gateway restart, ticket expiry, service isolation, storage, job recovery, cancellation, retained segment and library checks. The worker and gateway tests ran without external provider calls. No worker retention command was applied to existing lessons. The abandoned upload sweep remained disabled.
+
+| Studio check with offline providers | First segment | Playback | MP4 ready | End | Dropped frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One quarter | 3.976 s | 6.913 s | 12.180 s | 37.013 s | 1 / 750 |
+| Rectangle area | 4.403 s | 7.385 s | 13.265 s | 37.503 s | 0 / 750 |
+
+Times start at Generate in installed Chrome. The two 30-second fixtures used the real Studio, FastAPI, Convex, Python rendering, codec and HLS paths. Both started during generation on the first worker attempt. Each played 1080p25 video to the end in one unmuted player with decoded audio, zero post-start waits and zero resets. These are offline results. See [Stage 6](#stage-6) for paid fresh generation.
+
+### Remaining external verification
+
+- [ ] Exercise the managed login flow with a configured Cognito user pool and a real HTTPS origin.
+- [ ] Verify the standalone showcase on a public static host. The public clip is available through the demo link.
+- [ ] Confirm that the GitHub Actions runner can start and repeat the local checks.

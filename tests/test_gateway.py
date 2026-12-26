@@ -29,7 +29,7 @@ def anyio_backend():
 
 
 @pytest.fixture
-async def studio(anyio_backend):
+async def studio(anyio_backend, session_store):
     calls = []
     row = dict(id="123", status="running", segments=[], totalSeconds=4)
 
@@ -44,6 +44,13 @@ async def studio(anyio_backend):
             return httpx.Response(200, content=MOVIE)
         assert request.headers["Authorization"] == "Bearer " + ENV["CHALK_GATEWAY_SECRET"]
         body = json.loads(request.content)
+        if path in (
+            "/internal/issueSession",
+            "/internal/session",
+            "/internal/consumeSession",
+            "/internal/revokeSessions",
+        ):
+            return session_store(path.split("/")[-1], body)
         if body.get("owner", OWNER) != OWNER:
             return httpx.Response(404)
         if path == "/internal/upload":

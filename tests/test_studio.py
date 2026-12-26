@@ -20,7 +20,7 @@ def anyio_backend():
 
 
 @pytest.fixture
-async def studio(tmp_path, anyio_backend):
+async def studio(tmp_path, anyio_backend, session_store):
     env = {
         "CHALK_ACCOUNTS": str(tmp_path),
         "CHALK_API_TOKEN": "a" * 40,
@@ -38,6 +38,8 @@ async def studio(tmp_path, anyio_backend):
         op = request.url.path.split("/")[-1]
         calls.append((op, body))
         match op:
+            case "issueSession" | "session" | "consumeSession" | "revokeSessions":
+                return session_store(op, body)
             case "preferences":
                 return httpx.Response(200, content=b"null")
             case "savePreferences":
@@ -67,6 +69,8 @@ async def studio(tmp_path, anyio_backend):
 @pytest.mark.anyio
 async def test_login_scope_and_revocation(studio):
     client, calls = studio
+    assert (await client.get("/v1/auth/config")).json() == {"mode": "local"}
+    assert (await client.get("/v1/auth/start")).status_code == 404
     for path in ("session", "jobs", "settings", "jobs/test/lesson.mp4"):
         assert (await client.get("/v1/" + path)).status_code == 401
     for headers in ({}, {**WRITE, "Origin": "https://external.invalid"}):

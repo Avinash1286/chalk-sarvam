@@ -1,4 +1,4 @@
-"""Private Studio accounts for a single-machine gateway. No provider keys reach Studio."""
+"""Private local accounts and shared, revocable Studio sessions."""
 
 import argparse
 import hashlib
@@ -8,6 +8,7 @@ import secrets
 import time
 from collections import deque
 from getpass import getpass
+from itertools import batched
 from pathlib import Path
 from threading import Lock
 
@@ -63,11 +64,32 @@ def browser_write(request: Request):
 
 
 class Accounts:
-    def __init__(self, env):
+    def __init__(self, env, service, *, realm="local"):
         self.path = Path(env.get("CHALK_ACCOUNTS", ".local/accounts"))
-        self.sessions = {}
+        self.service = service
+        self.realm = realm
+        self.prefix = "" if realm == "local" else "__Host-"
+        self.cookie = self.prefix + COOKIE
         self.attempts = deque()
         self.lock = Lock()
+
+    def digest(self, token):
+        # Separate local, hosted, and distinct user pools even on the same backend.
+        return hashlib.sha256(f"{self.realm}\0{token}".encode()).hexdigest()
+
+    def issue(self, kind, **scope):
+        token = secrets.token_urlsafe(32)
+        self.service.call("issueSession", kind=kind, digest=self.digest(token), **scope)
+        return token
+
+    def lookup(self, token, kind):
+        if not token:
+            return None
+        operation = "consumeSession" if kind in ("ticket", "login") else "session"
+        return self.service.call(operation, digest=self.digest(token), kind=kind)
+
+    def viewer_cookie(self, job):
+        return self.prefix + "chalk_" + job
 
     def login(self, request: Request, response: Response, credentials: SignIn):
         browser_write(request)
@@ -87,13 +109,14 @@ class Accounts:
             _hash(credentials.password.get_secret_value(), data["salt"]), data["hash"]
         ):
             raise HTTPException(401, "Check your username and password.")
-        token = secrets.token_urlsafe(32)
-        with self.lock:
-            self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
-            self.sessions.pop(request.cookies.get(COOKIE), None)
-            self.sessions[token] = (now + LIFETIME, data["owner"], data["display_name"])
+        self.sign_in(request, response, data["owner"], data["display_name"])
+
+    def sign_in(self, request, response, owner, name):
+        previous = request.cookies.get(self.cookie)
+        rotation = {"previous": self.digest(previous)} if previous else {}
+        token = self.issue("studio", owner=owner, name=name, **rotation)
         response.set_cookie(
-            COOKIE,
+            self.cookie,
             token,
             max_age=LIFETIME,
             httponly=True,
@@ -103,19 +126,20 @@ class Accounts:
 
     def user(self, request: Request):
         browser_write(request)
-        with self.lock:
-            record = self.sessions.get(request.cookies.get(COOKIE))
-        if not record or record[0] <= time.monotonic():
+        record = self.lookup(request.cookies.get(self.cookie), "studio")
+        if not record:
             raise HTTPException(401, "Sign in to your Studio.")
-        return {"id": record[1], "display_name": record[2]}
+        return {"id": record["owner"], "display_name": record["name"]}
 
     def logout(self, request: Request, response: Response):
         browser_write(request)
-        with self.lock:
-            self.sessions.pop(request.cookies.get(COOKIE), None)
-        for name in request.cookies:
-            if name == COOKIE or name.startswith("chalk_"):
-                response.delete_cookie(name)
+        digests = []
+        for name, value in request.cookies.items():
+            if name.startswith(self.prefix + "chalk_"):
+                digests.append(self.digest(value))
+                response.delete_cookie(name, secure=request.url.scheme == "https", httponly=True)
+        for batch in batched(digests, 64):
+            self.service.call("revokeSessions", digests=list(batch))
 
 
 def main():

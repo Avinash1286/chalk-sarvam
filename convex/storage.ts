@@ -2,13 +2,78 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 type FileRef = Doc<"files">["data"];
 
 export const upload = internalMutation({
   args: {},
   handler: async (ctx) => ({ url: await ctx.storage.generateUploadUrl() }),
+});
+
+function binding(ctx: QueryCtx, id: Id<"_storage">) {
+  return ctx.db
+    .query("files")
+    .withIndex("by_storage", (q) => q.eq("data.storageId", id))
+    .first();
+}
+
+// Only for a dedicated deployment where every retained object is registered
+// in files. Upload URLs can outlive the process that requested them, so scan
+// actual object creation times, including uploads whose response was lost.
+const GRACE_MS = 24 * 60 * 60 * 1000;
+const PAGE_SIZE = 64;
+
+async function scanPage(ctx: QueryCtx) {
+  const checkpoint = await ctx.db.query("storageScan").unique();
+  const from = checkpoint?.from ?? 0;
+  const cursor = checkpoint?.cursor ?? null;
+  const cutoff = Date.now() - GRACE_MS;
+  const before = checkpoint && cursor !== null ? checkpoint.before : cutoff;
+  if (before > cutoff || from > before) throw new Error("Invalid storage scan time range.");
+  const batch = await ctx.db.system
+    .query("_storage")
+    .withIndex("by_creation_time", (q) => q.gte("_creationTime", from).lt("_creationTime", before))
+    .paginate({ cursor, numItems: PAGE_SIZE, maximumRowsRead: PAGE_SIZE });
+  const abandoned = [];
+  for (const file of batch.page) {
+    if (!(await binding(ctx, file._id))) abandoned.push(file);
+  }
+  return {
+    checkpoint,
+    // Once published, a file and its binding are always removed together.
+    // Advance the lower bound to avoid repeatedly reading the entire library.
+    next: batch.isDone
+      ? { from: before, before, cursor: null }
+      : { from, before, cursor: batch.continueCursor },
+    abandoned,
+    stats: {
+      scanned: batch.page.length,
+      abandoned: abandoned.length,
+      bytes: abandoned.reduce((sum, file) => sum + file.size, 0),
+      more: !batch.isDone,
+    },
+  };
+}
+
+// An operator can preview the next batch without enabling deletion or moving the cursor.
+export const audit = internalQuery({
+  args: {},
+  handler: async (ctx) => (await scanPage(ctx)).stats,
+});
+
+export const sweep = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    if (process.env.CHALK_DEDICATED_STORAGE !== "1") return { enabled: false };
+    // Read each binding in this mutation so concurrent publication conflicts.
+    // If deletion wins, publish() rejects the missing object before binding it.
+    const { checkpoint, next, abandoned, stats } = await scanPage(ctx);
+    for (const file of abandoned) await ctx.storage.delete(file._id);
+    if (checkpoint) await ctx.db.replace("storageScan", checkpoint._id, next);
+    else await ctx.db.insert("storageScan", next);
+    return { enabled: true, ...stats };
+  },
 });
 
 // Jobs are fenced before scheduling. Each batch commits storage and metadata
@@ -81,11 +146,7 @@ export async function publish(
   ) {
     throw new ConvexError(409);
   }
-  const bound = await ctx.db
-    .query("files")
-    .withIndex("by_storage", (q) => q.eq("data.storageId", data.storageId))
-    .first();
-  if (bound) throw new ConvexError(409);
+  if (await binding(ctx, data.storageId)) throw new ConvexError(409);
   // Only discard an unbound duplicate of this exact owner's committed file.
   if (existing) await ctx.storage.delete(data.storageId);
   else await ctx.db.insert("files", { job, index, data });

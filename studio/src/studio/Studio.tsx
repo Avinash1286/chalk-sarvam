@@ -6,6 +6,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  ArrowRight,
   ArrowUp,
   Loader2,
   Clock3,
@@ -38,10 +39,12 @@ import { warmHls } from "./hls";
 import { isActive as active } from "./jobPresentation";
 import {
   bootstrap,
+  restoreSession,
   login,
   logout,
   ApiError,
   request as api,
+  type AuthMode,
   type VideoJob,
   type Preferences,
   library,
@@ -52,28 +55,34 @@ import {
 import "./wbev.css";
 
 type Session = Awaited<ReturnType<typeof bootstrap>>;
-let startup: Promise<Session> | undefined;
 export default function Studio() {
+  const startup = useRef<ReturnType<typeof restoreSession> | undefined>(
+    undefined,
+  );
   const [session, setSession] = useState<Session>(),
+    [mode, setMode] = useState<AuthMode>(),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   useEffect(() => {
     let alive = true;
     const expired = () => {
-      document.querySelectorAll("video").forEach((v) => v.pause());
       setSession(undefined);
-      startup = undefined;
+      setError("");
     };
     window.addEventListener("chalk-expired", expired);
-    startup ??= bootstrap();
-    startup
-      .then((s) => {
-        if (alive) setSession(s);
+    startup.current ??= restoreSession();
+    startup.current
+      .then(({ mode, session, message }) => {
+        if (!alive) return;
+        setMode(mode);
+        setSession(session);
+        setError(message);
       })
-      .catch((e) => {
-        if (alive && e.status !== 401) setError(e.message);
+      .catch(() => {
+        if (alive) setError("We couldn’t connect to Studio.");
       })
       .finally(() => {
+        startup.current = undefined;
         if (alive) setLoading(false);
       });
     return () => {
@@ -81,11 +90,11 @@ export default function Studio() {
       window.removeEventListener("chalk-expired", expired);
     };
   }, []);
-  const onLogout = () =>
-    void logout().catch(() =>
-      setError("Sign-out could not be completed. Reload and try again."),
-    );
-  if (session)
+  if (session && mode) {
+    const onLogout = () =>
+      void logout(mode).catch(() =>
+        setError("Sign-out could not be completed. Reload and try again."),
+      );
     return (
       <>
         <Workspace {...session} onLogout={onLogout} />
@@ -96,13 +105,31 @@ export default function Studio() {
         )}
       </>
     );
+  }
   return (
-    <main className="grid h-dvh place-content-center justify-items-center gap-5">
+    <main className="grid min-h-dvh place-content-center justify-items-center gap-5 px-4 py-8">
       <BrandMark size={92} />
       <h1 className="text-3xl font-bold">Chalk AI</h1>
       {loading ? (
-        <Loader2 className="animate-spin" />
-      ) : (
+        <div role="status">
+          <Loader2 className="animate-spin" aria-hidden="true" />
+          <span className="sr-only">Opening Studio…</span>
+        </div>
+      ) : mode === "cognito" ? (
+        <div className="flex w-72 flex-col gap-5 text-center">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Sign in to open your private lesson library.
+          </p>
+          <button
+            className="flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            type="button"
+            onClick={() => location.assign("/v1/auth/start")}
+          >
+            Continue to sign in
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : mode === "local" ? (
         <form
           className="flex w-72 flex-col gap-4"
           onSubmit={async (event) => {
@@ -119,7 +146,11 @@ export default function Studio() {
               );
             } catch (e) {
               setError(
-                e instanceof ApiError ? e.message : "Could not reach Studio.",
+                e instanceof ApiError && [401, 422].includes(e.status)
+                  ? "Check your username and password."
+                  : e instanceof ApiError && e.status === 429
+                    ? "Wait a minute before trying again."
+                    : "Could not reach Studio. Try again.",
               );
             } finally {
               setLoading(false);
@@ -154,14 +185,22 @@ export default function Studio() {
             Sign in
           </button>
         </form>
-      )}
+      ) : null}
       {error && (
-        <p role="alert">
-          {error}{" "}
-          <button className="underline" onClick={() => location.reload()}>
-            Reload
-          </button>
-        </p>
+        <div className="w-72 text-center text-sm leading-relaxed">
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+          {!mode && (
+            <button
+              type="button"
+              className="mt-3 min-h-11 rounded-full border px-6 font-medium hover:bg-accent"
+              onClick={() => location.reload()}
+            >
+              Try again
+            </button>
+          )}
+        </div>
       )}
     </main>
   );

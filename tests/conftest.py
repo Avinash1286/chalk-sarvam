@@ -1,4 +1,36 @@
+import re
+
+import httpx
 import pytest
+
+
+@pytest.fixture
+def session_store():
+    """HTTP fixture shared by independent gateway instances. The real transactions
+    are exercised by scripts.check_sessions against a local deployment."""
+    rows = {}
+
+    def send(op, body):
+        if op == "revokeSessions":
+            for digest in body["digests"]:
+                rows.pop(digest, None)
+            return httpx.Response(200, json=True)
+        digest = body["digest"]
+        assert re.fullmatch("[0-9a-f]{64}", digest)
+        kind = body["kind"]
+        if op == "issueSession":
+            rows.pop(body.get("previous"), None)
+            assert digest not in rows
+            rows[digest] = (kind, {k: body[k] for k in ("owner", "name", "job") if k in body})
+            return httpx.Response(200, json=True)
+        assert op in ("consumeSession", "session")
+        if digest not in rows or rows[digest][0] != kind:
+            return httpx.Response(200, content=b"null")
+        if op == "consumeSession":
+            return httpx.Response(200, json=rows.pop(digest)[1] or {"ok": True})
+        return httpx.Response(200, json=rows[digest][1])
+
+    return send
 
 
 @pytest.fixture

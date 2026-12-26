@@ -3,4 +3,6 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 crons.interval("recover skipped wakeups and expired leases", { minutes: 1 }, internal.jobs.recover);
+crons.interval("remove expired sessions", { minutes: 5 }, internal.sessions.expire);
+crons.interval("sweep abandoned uploads", { minutes: 5 }, internal.storage.sweep);
 export default crons;

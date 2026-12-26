@@ -1,6 +1,6 @@
 [project]
 name = "chalk-sarvam"
-version = "0.5.0"
+version = "0.7.0"
 description = "Animate illustrated whiteboard lessons with word-synchronized narration"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
     "rapidocr-onnxruntime==1.4.4",
     "scikit-image>=0.24,<1",
     "scipy>=1.14,<2",
+    "pyjwt[crypto]>=2.12,<3",
 ]
 
 [dependency-groups]

@@ -1,11 +1,9 @@
-"""Private, same-origin API and progressive playback for the local studio."""
+"""Private, same-origin Studio API and progressive playback."""
 
 import hashlib
 import secrets
-import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from threading import Lock
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -13,7 +11,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .accounts import COOKIE, Accounts, SignIn
+from .accounts import Accounts, SignIn
+from .cognito import Cognito
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .options import Generation, Preferences, catalog
@@ -26,31 +25,6 @@ Key = Annotated[
     str,
     Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._:-]+$"),
 ]
-
-
-class Passes:
-    """One-time browser tickets and short-lived read access scoped to a single job."""
-
-    def __init__(self):
-        self.entries = {}
-        self.lock = Lock()
-
-    def issue(self, owner, job, *, ticket):
-        token = secrets.token_urlsafe(32)
-        now = time.monotonic()
-        with self.lock:
-            self.entries = {k: v for k, v in self.entries.items() if v[0] > now}
-            self.entries[token] = (now + (60 if ticket else 3600), owner, job, ticket)
-        return token
-
-    def get(self, token, *, ticket):
-        with self.lock:
-            record = self.entries.get(token)
-            if not record or record[3] != ticket or record[0] <= time.monotonic():
-                raise HTTPException(401, "Private lesson. Request a new viewing link.")
-            if ticket:
-                del self.entries[token]
-            return record[1:3]
 
 
 def playlist(row):
@@ -84,9 +58,9 @@ def create_app(env=None, *, control=None):
         for k in tokens
     ):
         raise ValueError("Generate separate private API and service tokens.")
+    hosted = Cognito.configured(env)
     service = control or Control(env, "gateway")
-    accounts = Accounts(env)
-    passes = Passes()
+    accounts = Accounts(env, service, realm=hosted.realm if hosted else "local")
     movies = Movies(service)
 
     @asynccontextmanager
@@ -97,7 +71,7 @@ def create_app(env=None, *, control=None):
             service.close()
             movies.close()
 
-    app = FastAPI(title="Chalk AI", version="0.5.0", lifespan=life)
+    app = FastAPI(title="Chalk AI", version="0.7.0", lifespan=life)
 
     @app.exception_handler(ControlError)
     async def unavailable(request, exc):
@@ -113,6 +87,8 @@ def create_app(env=None, *, control=None):
 
     @app.middleware("http")
     async def protect(request, call_next):
+        if hosted and str(request.base_url).rstrip("/") != hosted.origin:
+            return Response(status_code=400, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -125,7 +101,7 @@ def create_app(env=None, *, control=None):
         return response
 
     def auth(request: Request):
-        if "authorization" not in request.headers and COOKIE in request.cookies:
+        if "authorization" not in request.headers and accounts.cookie in request.cookies:
             return accounts.user(request)["id"]
         bearer = request.headers.get("authorization", "")
         for token in tokens:
@@ -136,16 +112,27 @@ def create_app(env=None, *, control=None):
     def viewer(request: Request, job: str):
         if "authorization" in request.headers:
             return auth(request)
-        if COOKIE in request.cookies and "chalk_" + job not in request.cookies:
+        cookie = accounts.viewer_cookie(job)
+        if accounts.cookie in request.cookies and cookie not in request.cookies:
             return accounts.user(request)["id"]
-        owner, allow = passes.get(request.cookies.get("chalk_" + job), ticket=False)
-        if job != allow:
+        record = accounts.lookup(request.cookies.get(cookie), "viewer")
+        if not record:
+            raise HTTPException(401, "Private lesson. Request a new viewing link.")
+        if job != record["job"]:
             raise HTTPException(404)
-        return owner
+        return record["owner"]
 
-    @app.post("/v1/session", status_code=204)
-    def login(request: Request, response: Response, credentials: SignIn):
-        accounts.login(request, response, credentials)
+    @app.get("/v1/auth/config")
+    def auth_config():
+        return {"mode": "cognito" if hosted else "local"}
+
+    if hosted:
+        hosted.install(app, accounts)
+    else:
+
+        @app.post("/v1/session", status_code=204)
+        def login(request: Request, response: Response, credentials: SignIn):
+            accounts.login(request, response, credentials)
 
     @app.delete("/v1/session", status_code=204)
     def logout(request: Request, response: Response):
@@ -212,15 +199,18 @@ def create_app(env=None, *, control=None):
     def ticket(job: str, owner: str = Depends(auth)):
         if status(job, owner)["status"] == "cancelled":
             raise HTTPException(410)
-        return {"path": "/open/" + passes.issue(owner, job, ticket=True)}
+        return {"path": "/open/" + accounts.issue("ticket", owner=owner, job=job)}
 
     @app.get("/open/{ticket}", include_in_schema=False)
     def redeem(request: Request, ticket: str):
-        owner, job = passes.get(ticket, ticket=True)
+        record = accounts.lookup(ticket, "ticket")
+        if not record:
+            raise HTTPException(401, "Private lesson. Request a new viewing link.")
+        job = record["job"]
         response = RedirectResponse("/watch/" + job, status_code=303)
         response.set_cookie(
-            "chalk_" + job,
-            passes.issue(owner, job, ticket=False),
+            accounts.viewer_cookie(job),
+            accounts.issue("viewer", owner=record["owner"], job=job),
             httponly=True,
             secure=request.url.scheme == "https",
             samesite="strict",
