@@ -42,7 +42,8 @@ For UI development run `npm run dev` and visit the loopback address printed by V
 
 ## Using Studio
 
-- Choose a suggestion or type a question. Enter submits, Shift+Enter adds a line. Select a target length and open **Options** to change the voice, pace or image quality for this lesson.
+- Choose a language, then type a question or select the microphone. Use localhost or HTTPS and allow microphone access when prompted. Speak for up to 25 seconds. Stop to send the clip for transcription, or cancel while recording to discard it. Check the editable draft before submitting. Enter submits, Shift+Enter adds a line.
+- The picker controls both voice input and the lesson. Choose English, Hindi, Bengali, Marathi, Tamil or Telugu. You can also type in a different language. Open **Options** to change the compatible voice, pace or image quality. Changing languages selects a matching default speaker.
 - **Settings** saves defaults for new chats. The normal defaults are one minute, Aparna, normal pace and Pruna quality mode. Standard uses speed mode. Both modes use prompt enhancement.
 - The sidebar tracks pending and finished jobs. The progress bar counts scenes whose complete audio intervals are covered by published segments. The first scene can begin playing before that count advances. The short rotating captions are decorative.
 - Automatic playback starts on the submitting tab once the measured buffer is sufficient. If the browser restricts sound, use the player prompt. Returning to an existing chat leaves playback under your control.
@@ -59,6 +60,17 @@ If the direction and its single correction both returned valid JSON but the draw
 With approval for any missing paid operations, use the [asset command](README.md#create-the-illustrated-scenes) on the same run ID and settings. When a complete local manifest exists but the original job failed before saving its render inputs, the worker operator can run `uv run --frozen python -m scripts.restore <id>`. Supply the job ID without the `generated-` prefix. This checks the files, uploads the render bundle and binds it to the original request digest. The owner must still select **Resume** in Studio. Restoring a complete bundle and resuming a render do not call providers.
 
 ## Privacy and checks
+
+Voice input uses Sarvam credits as soon as you submit a recording for transcription. Generating the lesson is a separate action. Studio sends the clip to the signed-in gateway, and the worker sends its audio to Saaras. Do not record sensitive material. See [retention](RETENTION.md) for how the app handles recordings. If voice capture fails, type your question. A microphone is optional.
+
+For a paid test in installed Chrome with a prerecorded question, provide a short mono 16-bit PCM WAV (8–48 kHz, up to 22 seconds). The test uses a simulated microphone with this file. It generates a real lesson from the returned transcript.
+
+```powershell
+npm run test:chrome -- --fresh --language hi-IN --voice-input .local/question.wav --seconds 30
+npm run test:chrome -- --fresh --language ta-IN --topic "Why is the sky blue?" --seconds 30
+```
+
+For the offline Chrome test, install a Devanagari font for the Hindi board fixture. Supported options include Nirmala UI on Windows and Noto Sans Devanagari on Linux.
 
 Sign-in sets a private HttpOnly, SameSite=Strict cookie. Its 12-hour session survives gateway restarts. Convex stores a digest of the random credential. Signing out revokes the current browser's credentials across gateway replicas. Browser writes require a Studio header and matching origin. The gateway selects the owner and checks access for every media request. Keep CLI credentials, Convex secrets and inference keys on the server. Keep local accounts on loopback. Follow the [retention guide](RETENTION.md) for private worker data.
 

@@ -1,6 +1,7 @@
 export type Preferences = {
   revision: number;
   seconds: number;
+  language: string;
   voice: string;
   quality: "high" | "medium";
   pace: "slow" | "normal" | "brisk";
@@ -8,7 +9,13 @@ export type Preferences = {
 export type Create = Omit<Preferences, "revision"> & { topic: string };
 export type Config = {
   generation_enabled: boolean;
-  voices: { id: string; name: string }[];
+  languages: {
+    code: string;
+    name: string;
+    native_name: string;
+    default_voice: string;
+  }[];
+  voices: { id: string; name: string; language: string }[];
   qualities: Preferences["quality"][];
   paces: Preferences["pace"][];
   durations: number[];
@@ -35,7 +42,7 @@ type JobRecord = {
   hasPoster: boolean;
   canResume: boolean;
   assetsReady: boolean;
-  details: Create | null;
+  details: (Omit<Create, "language"> & { language?: string }) | null;
   totalSeconds: number | null;
   createdAt: number;
   updatedAt: number;
@@ -78,6 +85,7 @@ export function asVideo(row: JobRecord) {
     topic: row.details?.topic || row.title || "Saved lesson",
     status: status as "ready" | "queued" | "generating" | "failed",
     attempt: row.attempt,
+    language: row.details?.language ?? "en-IN",
     voice: row.details?.voice,
     revision: row.updatedAt,
     created_at: new Date(row.createdAt).toISOString(),
@@ -107,24 +115,17 @@ export const mediaUrl = (job: VideoJob, stream = false) =>
   mediaPath(job.id, stream);
 export const fileUrl = (job: VideoJob) => mediaUrl(job);
 
-export async function request<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-  key?: string,
-): Promise<T> {
+async function fetchStudio<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetch("/v1/" + path, {
-    method,
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(30000),
+    ...init,
     headers: {
-      ...(method === "GET" ? {} : { "X-Chalk-Request": "studio-v1" }),
-      ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(key ? { "Idempotency-Key": key } : {}),
+      ...(init.method === "GET" ? {} : { "X-Chalk-Request": "studio-v1" }),
+      ...init.headers,
     },
-    body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
@@ -141,6 +142,35 @@ export async function request<T>(
     throw new ApiError(res.status, message);
   }
   return res.json();
+}
+
+export function request<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  key?: string,
+): Promise<T> {
+  return fetchStudio<T>(path, {
+    method,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(key ? { "Idempotency-Key": key } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+export function transcribe(audio: Blob, language: string, signal: AbortSignal) {
+  return fetchStudio<{ transcript: string }>("dictation", {
+    method: "POST",
+    headers: {
+      "Content-Type": "audio/wav",
+      "X-Chalk-Language": language,
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+    body: audio,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+  });
 }
 
 export async function library() {

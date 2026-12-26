@@ -8,6 +8,7 @@ import pytest
 from chalk.accounts import COOKIE, provision
 from chalk.control import Control
 from chalk.gateway import create_app
+from chalk.languages import LANGUAGES
 from chalk.options import Generation
 
 WRITE = {"Origin": "https://studio.test", "X-Chalk-Request": "studio-v1"}
@@ -104,6 +105,35 @@ async def test_login_scope_and_revocation(studio):
 
 
 @pytest.mark.anyio
+async def test_language_catalog_submission_and_rejection(studio):
+    client, calls = studio
+    (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
+    config = (await client.get("/v1/session")).json()["config"]
+    assert {lang["code"] for lang in config["languages"]} == set(LANGUAGES)
+    topic = "How does the sky look blue?"
+    url = "/v1/jobs/generate"
+    for language in config["languages"]:
+        code = language["code"]
+        headers = {**WRITE, "Idempotency-Key": "language-" + code}
+        body = {"topic": topic, "language": code}
+        response = await client.post(url, json=body, headers=headers)
+        assert response.status_code == 202
+        source = Generation.model_validate(calls[-2][1])
+        assert source.language == source.planner_request().language == code
+        assert source.voice == language["default_voice"]
+        assert calls[-1][1]["details"] == source.model_dump()
+        voices = [v["id"] for v in config["voices"] if v["language"] == code]
+        assert voices and voices == list(LANGUAGES[code].voices)
+        for voice in voices:
+            assert Generation(**body, voice=voice).voice == voice
+    count = len(calls)
+    for invalid in ({"language": "xx-IN"}, {"language": "mr-IN", "voice": "aparna_en_edtech"}):
+        response = await client.post(url, json={**body, **invalid}, headers=headers)
+        assert response.status_code == 422
+    assert not any(op in {"create", "upload"} for op, _ in calls[count:])
+
+
+@pytest.mark.anyio
 async def test_settings_and_submission_share_contract(studio):
     client, calls = studio
     (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
@@ -135,7 +165,8 @@ async def test_settings_and_submission_share_contract(studio):
     assert op == "create" and create["details"] == body
     assert create["key"] == "test-key"
     assert create["owner"] == state["user"]["id"]
-    assert calls[-2] == ("payload", body)
+    assert prefs["language"] == "en-IN"
+    assert calls[-2] == ("payload", {k: v for k, v in body.items() if k != "language"})
     assert Generation.model_validate(body).planner_request().model_dump() == {
         "topic": body["topic"],
         "seconds": 30,

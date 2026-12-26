@@ -3,8 +3,20 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
+from chalk.languages import LANGUAGES
 from chalk.lesson import LessonPlan, LessonRequest
 from chalk.planning import director_inputs, distribute_words, normalize_plan
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_language_budget_supports_short_lessons_at_every_pace(language):
+    for pace in ("slow", "normal", "brisk"):
+        req = LessonRequest(topic="What is a cloud?", seconds=30, language=language, pace=pace)
+        words = distribute_words(req.target_words, [40, 60])
+        assert min(words) >= 20
+        assert sum(words) == req.target_words
+        if pace == "normal":
+            assert req.target_words == {"ta-IN": 51, "te-IN": 48}.get(language, 66)
 
 
 @pytest.mark.parametrize(

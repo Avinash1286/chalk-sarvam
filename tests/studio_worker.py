@@ -1,13 +1,14 @@
 """Offline provider worker for the Studio Chrome test, on a dedicated local queue.
 
 Run python -m tests.studio_worker instead of the paid worker. Only the two
-30-second questions in LESSONS are supported. The media contains a quiet
-test pulse, not speech. The encoder, Convex and browser use their real paths.
+30-second questions in LESSONS are supported. Test pulses exercise recording
+and playback. The encoder, Convex and browser use their real paths.
 """
 
 import base64
 import io
 import json
+import wave
 from contextlib import chdir
 from functools import cache, partial
 from tempfile import TemporaryDirectory
@@ -25,6 +26,7 @@ from chalk.paid import STT, TTS
 from chalk.sarvam import ENDPOINT
 from tests.test_assets import P_KEY, S_KEY, answer
 
+QUESTION = "आयत का क्षेत्रफल कैसे निकालते हैं?"
 LESSONS = {
     "What is one quarter?": {
         "Four equal parts": [
@@ -36,14 +38,14 @@ LESSONS = {
             "That tile is one quarter of the whole, no matter which of the four we pick.",
         ],
     },
-    "How do I find the area of a rectangle?": {
-        "Three squares across": [
-            "We can measure the space inside a rectangle by counting the unit squares that fit.",
-            "Across the top of this rectangle we have space for exactly three squares in a row.",
+    QUESTION: {
+        "तीन खाने": [
+            "इस आयत का क्षेत्रफल जानने के लिए इसे एक जैसे छोटे वर्गों से भरते हैं।",
+            "ऊपर की कतार में तीन खाने हैं और हर खाने में एक वर्ग समाता है।",
         ],
-        "Two equal rows": [
-            "A second row of three squares fits directly under the first, filling the rectangle.",
-            "Multiply the three squares across by the two rows down to get six square units of area.",
+        "दो कतारें": [
+            "नीचे भी तीन वर्ग रखिए तो पूरा आयत भर जाता है।",
+            "दो कतारों में तीन तीन वर्ग हैं इसलिए आयत का क्षेत्रफल छह वर्ग इकाई है।",
         ],
     },
 }
@@ -51,17 +53,45 @@ LESSONS = {
 GRIDS = {
     "Four equal parts": (2, 2, 4),
     "One quarter": (2, 2, 1),
-    "Three squares across": (3, 1, 3),
-    "Two equal rows": (3, 2, 6),
+    "तीन खाने": (3, 1, 3),
+    "दो कतारें": (3, 2, 6),
 }
 PHRASES = {title: lines for lesson in LESSONS.values() for title, lines in lesson.items()}
+
+
+def question_wav():
+    # Supply a distinctive non-silent signal through Chrome's fake microphone.
+    t = np.arange(SAMPLE_RATE * 2) / SAMPLE_RATE
+    return speech.write_wav((5000 * np.sin(t * 480 * 2 * np.pi)).astype("<i2").tobytes())
+
+
+def dictation(request):
+    assert str(request.url) == STT and request.method == "POST"
+    assert b'name="language_code"\r\n\r\nhi-IN' in request.content
+    assert b'filename="question.wav"' in request.content
+    with wave.open(io.BytesIO(request.content[request.content.index(b"RIFF") :])) as wav:
+        assert wav.getparams()[:3] == (1, 2, 16000)
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+        assert len(samples) >= 16000 and np.any(samples)
+    return httpx.Response(200, json={"transcript": QUESTION})
+
+
+def heading_font(title):
+    if title.isascii():
+        return ImageFont.load_default(64)
+    for font in ("Nirmala.ttc", "NotoSansDevanagari-Regular.ttf", "Kohinoor.ttc"):
+        try:
+            return ImageFont.truetype(font, 64)
+        except OSError:
+            continue
+    raise RuntimeError("Install a Devanagari font for the Hindi board fixture.")
 
 
 def board(title):
     cols, rows, colored = GRIDS[title]
     image = Image.new("RGB", pruna.SIZE, "white")
     draw = ImageDraw.Draw(image)
-    draw.text((768, 60), title, anchor="mt", font=ImageFont.load_default(64), fill="black")
+    draw.text((768, 60), title, anchor="mt", font=heading_font(title), fill="black")
     for i in range(cols * rows):
         x = 768 - 140 * cols + 280 * (i % cols)
         y = 490 - 140 * rows + 280 * (i // cols)
@@ -120,7 +150,15 @@ def fixture(request):
             case "lesson_plan":
                 brief = json.loads(content)
                 if brief["target_seconds"] == 30 and brief["topic"] in LESSONS:
-                    return answer(plan(brief["topic"]))
+                    proposal = plan(brief["topic"])
+                    if body["stream"]:
+                        choice = {
+                            "delta": {"content": json.dumps(proposal)},
+                            "finish_reason": "stop",
+                        }
+                        event = json.dumps({"choices": [choice]})
+                        return httpx.Response(200, text=f"data: {event}\n\ndata: [DONE]\n\n")
+                    return answer(proposal)
             case "lesson_voiceover":
                 lesson = next(scene for topic, scene in LESSONS.items() if topic in content)
                 return answer({f"s0{i}": v for i, v in enumerate(lesson.values(), 1)})
@@ -145,11 +183,15 @@ def fixture(request):
                     }
                 )
     if url == TTS:
-        script = json.loads(request.content)["text"]
+        body = json.loads(request.content)
+        script = body["text"]
         title = next(k for k, v in PHRASES.items() if " ".join(v) == script)
+        assert body["language_code"] == ("en-IN" if title.isascii() else "hi-IN")
         return httpx.Response(200, json={"audios": [base64.b64encode(probe(title)).decode()]})
     if url == STT:
         title = next(k for k in PHRASES if probe(k) in request.content)
+        lang = b"en-IN" if title.isascii() else b"hi-IN"
+        assert b'name="language_code"\r\n\r\n' + lang in request.content
         words = " ".join(PHRASES[title]).split()
         step = 15 / len(words)
         return httpx.Response(
@@ -163,14 +205,14 @@ def fixture(request):
         )
     if url == pruna.ENDPOINT:
         title = json.loads(json.loads(request.content)["input"]["prompt"])["heading"]["text"]
-        return httpx.Response(201, json={"id": title.replace(" ", "-")})
+        return httpx.Response(201, json={"id": str(list(GRIDS).index(title))})
     if url.startswith(pruna.ENDPOINT + "/status/"):
         pid = url.rsplit("/", 1)[1]
         return httpx.Response(
             200, json={"status": "succeeded", "output": f"/v1/predictions/delivery/{pid}.png"}
         )
     if url.startswith(pruna.ENDPOINT + "/delivery/"):
-        title = url.rsplit("/", 1)[1].removesuffix(".png").replace("-", " ")
+        title = list(GRIDS)[int(url.rsplit("/", 1)[1].removesuffix(".png"))]
         return httpx.Response(200, content=board(title), headers={"Content-Type": "image/png"})
     raise AssertionError("Unsupported offline fixture request")
 
@@ -188,6 +230,11 @@ def main():
         TemporaryDirectory() as tmp,
         chdir(tmp),
         patch.object(worker, "httpx", http),
+        patch.object(
+            worker,
+            "start_dictation",
+            partial(worker.start_dictation, transport=httpx.MockTransport(dictation)),
+        ),
         patch.object(
             worker,
             "settings",

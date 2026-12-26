@@ -4,6 +4,17 @@ import httpx
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def offline_http(monkeypatch):
+    """A test missing its mock must never reach an external provider."""
+
+    def blocked(*args, **kwargs):
+        pytest.fail("Real HTTP is disabled in pytest. Supply a test transport.")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", blocked)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", blocked)
+
+
 @pytest.fixture
 def session_store():
     """HTTP fixture shared by independent gateway instances. The real transactions

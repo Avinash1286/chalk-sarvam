@@ -194,4 +194,42 @@ Times start at Generate in installed Chrome. The two 30-second fixtures used the
 
 - [ ] Exercise the managed login flow with a configured Cognito user pool and a real HTTPS origin.
 - [ ] Verify the standalone showcase on a public static host. The public clip is available through the demo link.
-- [ ] Confirm that the GitHub Actions runner can start and repeat the local checks.
+
+## Stage 8
+
+- [x] Replace the hosted workflow with a [local pre-push suite](LOCAL_CHECKS.md). Verify the outgoing commit in isolation with a disposable anonymous Convex deployment.
+- [x] Select English, Hindi, Bengali, Marathi, Tamil or Telugu in Studio. Carry the language and compatible speaker through preferences, jobs, lesson planning, voiceover, illustration, word timing and replay.
+- [x] Add cancellable microphone input and editable Saaras transcripts with authenticated, short-lived claims. Keep voice input and lesson submission separate.
+- [x] Locate Indic text by line geometry on the original board, preserving vowel signs and connected letters. Whole lines appear at their cues. Geometry does not establish correct spelling.
+- [x] Verify fresh voice-to-video generation in Chrome with real provider calls.
+
+### Live verification
+
+Installed Chrome 159 ran headless with sound enabled, FastAPI, an anonymous local Convex deployment and a local worker. Each trial used a prerecorded Bulbul question through Chrome's simulated microphone, real Saaras transcription, Sarvam 105B planning and direction, Bulbul narration, Saaras word times and Pruna quality boards. No human microphone was accessed. Every row below is the latest trial in that language during development. The six spoken questions matched their source after ignoring punctuation, case and whitespace. These measurements include changes made during testing. They are separate from the deterministic pre-push suite.
+
+| Language | Question topic | Draft | First HLS response | Playing | MP4 ready | Video duration | Dropped frames |
+|---|---|---:|---:|---:|---:|---:|---:|
+| English | Refraction in water | 1.522 s | 17.597 s | 20.529 s | 26.849 s | 26.80 s | 3 |
+| Hindi | Rainbow | 1.447 s | 17.619 s | 20.669 s | 32.339 s | 31.50 s | 18 |
+| Bengali | Blue sky | 1.170 s | 18.647 s | 21.573 s | 29.729 s | 29.03 s | 3 |
+| Marathi | Shadows | 1.052 s | 17.562 s | 20.556 s | 28.579 s | 29.31 s | 1 |
+| Tamil | Rain clouds | 1.287 s | 20.271 s | 23.207 s | 30.040 s | 27.45 s | 0 |
+| Telugu | Photosynthesis | 1.449 s | 21.308 s | 24.258 s | 32.071 s | 30.57 s | 4 |
+
+Draft measures Stop to editable transcript. HLS, playback and MP4 use the Generate click as time zero. The 30-second target is approximate. Median playback start was **21.121 seconds**. All six latest trials completed playback in a single unmuted 1080p player with decoded audio, no resets or post-start waits. Chrome checked each MP4 download and HTTP 206 byte range. Dropped frames are reported separately. The recording, review and editing time is outside startup. This is a small local sample.
+
+### What changed during the trials
+
+Of 16 submitted generation jobs, 13 completed. Two planning requests went unanswered for 180 seconds. Their billing is unknown. Each stayed closed to automatic resubmission. Subsequent Tamil and Telugu questions used streamed Sarvam plans. The worker accepts only complete plans and records headers, first body and completion timings when available. The later successes cannot establish the cause of the original timeouts.
+
+One Telugu trial selected a repeated English draft by length despite having a valid Telugu rewrite. Alignment caught the mismatch after synthesis. The voiceover selector now checks the requested script before comparing word counts. A Marathi trial also misheard the first word. Studio prompts the learner to check and edit the draft, and the test harness can require a reference match before submission. The last Marathi trial passed this check.
+
+The initial Hindi trial was short and Tamil and Telugu ran long. Adjusting speaker pace and the language budgets brought those trials closer to the target. Visual review also found a bad reflection path and an incorrect explanation of scattered light. The new prompts specify the ray path. A targeted safety check rejects direct sun-viewing language in these demonstrations. In the last Bengali board the ray stayed blue, though the illustrator still included a sun outside the requested frame. Text geometry improvements were replayed on saved boards, including a detached Telugu vowel mark, a false detection on air molecules and swapped label assignments. They do not change existing movie files. Similar-size labels may still be associated incorrectly. Review spelling, scientific accuracy and cue timing before using any generated lesson in class.
+
+### Test usage
+
+The 16 trials and synthetic input recordings produced 66 metered Sarvam 105B responses (60,525 input and 22,124 output tokens), 5,387 Bulbul characters, 426 seconds of alignment audio and 64 seconds of microphone input rounded up per clip, plus 28 Pruna boards. [Sarvam list prices](https://docs.sarvam.ai/api/getting-started/pricing) with uncached input give about INR 15.93. [Pruna quality pricing](https://docs.pruna.ai/en/stable/docs_pruna_endpoints/performance_models/p-image-2.html) gives USD 0.392. Combined estimate **USD 0.59** at the same planning rate of INR 80 per dollar used in Stage 6. The estimate excludes the two unconfirmed planner charges, taxes and credits. No billing statement was checked.
+
+### Release checks
+
+The [pre-push suite](LOCAL_CHECKS.md) runs from a clean export of the outgoing commit. It includes the production build, Studio, Convex and Python tests, real local session expiry, lease replacement, private delivery, and Chrome playback of an English typed lesson and a dictated Hindi fixture. The fixtures use real codecs and deterministic audio probes. A failed check blocks the update.

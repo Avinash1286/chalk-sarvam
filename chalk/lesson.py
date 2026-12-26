@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
+
 type Duration = Literal[30, 60, 90, 120, 180, 240, 300]
 type Pace = Literal["slow", "normal", "brisk"]
 type Role = Literal[
@@ -39,6 +41,8 @@ class LessonRequest(Contract):
     topic: str = Field(min_length=8, max_length=2000)
     seconds: Duration = 180
     pace: Pace = "normal"
+    # Preserve the exact request bytes of previously saved English runs.
+    language: Language = Field(default=DEFAULT_LANGUAGE, exclude_if=lambda v: v == DEFAULT_LANGUAGE)
 
     @field_validator("topic", mode="before")
     @classmethod
@@ -56,9 +60,11 @@ class LessonRequest(Contract):
 
     @property
     def target_words(self) -> int:
-        # Hundredths of a word per second, rounded half up for a fresh voice.
-        rate = {"slow": 198, "normal": 220, "brisk": 242}[self.pace]
-        return (self.seconds * rate + 50) // 100
+        # Match the budget to natural speech before planning. Longer words in
+        # Tamil and Telugu need more time. Never speed up an encoded lesson.
+        tenths = {"slow": 9, "normal": 10, "brisk": 11}[self.pace]
+        rate = LANGUAGES[self.language].words_per_minute
+        return (self.seconds * rate * tenths + 300) // 600
 
 
 class Arc(Contract):

@@ -11,13 +11,18 @@ from getpass import getpass
 from itertools import batched
 from pathlib import Path
 from threading import Lock
+from typing import Annotated
 
-from fastapi import HTTPException, Request, Response
+from fastapi import Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from .control import settings
 
 COOKIE = "chalk_session"
+Key = Annotated[
+    str,
+    Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._:-]+$"),
+]
 LIFETIME = 12 * 60 * 60
 NAME = r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}"
 

@@ -18,14 +18,38 @@ const sections = [
   { id: "narration", label: "Narration", icon: Mic },
 ] as const;
 export type Section = (typeof sections)[number]["id"];
-export const voices = (c: Config) => c.voices;
+export const voices = (c: Config, language: string) =>
+  c.voices.filter((v) => v.language === language);
+export const languageLabel = ({
+  name,
+  native_name,
+}: Config["languages"][number]) =>
+  name === native_name ? name : name + " · " + native_name;
+export function changePreference<K extends keyof Preferences>(
+  config: Config,
+  prev: Preferences,
+  key: K,
+  value: Preferences[K],
+) {
+  if (key === "language" && value !== prev.language) {
+    const language = config.languages.find((item) => item.code === value);
+    if (language)
+      return {
+        ...prev,
+        language: language.code,
+        voice: language.default_voice,
+      };
+  }
+  return { ...prev, [key]: value };
+}
 export const qualityLabel = (s: string) =>
   s === "medium" ? "Standard" : "High";
 export const lengthLabel = (n: number) =>
   n % 60 ? n + " sec" : n / 60 + " min";
 export function unavailable(c: Config, p: Preferences) {
   if (
-    !c.voices.some((v) => v.id === p.voice) ||
+    !c.languages.some((item) => item.code === p.language) ||
+    !voices(c, p.language).some((v) => v.id === p.voice) ||
     !c.qualities.includes(p.quality) ||
     !c.paces.includes(p.pace) ||
     !c.durations.includes(p.seconds)
@@ -42,13 +66,17 @@ export function Choices({
   section,
   draft,
   update,
+  showLanguage = false,
 }: {
   config: Config;
   section: Section;
   draft: Preferences;
   update: Update;
+  showLanguage?: boolean;
 }) {
-  function field<K extends "seconds" | "quality" | "voice" | "pace">(
+  function field<
+    K extends "seconds" | "quality" | "language" | "voice" | "pace",
+  >(
     key: K,
     label: string,
     values: readonly (string | number)[],
@@ -103,9 +131,17 @@ export function Choices({
         </p>
       </>
     );
-  const catalog = voices(config);
+  const catalog = voices(config, draft.language);
   return (
     <>
+      {showLanguage &&
+        field(
+          "language",
+          "Lesson language",
+          config.languages.map((item) => item.code),
+          (code) =>
+            languageLabel(config.languages.find((item) => item.code === code)!),
+        )}
       {field(
         "voice",
         "Bulbul voice",
@@ -139,7 +175,7 @@ export function SettingsPage({
     validationIssue = unavailable(config, draft);
   const update: Update = (key, val) => {
     setNotice("");
-    setDraft((prev) => ({ ...prev, [key]: val }));
+    setDraft((prev) => changePreference(config, prev, key, val));
   };
   async function reloadSaved() {
     setLoading(true);
@@ -241,6 +277,7 @@ export function SettingsPage({
                 <div className="wb-settings-fields">
                   <Choices
                     section={section}
+                    showLanguage
                     config={config}
                     draft={draft}
                     update={update}

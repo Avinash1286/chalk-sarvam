@@ -4,6 +4,7 @@ import re
 from typing import get_args
 
 from .brief import subject_rules
+from .languages import DEFAULT_LANGUAGE
 from .lesson import Heading, LessonPlan, LessonRequest, Role
 
 # Allow scripts the same natural pace range that the narrator can accommodate.
@@ -83,6 +84,7 @@ def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
         first, last = i == 0, i == len(scenes) - 1
         job = {
             "topic": request.topic,
+            **({"language": request.language} if request.language != DEFAULT_LANGUAGE else {}),
             "target_seconds": request.seconds,
             "quality_contract": constraints,
             "lesson_plan": {

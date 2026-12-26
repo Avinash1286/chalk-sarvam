@@ -1,18 +1,20 @@
 """Write a single spoken explanation before independently illustrating its phrases."""
 
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import httpx
 
-from .brief import SYNAPSE_RELEASE, diagram_guidance, neuron_pair, wrong_synapse_path
+from .brief import SYNAPSE_RELEASE, diagram_guidance, neuron_pair, spoken_words, wrong_synapse_path
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .paid import exchange, freeze
 from .planning import PACE_ADJUSTMENT
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, read_completion
 
-SYSTEM = """Write a warm English voiceover for a learner encountering this topic for
+_SYSTEM = """Write a warm {language} voiceover for a learner encountering this topic for
 the first time. Explain the supplied topic. Tell one connected story. The listener cannot
 see your notes. Use ordinary words, short sentences and concrete cause and effect.
 Open with an intriguing question the listener can picture. Each scene answers
@@ -27,12 +29,30 @@ Finish explaining the assigned cause and effect before moving to the next scene.
 Keep the rhythm conversational. Avoid filler adverbs and verbal padding.
 Use a mix of short questions and longer explanations. Vary how sentences end.
 No headings, greetings, colors, drawing instructions or stage directions.
-Introduce a technical term through its meaning. Read formulas in spoken English.
+Introduce a technical term through its meaning. Read formulas in spoken {language}.
 Prioritize the subject notes over any mistakes in the outline."""
 
 
 def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> dict:
     first = jobs[0]
+    code = first.get("language", DEFAULT_LANGUAGE)
+    language = LANGUAGES[code]
+    system = _SYSTEM.format(language=language.name)
+    connective = "using because, so or when"
+    if code != DEFAULT_LANGUAGE:
+        system += (
+            f"\nSpeak entirely in everyday {language.name} ({language.native_name}) "
+            f"using {language.script} script, whatever language the question uses. "
+            "Use the natural word order, idioms and sentence endings of a local teacher. "
+            "The English notes are facts to teach in your own words. Never read the notes "
+            "or headings aloud. Use familiar names consistently. Write numbers, units and "
+            "technical terms as they sound in the learner's script. No Romanized speech "
+            "or translations in parentheses. Keep a noun and its modifiers in one phrase. "
+            "Use normal sentence punctuation and spaces between words. Each phrase "
+            "must teach a distinct visible step. When revisiting an object, add a "
+            "consequence the learner can predict or test instead of repeating its definition."
+        )
+        connective = "using natural linking words"
     outline = {}
     for job in jobs:
         scene = job["scene_plan"]
@@ -50,6 +70,8 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
                 f"about {words} spoken words altogether."
             )
         outline[scene["id"]] = f"{scene['id']} needs {budget} Teach {idea}"
+        if code != DEFAULT_LANGUAGE:
+            outline[scene["id"]] += f" Board vocabulary: {scene['title']}"
     schema = {
         "type": "object",
         "properties": {
@@ -67,7 +89,16 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
     brief = [f"Explain this learner question in natural speech: {first['topic']}"]
     if not legacy:
         arc = first["lesson_plan"]["lesson_arc"]
-        example = f"Follow this example: {arc['running_example']} Resolve it: {arc['aha_sentence']}"
+        if code == DEFAULT_LANGUAGE:
+            example = (
+                f"Follow this example: {arc['running_example']} Resolve it: {arc['aha_sentence']}"
+            )
+        else:
+            example = (
+                f"Background for the teacher only. Retell it in {language.native_name}, "
+                "never copy these notes. "
+                f"Setting: {arc['running_example']} Concept: {arc['aha_sentence']}"
+            )
         if not neuron_pair(first["topic"]) or not wrong_synapse_path(example):
             brief.append(example)
         brief.append(
@@ -75,13 +106,13 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
             "Carry the same objects and their names across scenes. Continue from the last "
             "result without recapping. Make clear what acts on what and why. For forces, "
             "distinguish the direction of a push or pull from the object's motion. "
-            "Let phrases form flowing sentences, using because, so or when to connect "
+            f"Let phrases form flowing sentences, {connective} to connect "
             "causes to results. Include enough detail to explain why the result follows. "
             "Treat each scene idea as its destination. Do not read it as the first line "
             "and explain it a second time. Introduce each object when it becomes useful. "
             "Finish with a direct answer to the question in the learner's own terms."
         )
-        if reference := diagram_guidance(first["topic"], spoken=True):
+        if reference := diagram_guidance(first["topic"], spoken=True, language=code):
             brief.append("Use these facts. Leave out layout instructions. " + reference)
     brief.extend(
         [
@@ -121,15 +152,20 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
     if repair:
         brief.append(repair)
     total = sum(job["target_words"] for job in jobs)
+    if code != DEFAULT_LANGUAGE:
+        brief.append(
+            f"Write every single phrase in {language.native_name}, using {language.script} "
+            "letters. No English sentences. Each scene must advance the story."
+        )
     brief.append(
-        f"Write around {total} words in total in flowing conversational English. "
+        f"Write around {total} words in total in flowing conversational {language.name}. "
         "Stay within the single idea assigned to each scene. Use specific names and explain what they do. "
         "Do not pad a sentence to hit a word count. Return only speakable words."
     )
     return {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": "\n".join(brief)},
         ],
         "reasoning_effort": "low",
@@ -149,14 +185,16 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
 
 def _without_echo(lines: list[str]) -> list[str]:
     """Drop a redundant closing sentence copied from earlier in the same scene."""
-    if len(lines) < 3 or not lines[-2].endswith((".", "?", "!")) or not lines[-1].endswith("."):
+    stops = (".", "।", "॥")
+    if (
+        len(lines) < 3
+        or not lines[-2].endswith((*stops, "?", "!"))
+        or not lines[-1].endswith(stops)
+    ):
         return lines
 
-    def tokens(line: str) -> list[str]:
-        return re.findall(r"[\w']+", line.casefold())
-
-    previous = tokens(" ".join(lines[:-1]))
-    ending = tokens(lines[-1])
+    previous = spoken_words(" ".join(lines[:-1]))
+    ending = spoken_words(lines[-1])
     if len(ending) < 9:
         return lines
     # Require a long exact phrase and no new vocabulary, numbers or qualifiers.
@@ -166,11 +204,28 @@ def _without_echo(lines: list[str]) -> list[str]:
     return lines
 
 
+def _direct_sun_view(text: str) -> bool:
+    """Catch direct sun-viewing phrases in a sky demonstration, including inflections."""
+    return bool(
+        re.search(
+            r"\b(?:look|stare|gaze)\w*\s+(?:directly\s+)?(?:at|towards?)\s+the sun\b|"
+            r"(?:सूर्य|सूरज)(?:ा)?\s*(?:की (?:ओर|तरफ)|को|कडे)\s*(?:देख|पाह|बघ)|"
+            r"সূর্যের\s+দিকে\s+(?:সরাসরি\s+)?তাক|"
+            r"சூரியனை(?:ப்| நோக்கி)?\s*(?:நேராக|நேரடியாக)?\s*பார்|"
+            r"సూర్యు(?:డి వైపు|ణ్ని|డిని)\s*(?:నేరుగా\s*)?(?:చూడ|చూస్త)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def write_script(
     *, client: httpx.Client, key: str, jobs: list[dict], directory: Path
 ) -> dict[str, list[str]]:
     ids = {job["scene_plan"]["id"] for job in jobs}
     target = sum(job["target_words"] for job in jobs)
+    code = jobs[0].get("language", DEFAULT_LANGUAGE)
+    language = LANGUAGES[code]
     # A pre-upgrade request must still match its paid receipt byte for byte.
     saved = directory / "script" / "request.json"
     legacy = saved.is_file() and saved.read_bytes() == _encode(_request(jobs, None, legacy=True))
@@ -209,7 +264,29 @@ def write_script(
         ):
             repair = "Every scene needs complete, spoken phrases without placeholders."
             continue
+        # An English copy of the teacher notes can be closer to the requested
+        # word count than the correct translation. It must never win on length.
+        if code != DEFAULT_LANGUAGE and any(
+            not any(
+                c.isalpha() and unicodedata.name(c, "").startswith(language.script.upper() + " ")
+                for c in phrase
+            )
+            for lines in data.values()
+            for phrase in lines
+        ):
+            repair = (
+                f"Rewrite every scene in natural {language.native_name} only, in "
+                f"{language.script} script. Retell the concept, with a new step in each phrase."
+            )
+            continue
         speech = " ".join(p for lines in data.values() for p in lines)
+        if _direct_sun_view(speech) and diagram_guidance(jobs[0]["topic"], spoken=True):
+            repair = (
+                "Remove every reference to looking toward the sun. Explain the light "
+                "coming from a patch of sky, with the sun behind the observer. "
+                "Use only the indirect path to the eye. No direct sun viewing."
+            )
+            continue
         if neuron_pair(jobs[0]["topic"]) and wrong_synapse_path(speech):
             repair = (
                 "Your first draft confused where molecules go. Describe exactly where calcium "

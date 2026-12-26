@@ -12,10 +12,10 @@ from dotenv import dotenv_values
 from pydantic import ValidationError
 
 from .assets import build
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import Duration, LessonRequest, Pace
 from .run import RunError, submit
 from .sarvam import MODEL, request_body
-from .speech import DEFAULT_VOICE
 
 
 def _credentials() -> tuple[str, str]:
@@ -28,7 +28,7 @@ def _credentials() -> tuple[str, str]:
 
 
 def _options(args: list[str] | None) -> argparse.Namespace:
-    cli = argparse.ArgumentParser(description="Create an English whiteboard lesson.")
+    cli = argparse.ArgumentParser(description="Create a narrated whiteboard lesson.")
     commands = cli.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("preview", "Offline word allocation"),
@@ -40,13 +40,14 @@ def _options(args: list[str] | None) -> argparse.Namespace:
             "--seconds", type=int, choices=get_args(Duration.__value__), default=180
         )
         parser.add_argument("--pace", choices=get_args(Pace.__value__), default="normal")
+        parser.add_argument("--language", choices=LANGUAGES, default=DEFAULT_LANGUAGE)
         if name == "plan":
             parser.add_argument("--run-id", required=True, help="New private lesson ID.")
     assets = commands.add_parser(
         "assets", help="Produce drawings, narration and word timing from a paid plan"
     )
     assets.add_argument("--run-id", required=True, help="Existing private plan ID.")
-    assets.add_argument("--voice", default=DEFAULT_VOICE, help="Bulbul v4 Flash English persona")
+    assets.add_argument("--voice", help="Bulbul v4 Flash persona in the planned language")
     assets.add_argument("--quality", choices=("high", "medium"), default="high")
     assets.add_argument("--workers", type=int, default=6, help="Parallel scenes per operation")
     movie = commands.add_parser("render", help="Trace saved boards and encode a 1080p MP4 offline")
@@ -122,6 +123,7 @@ def main(args: list[str] | None = None) -> int:
             topic=options.topic if options.topic is not None else sys.stdin.read(),
             seconds=options.seconds,
             pace=options.pace,
+            language=options.language,
         )
         summary = {
             "model": MODEL,

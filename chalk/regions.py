@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .lettering import locate_text
+from .lettering import locate_text, uses_indic_layout
 from .run import RunError
 
 
@@ -166,7 +166,9 @@ def measure(image: Image.Image, track: dict) -> Board:
     rgb = np.array(image)
     heading = track["heading"]["text"]
     labels = [item for cue in track["cues"] for item in cue["labels"]]
-    text = locate_text(rgb, heading, [item["text"] for item in labels])
+    names = [item["text"] for item in labels]
+    by_layout = uses_indic_layout(heading, names)
+    text = locate_text(rgb, heading, names)
     title = bool(heading and text and text[0][0] == heading)
     shift = _move_heading(rgb, text[0][1]) if title else 0
     owner = np.zeros(rgb.shape[:2], np.int32)
@@ -192,6 +194,8 @@ def measure(image: Image.Image, track: dict) -> Board:
                 box=[x, y, x + w, y + h],
             )
         )
+        if by_layout:
+            parts[-1]["text_source"] = "layout" if name else "unassigned"
     # Neutral edge noise and anti-aliasing are not independent teaching objects.
     ink = (cv2.inRange(rgb, (230, 230, 230), (255, 255, 255)) == 0) & (owner == 0)
     for j, (x, y, mask) in enumerate(_graphics(rgb, ink)):

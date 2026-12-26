@@ -80,21 +80,33 @@ def submit(
     _save(path, _encode(receipt))
     started = time.perf_counter()
     try:
-        response = client.post(
+        with client.stream(
+            "POST",
             ENDPOINT,
             content=payload,
             headers={"api-subscription-key": key, "content-type": "application/json"},
             follow_redirects=False,
-        )
-    except httpx.RequestError:
+        ) as response:
+            receipt["headers_ms"] = round((time.perf_counter() - started) * 1000)
+            receipt["http_status"] = response.status_code
+            data = bytearray()
+            if response.is_success:
+                for chunk in response.iter_bytes():
+                    if not data:
+                        receipt["first_body_ms"] = round((time.perf_counter() - started) * 1000)
+                    if len(data) + len(chunk) > 32 * 1024 * 1024:
+                        raise httpx.DecodingError("Oversize response")
+                    data.extend(chunk)
+    except httpx.RequestError as exc:
         receipt["status"] = "unknown"
+        receipt["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+        receipt["failure"] = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport"
         _save(path, _encode(receipt))
         raise RunError(
             "No complete provider response. Check usage before doing anything else."
         ) from None
 
     receipt["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
-    receipt["http_status"] = response.status_code
     if not response.is_success:
         receipt["status"] = "rejected" if 400 <= response.status_code < 500 else "unknown"
         if "retry-after" in response.headers:
@@ -102,7 +114,7 @@ def submit(
         _save(path, _encode(receipt))
         raise RunError(f"Sarvam HTTP {response.status_code}. No retry was sent.")
 
-    raw = response.content
+    raw = bytes(data)
     if key.encode() in raw:
         receipt["status"] = "sensitive_response"
         _save(path, _encode(receipt))

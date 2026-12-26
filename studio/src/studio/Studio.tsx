@@ -11,7 +11,8 @@ import {
   Loader2,
   Clock3,
   Image,
-  Mic,
+  Languages,
+  Volume2,
   Menu,
   SlidersHorizontal,
   Trash2,
@@ -19,8 +20,11 @@ import {
 import { Sidebar, BrandMark, type StudioView } from "./WbevShell";
 import { ChatView, GalleryView } from "./WbevViews";
 import { PickerPopover } from "./PickerPopover";
+import { Dictation, useDictation } from "./Dictation";
 import {
+  changePreference,
   Choices,
+  languageLabel,
   SettingsPage,
   voices,
   lengthLabel,
@@ -97,7 +101,7 @@ export default function Studio() {
       );
     return (
       <>
-        <Workspace {...session} onLogout={onLogout} />
+        <Workspace key={session.user.id} {...session} onLogout={onLogout} />
         {error && (
           <p role="alert" className="fixed top-4 left-4 bg-card p-3">
             {error}
@@ -214,10 +218,18 @@ function Workspace({
 }: Session & { onLogout: () => void }) {
   const storageKey = "chalk:" + user.id;
   const [defaults, setDefaults] = useState(settings),
-    [draft, setDraft] = useState(settings),
     [pending, setPending] = useState<Pending | null>(() =>
       JSON.parse(sessionStorage.getItem(storageKey) || "null"),
     );
+  const [draft, setDraft] = useState<Preferences>(() => {
+    if (!pending || pending.resume) return settings;
+    const { topic: _topic, ...saved } = pending.body;
+    return {
+      revision: settings.revision,
+      ...saved,
+      language: saved.language ?? "en-IN",
+    };
+  });
   const [topic, setTopic] = useState(pending?.body.topic || "");
   const request = { ...draft, topic };
   const [view, setView] = useState<StudioView>("chat"),
@@ -244,9 +256,21 @@ function Workspace({
     lock = useRef(false),
     deleted = useRef(new Set<string>());
   const selected = jobs.find((j) => j.id === selectedId);
+  const language = config.languages.find(
+    (item) => item.code === draft.language,
+  );
+  const microphone = useDictation(draft.language, (text) => {
+    setError("");
+    setTopic(
+      (current) =>
+        current + (current && !/\s$/.test(current) ? " " : "") + text,
+    );
+    requestAnimationFrame(() => topicRef.current?.focus());
+  });
   const polling = selected && active(selected);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   function openView(next: StudioView) {
+    microphone.cancel();
     navigation.current++;
     setPlayback(null);
     setView(next);
@@ -271,20 +295,22 @@ function Workspace({
   }
   function saveDefaults(p: Preferences) {
     setDefaults(p);
-    setDraft(p);
+    if (!pending) setDraft(p);
   }
   function update(key: "topic", value: string): void;
   function update<K extends keyof Preferences>(
     key: K,
     value: Preferences[K],
   ): void;
-  function update<K extends keyof typeof request>(
-    key: K,
-    value: (typeof request)[K],
+  function update(
+    key: keyof typeof request,
+    value: (typeof request)[keyof typeof request],
   ) {
+    if (microphone.active) return;
+    if (microphone.error || microphone.review) microphone.cancel();
     setError("");
     if (key === "topic") setTopic(String(value));
-    else setDraft((prev) => ({ ...prev, [key]: value }));
+    else setDraft((prev) => changePreference(config, prev, key, value));
   }
   useEffect(() => {
     let stale = false,
@@ -384,6 +410,7 @@ function Workspace({
     };
   }, [selectedId, polling, view]);
   function requestDelete(job: VideoJob) {
+    microphone.cancel();
     closeMobile();
     setDeleteTarget(job);
     setDeleteError("");
@@ -437,15 +464,20 @@ function Workspace({
     optionError ||
     (invalid ? "Enter 8–2,000 characters without special controls." : "");
   const formError =
+    microphone.error ||
     submissionError ||
     listError ||
-    (!pending && !disabled && (topic || optionError) ? issue : "");
+    (!microphone.active && !pending && !disabled && (topic || optionError)
+      ? issue
+      : "");
   const booting = listLoading && !jobs.length;
   function generate(event: FormEvent) {
     event.preventDefault();
     if (canSend) void send();
   }
   async function resume(job: VideoJob) {
+    if (microphone.active)
+      throw new Error("Finish or cancel voice input first.");
     if (pending && pending.resume !== job.id)
       throw new Error("Check your pending submission first.");
     await send(job.id);
@@ -505,9 +537,10 @@ function Workspace({
       setBusy(false);
     }
   }
-  const topicLocked = busy || Boolean(pending);
+  const topicLocked = busy || Boolean(pending) || microphone.active;
   const fieldsLocked = topicLocked;
-  const canSend = !busy && Boolean(pending || (!disabled && !issue));
+  const canSend =
+    !busy && !microphone.active && Boolean(pending || (!disabled && !issue));
   const composer = (
     <form
       onSubmit={generate}
@@ -517,6 +550,11 @@ function Workspace({
       <label className="sr-only" htmlFor="az-topic">
         Topic or question for your explainer video
       </label>
+      {microphone.review && !pending && request.topic && (
+        <p role="status" className="px-3 pt-1 text-xs text-muted-foreground">
+          Check the transcript and edit any mistakes before generating.
+        </p>
+      )}
       <textarea
         id="az-topic"
         ref={topicRef}
@@ -539,7 +577,27 @@ function Workspace({
         className="flex min-h-16 w-full resize-none rounded-md bg-transparent px-3 pt-2 pb-2 text-[15px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
       />
       <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1">
-        <span className="wb-pill !cursor-default">Sarvam 105B</span>
+        <span className="wb-pill !hidden !cursor-default sm:!inline-flex">
+          Sarvam 105B
+        </span>
+        <label
+          className="wb-pill gap-1.5"
+          title="Language for voice input, narration and diagrams"
+        >
+          <Languages className="size-3.5 shrink-0" aria-hidden="true" />
+          <select
+            aria-label="Lesson language"
+            value={request.language}
+            onChange={(e) => update("language", e.target.value)}
+            disabled={fieldsLocked}
+          >
+            {config.languages.map((item) => (
+              <option key={item.code} value={item.code}>
+                {languageLabel(item)}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="wb-pill gap-1.5">
           <Clock3 className="size-3.5 shrink-0" />
           <span className="sr-only">Target length</span>
@@ -588,23 +646,36 @@ function Workspace({
             />
           </div>
         </PickerPopover>
-        <button
-          type="submit"
-          disabled={!canSend}
-          aria-label={pending ? "Check submission" : "Generate video"}
+        <div
           className={
-            "ml-auto flex size-11 shrink-0 items-center justify-center rounded-full transition-colors " +
-            (canSend
-              ? "bg-primary text-primary-foreground hover:bg-primary/90"
-              : "bg-secondary text-muted-foreground")
+            microphone.active ? "w-full" : "ml-auto flex items-center gap-1.5"
           }
         >
-          {busy ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <ArrowUp className="size-4" />
+          <Dictation
+            input={microphone}
+            language={language?.name ?? draft.language}
+            disabled={disabled || topicLocked || !language}
+          />
+          {!microphone.active && (
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label={pending ? "Check submission" : "Generate video"}
+              className={
+                "ml-auto flex size-11 shrink-0 items-center justify-center rounded-full transition-colors " +
+                (canSend
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                  : "bg-secondary text-muted-foreground")
+              }
+            >
+              {busy ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowUp className="size-4" />
+              )}
+            </button>
           )}
-        </button>
+        </div>
       </div>
 
       <div
@@ -624,9 +695,9 @@ function Workspace({
           className="flex items-center gap-1 truncate"
           onClick={() => openSettings("narration")}
         >
-          <Mic size={14} />
-          {voices(config).find((v) => v.id === request.voice)?.name ||
-            "Voice unavailable"}
+          <Volume2 size={14} />
+          {voices(config, draft.language).find((v) => v.id === request.voice)
+            ?.name || "Voice unavailable"}
         </button>
       </div>
       {disabled && !pending && (
@@ -672,7 +743,10 @@ function Workspace({
         onOpenGallery={() => openView("gallery")}
         onOpenSettings={() => openSettings()}
         userLabel={user.display_name}
-        onLogout={onLogout}
+        onLogout={() => {
+          microphone.cancel();
+          onLogout();
+        }}
       />
       <main
         id="studio-main"
@@ -685,6 +759,7 @@ function Workspace({
             onClick={(event) => {
               event.currentTarget.focus();
               setCollapsed(false);
+              microphone.cancel();
               setMobileOpen(true);
             }}
             aria-label="Open navigation"
@@ -768,7 +843,15 @@ function Workspace({
           ) : (
             <ChatView
               voiceName={
-                voices(config).find((v) => v.id === selected?.voice)?.name
+                selected &&
+                voices(config, selected.language).find(
+                  (v) => v.id === selected.voice,
+                )?.name
+              }
+              languageName={
+                config.languages.find(
+                  (item) => item.code === selected?.language,
+                )?.name
               }
               job={selected}
               playback={playback}

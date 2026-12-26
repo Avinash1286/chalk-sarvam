@@ -11,12 +11,17 @@ const base = process.env.CHECK_ORIGIN;
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 const mode = fresh ? "fresh" : live ? "live" : "offline";
 const seconds = fresh ? Number(process.env.CHECK_SECONDS) : 30;
-const topics = fresh
-  ? JSON.parse(process.env.CHECK_TOPICS)
-  : live
+const topics =
+  live && !fresh
     ? ["Why the sky is blue", "How does a fixed pulley lift a bucket?"]
-    : ["What is one quarter?", "How do I find the area of a rectangle?"];
+    : JSON.parse(process.env.CHECK_TOPICS);
 assert.ok(Array.isArray(topics) && topics.length && seconds > 0);
+const voiceFile = process.env.CHECK_VOICE_FILE;
+const voiceMs = Number(process.env.CHECK_VOICE_MS);
+if (voiceFile) {
+  assert.ok(voiceMs > 0 && voiceMs < 25000);
+  assert.ok(!live || (fresh && topics.length === 1));
+}
 const dir =
   "outputs/studio-" +
   mode +
@@ -27,6 +32,13 @@ const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
   ignoreDefaultArgs: ["--mute-audio"],
+  args: voiceFile
+    ? [
+        "--use-fake-device-for-media-stream",
+        "--use-fake-ui-for-media-stream",
+        "--use-file-for-fake-audio-capture=" + voiceFile + "%noloop",
+      ]
+    : [],
 });
 const page = await browser.newPage({
   viewport: { width: 1365, height: 768 },
@@ -50,11 +62,27 @@ page.on("pageerror", (err) => report.errors.push(err.name));
 page.on("console", (msg) => {
   if (msg.text().includes("Content Security Policy")) report.errors.push("CSP");
 });
-await page.route("**/*", (route) =>
-  new URL(route.request().url()).origin === base
-    ? route.continue()
-    : route.abort(),
-);
+// Permit exactly one provider-backed action per explicit button click. This also
+// catches accidental auto-submit on transcription and duplicate clicks before spending.
+let expectedPost;
+await page.route("**/*", (route) => {
+  const req = route.request();
+  const { origin, pathname } = new URL(req.url());
+  if (origin !== base) return route.abort();
+  if (
+    req.method() === "POST" &&
+    (pathname === "/v1/dictation" ||
+      pathname === "/v1/jobs/generate" ||
+      pathname.endsWith("/resume"))
+  ) {
+    if (expectedPost !== pathname) {
+      report.errors.push("Unexpected or duplicate submission");
+      return route.abort();
+    }
+    expectedPost = undefined;
+  }
+  return route.continue();
+});
 await page.addInitScript(observeMedia);
 const write = () =>
   writeFile(dir + "/report.json", JSON.stringify(report, null, 2));
@@ -67,6 +95,11 @@ async function signIn(username) {
 async function select(name, label) {
   await page.getByRole("combobox", { name }).click();
   await page.getByRole("option", { name: label, exact: true }).click();
+}
+async function selectLanguage(code) {
+  const language = page.getByLabel("Lesson language", { exact: true });
+  await language.selectOption(code);
+  assert.equal(await language.inputValue(), code);
 }
 async function setup() {
   await page.goto(base);
@@ -90,6 +123,7 @@ async function setup() {
   );
   await button("New chat").click();
   step = "options";
+  await selectLanguage("en-IN");
   await button("Video options").click();
   await select("Bulbul voice", "Dev · Conversational");
   await page.keyboard.press("Escape");
@@ -110,6 +144,53 @@ async function setup() {
     assert.equal(await page.getByLabel("Target length").inputValue(), "30");
     await page.getByText("Pruna · Standard").waitFor();
   }
+}
+async function dictate(run, reference) {
+  const field = page.locator("textarea");
+  assert.equal(await field.inputValue(), "");
+  const voice = (run.dictation = {});
+  const started = Date.now();
+  await button("Start voice input").click();
+  const stop = button("Stop and transcribe");
+  await stop.waitFor();
+  // Play out the actual file once. Permission is granted only on this fake device.
+  await page.waitForTimeout(voiceMs);
+  const stopped = Date.now();
+  voice.recordingMs = stopped - started;
+  expectedPost = "/v1/dictation";
+  const [response] = await Promise.all([
+    page.waitForResponse(base + expectedPost, { timeout: 60000 }),
+    stop.click(),
+  ]);
+  voice.status = response.status();
+  voice.responseMs = Date.now() - stopped;
+  assert.equal(voice.status, 200);
+  const request = response.request();
+  assert.equal(await request.headerValue("x-chalk-language"), run.language);
+  assert.equal(await request.headerValue("content-type"), "audio/wav");
+  voice.uploadBytes = (await request.sizes()).requestBodySize;
+  const { transcript } = await response.json();
+  assert.ok(typeof transcript === "string" && transcript.trim().length >= 8);
+  await page.waitForFunction(
+    (text) => document.querySelector("textarea")?.value.trim() === text,
+    transcript.trim(),
+  );
+  voice.draftMs = Date.now() - stopped;
+  voice.characters = transcript.length;
+  const words = (s) =>
+    s
+      .normalize()
+      .toLowerCase()
+      .replace(/[\s\p{P}]+/gu, " ")
+      .trim();
+  if (reference) {
+    voice.referenceMatched = words(transcript) === words(reference);
+    assert.ok(voice.referenceMatched);
+  }
+  await button("Start voice input").waitFor();
+  await screenshot("transcript");
+  assert.deepEqual(report.errors, []);
+  return transcript.trim().normalize();
 }
 async function waitForPlayback(phase, timeout) {
   const outcome = await page.waitForFunction(
@@ -161,23 +242,31 @@ async function lesson(index) {
   }
   const replay = saved?.status === "complete";
   const recovery = !!saved && !replay;
+  const dictated = Boolean(voiceFile && (fresh || index === 1));
+  const run = {
+    mode: replay ? "saved" : recovery ? "resumed" : "fresh",
+    language: dictated && !live ? "hi-IN" : process.env.CHECK_LANGUAGE,
+  };
+  report.lessons.push(run);
   const existing = saved
     ? page
         .locator('button[title="' + topics[index] + '"][aria-label*="Status:"]')
         .first()
     : null;
   await page.getByLabel("Target length").selectOption(String(seconds));
+  await selectLanguage(run.language);
   if (recovery) {
     assert.ok(saved.canResume);
     await existing.click();
     await button("Resume").waitFor();
   } else if (!replay) {
-    if (live && !fresh && index === 0)
+    if (dictated) {
+      step = "dictation-" + index;
+      topics[index] = await dictate(run, topics[index]);
+    } else if (live && !fresh && index === 0)
       await button("Why the sky is blue").click();
     else await page.locator("textarea").fill(topics[index]);
   }
-  const run = { mode: replay ? "saved" : recovery ? "resumed" : "fresh" };
-  report.lessons.push(run);
   let id = saved?.id;
   const times = {};
   let lastRunning = 0;
@@ -267,6 +356,9 @@ async function lesson(index) {
       run.seconds = saved.totalSeconds;
       run.segments = saved.segments.length;
     } else {
+      expectedPost = recovery
+        ? "/v1/jobs/" + id + "/resume"
+        : "/v1/jobs/generate";
       const [accepted] = await Promise.all([
         page.waitForResponse((r) => {
           if (
@@ -285,8 +377,8 @@ async function lesson(index) {
       const submission = await accepted.json();
       id = submission.id;
       assert.match(id, /^[a-zA-Z0-9_-]+$/);
+      run.jobId = id;
       if (fresh) {
-        run.jobId = id;
         assert.equal(submission.status, "queued");
         assert.ok(
           !batch.items.some((row) => row.id === id),
@@ -297,6 +389,8 @@ async function lesson(index) {
         const body = accepted.request().postDataJSON();
         assert.equal(body.seconds, seconds);
         assert.equal(body.topic, topics[index]);
+        assert.equal(body.language, run.language);
+        run.voice = body.voice;
         assert.equal(body.quality, live ? "high" : "medium");
         assert.equal(body.pace, live ? "normal" : "slow");
         run.quality = body.quality;
@@ -322,6 +416,14 @@ async function lesson(index) {
     await waitForPlayback("end", Math.max(100000, seconds * 2000 + 30000));
     await page.getByRole("link", { name: "Download MP4" }).waitFor();
     await screenshot("finished-" + index);
+    if (!saved) {
+      const status = await page.request.get(base + "/v1/jobs/" + id);
+      const row = await status.json();
+      assert.equal(row.status, "complete");
+      assert.equal(row.details.language, run.language);
+      assert.equal(row.details.voice, run.voice);
+      assert.equal(row.details.topic, topics[index].normalize());
+    }
   } finally {
     page.off("response", observe);
     await snapshot().catch(() => {});
@@ -351,6 +453,7 @@ async function lesson(index) {
   assert.equal(range.status(), 206);
   assert.ok(file.subarray(0, 512).equals(await range.body()));
   run.downloadBytes = file.length;
+  assert.deepEqual(report.errors, []);
   await write();
   return { id, url };
 }

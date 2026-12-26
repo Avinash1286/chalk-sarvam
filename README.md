@@ -8,7 +8,9 @@ Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule
 
 Sarvam 105B plans the lesson and directs each board. Bulbul speaks the script, Saaras measures the words, and Chalk reveals the matching parts of each Pruna drawing as you listen. The player can start before the last scene finishes. In ten consecutive local Chrome trials with live providers, median time from Generate to playback was **21.98 seconds**. [See all attempts and limitations](IMPLEMENTATION_STATUS.md#stage-6).
 
-**Stage 7 · Private Studio and a read-only preview.** Run the [React workspace](STUDIO.md) with FastAPI, Convex and a Python worker. Keep a private gallery across restarts or configure [invite-only hosted sign-in](HOSTING.md). The separate [captioned demo page](showcase/) needs no account, API keys or worker. Fresh generation and automatic upload cleanup are disabled by default.
+**Stage 8 · Ask out loud or type.** Choose English, हिन्दी, বাংলা, मराठी, தமிழ் or తెలుగు in [Studio](STUDIO.md). Ask a question in that language, review the Saaras transcript and press Generate. You can also type in English and ask for a lesson in a different language. Sarvam writes the script, speaks it in your selected voice and times each reveal. Pruna draws the diagrams and their labels in a single image per scene.
+
+The private workspace runs on FastAPI, Convex and a Python worker. Keep a private gallery across restarts or configure [invite-only hosted sign-in](HOSTING.md). The separate [captioned demo page](showcase/) needs no account, API keys or worker. Fresh generation, dictation and automatic upload cleanup are disabled by default.
 
 ## Try the planner
 
@@ -31,6 +33,7 @@ Open `runs/sky-01/plan.json` for the story arc and `runs/sky-01/directors.json` 
 |---|---|
 | Seconds | 30, 60, 90, 120, 180 (default), 240 or 300 |
 | Pace | slow, normal (default) or brisk |
+| `--language` | `en-IN` (default), `hi-IN`, `bn-IN`, `mr-IN`, `ta-IN` or `te-IN` |
 | Run ID | A fresh identifier for each intended paid generation, such as `sky-01` |
 
 ## Create the illustrated scenes
@@ -45,7 +48,7 @@ Listen to `runs/sky-01/assets/lesson.wav` and open `runs/sky-01/assets/s01/image
 
 | Option | Behavior |
 |---|---|
-| `--voice` | One [Bulbul v4 Flash speaker](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/best-practices) for the lesson. Defaults to `aparna_en_edtech` in English. |
+| `--voice` | One compatible [Bulbul v4 Flash speaker](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices) for the lesson. Omit to use the first voice for the planned language in [the catalog](chalk/languages.py). |
 | `--quality` | `high` selects Pruna quality mode. Explicit `medium` selects speed mode. Both enable prompt enhancement. |
 | `--workers` | Concurrent scenes per operation, default 6. Set this to fit the account's available capacity. |
 
@@ -70,16 +73,18 @@ Review the exported lesson before teaching. The mapper can misinterpret a repeat
 ## How a lesson comes together
 
 1. [The brief](chalk/brief.py) sets the teaching goal, duration and subject guidance. A biological neuron needs recognizable structures. An artificial neural network needs a visible computation.
-2. [Sarvam 105B](chalk/sarvam.py) uses [V2 Chat Completions](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2) with structured JSON, low reasoning effort and the provider's output-token default. For four or more scenes the worker requests a private event stream. It waits for a complete answer before releasing any scene.
+2. [Sarvam 105B](chalk/sarvam.py) uses [V2 Chat Completions](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2) with structured JSON, low reasoning effort and the provider's output-token default. The worker requests a private event stream for Indic lessons and for English plans with at least four scenes. It waits for a complete answer before releasing any scene.
 3. [The planner](chalk/planning.py) assigns stable scene IDs, balances narration and passes visual context across each cut. Each scene can be directed independently. The first and final boards share a reference to the opening example.
-4. [The voiceover writer](chalk/voiceover.py) uses Sarvam 105B to write one continuous script. It divides the story into phrases with natural pauses, checks the word budget and records any correction. The default English tutor uses a calibrated pace. The worker adjusts it once for the total script length before synthesis, with at most a 15% change in either direction.
+4. [The voiceover writer](chalk/voiceover.py) uses Sarvam 105B to write a continuous script. It divides the story into phrases, checks for the selected script in Indic narration and records any correction. The planner budgets 102 words per minute for Tamil, 96 for Telugu and 132 for the other languages at normal pace. English and Hindi have calibrated default speakers. The worker adjusts the speaking rate once for the total script length before synthesis, with at most a 15% change in either direction. Duration is a target.
 5. [Scene direction](chalk/direction.py) assigns one drawing and any lettering to each frozen phrase. It saves the full direction separately from the compact JSON sent to the illustrator. Each writing or direction stage has at most one correction, even across restarts.
 6. [The worker](chalk/assets.py) starts [Bulbul](https://docs.sarvam.ai/api-reference/text-to-speech/convert) alongside direction once the shared narration is fixed. Each finished direction immediately starts its [Pruna P-Image-2](https://docs.pruna.ai/en/stable/docs_pruna_endpoints/performance_models/p-image-2.html) board. Each board is one complete 1536 × 864 PNG, including the lettering. Each audio track is 24 kHz mono PCM16.
 7. [Saaras v4](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/word-level-timestamps) measures the words as soon as audio is ready. Longer clips split near quiet moments for the 30-second REST limit. [Alignment](chalk/alignment.py) matches the observations to the unmodified script, preserving repetitions, pauses and local offsets. A label uses the first word of its name in the assigned phrase, or the phrase onset for an unspoken caption.
 8. [Lettering](chalk/lettering.py) groups dark strokes and applies local OCR. [Region analysis](chalk/regions.py) centers the painted title where there is clear space and gives each drawing and word its own pixels. If centering would clip ink or overwrite artwork, the original title stays in place. [Grounding](chalk/grounding.py) associates parts with phrases using placement, color, the lesson palette and the relationships between shapes.
 9. [The animation engine](chalk/animation/image_scene.py) traces outlines and sweeps fills using the original colors. It reveals complete words on their cues. [The scheduler](chalk/cues.py) converts absolute audio sample positions to frames once across the lesson. [The encoder](chalk/encode.py) writes the video in one pass and decodes both tracks to check timestamps and duration.
 
-In Studio, the recorded clips establish the sample clock. Once the first scene is verified, its animation and encoding can overlap the remaining illustrations. [Streaming and recovery](STREAMING.md#streaming-and-failure-recovery) describes which stages a replacement worker may resume. See [Stage 6 measurements](IMPLEMENTATION_STATUS.md#stage-6) for Chrome timings and limitations.
+On Indic boards, the detector finds lines and their marks together. The renderer uses relative position, shape and word size to associate these lines with planned cues. If assignments are ambiguous, lines can appear with a nearby drawing. They remain original image pixels. Review the board for spelling and correct associations before teaching with it.
+
+In Studio, the recorded clips establish the sample clock. Once the first scene is verified, its animation and encoding can overlap the remaining illustrations. [Streaming and recovery](STREAMING.md#streaming-and-failure-recovery) describes which stages a replacement worker may resume. See [Stage 8 measurements](IMPLEMENTATION_STATUS.md#stage-8) for Chrome timings and limitations.
 
 The planner assigns the duration across 2 to 14 connected scenes. Each director receives the same example and visual conventions, the state of its neighbors and the words available for narration. This lets directors work in parallel while maintaining continuity.
 
@@ -119,7 +124,7 @@ npm ci
 npm run check
 ```
 
-The suite uses offline HTTP fixtures and real WAV, PNG, H.264 and AAC codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. GitHub Actions does not need API keys.
+The suite uses offline HTTP fixtures and real WAV, PNG, H.264 and AAC codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. [Enable the local pre-push checks](LOCAL_CHECKS.md) once per clone with `git config --local core.hooksPath .githooks`. Every push from that clone runs the checked-in suite in a clean export, including local Convex and Chrome, with paid calls disabled.
 
 ## Operating the project
 

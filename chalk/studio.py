@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 
 from .control import origin, settings
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import LessonRequest
 from .run import RunError, run_directory
 
@@ -28,6 +29,7 @@ def main(argv=None):
     new = commands.add_parser("generate", help="Uses credits when enabled on the server.")
     new.add_argument("--key", required=True, help="Keep this ID for any retry.")
     new.add_argument("--seconds", type=int, default=60)
+    new.add_argument("--language", choices=LANGUAGES, default=DEFAULT_LANGUAGE)
     commands.add_parser("watch").add_argument("job")
     args = parser.parse_args(argv)
     try:
@@ -57,7 +59,9 @@ def main(argv=None):
                 headers = {"Idempotency-Key": args.key}
                 if args.cmd == "generate":
                     print("Type the lesson question and press Enter.", file=sys.stderr)
-                    brief = LessonRequest(topic=input(), seconds=args.seconds)
+                    brief = LessonRequest(
+                        topic=input(), seconds=args.seconds, language=args.language
+                    )
                     response = client.post(
                         "/v1/jobs/generate", json=brief.model_dump(), headers=headers
                     )

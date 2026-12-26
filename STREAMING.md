@@ -62,7 +62,8 @@ Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Studio uses it
 | GET or PUT /v1/settings | Read or replace per-account settings with an optimistic revision. |
 | GET /v1/jobs | Newest private lessons first. Follow the returned cursor until null. |
 | POST /v1/jobs/render | Private application/zip bundle, at most 256 MiB. Returns 202 with id and status. |
-| POST /v1/jobs/generate | JSON with topic, seconds, pace and optional voice and quality. Requires explicit provider enablement. |
+| POST /v1/dictation | Short mono PCM16 WAV at 16 kHz. Send Content-Type audio/wav, X-Chalk-Request studio-v1, X-Chalk-Language and an Idempotency-Key. Returns JSON with an editable transcript. Requires explicit provider enablement. |
+| POST /v1/jobs/generate | JSON with topic, seconds, pace and optional language, voice and quality. Language defaults to en-IN. Omit the voice to use that language’s default. The session catalog lists valid pairs. Requires explicit provider enablement. |
 | GET /v1/jobs/{id} | State, attempt, measured duration, ordered segment durations, times and failure code. |
 | POST /v1/jobs/{id}/resume | Requeue a failed render with reusable inputs using an Idempotency-Key. Requires the owner. |
 | GET /v1/jobs/{id}/poster.jpg | Read the authenticated gallery thumbnail if hasPoster is true. |

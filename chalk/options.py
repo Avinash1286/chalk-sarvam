@@ -1,36 +1,34 @@
 """Settings shared by the HTTP gateway and voice and illustration workers."""
 
-from typing import Literal, get_args
+from typing import Literal, Self, get_args
 
-from pydantic import Field, field_validator
+from pydantic import Field, model_validator
 
+from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
 from .lesson import Contract, Duration, LessonRequest, Pace
-from .speech import DEFAULT_VOICE
 
-VOICES = {
-    DEFAULT_VOICE: "Aparna · Tutor",
-    "dev_en_conversational": "Dev · Conversational",
-    "sanchita_en_companion": "Sanchita · Companion",
-    "sunny_en_social": "Sunny · Social",
-}
 type Quality = Literal["high", "medium"]
 
 
 class ArtworkAndSpeech(Contract):
     quality: Quality = "high"
-    voice: str = DEFAULT_VOICE
+    language: Language = DEFAULT_LANGUAGE
+    voice: str = Field(default_factory=lambda data: LANGUAGES[data["language"]].default_voice)
 
-    @field_validator("voice")
-    @classmethod
-    def available(cls, voice):
-        if voice not in VOICES:
-            raise ValueError("Choose a listed Bulbul voice.")
-        return voice
+    @model_validator(mode="after")
+    def available(self) -> Self:
+        if self.voice not in LANGUAGES[self.language].voices:
+            raise ValueError("Choose a listed Bulbul voice for this language.")
+        return self
 
 
 class Generation(LessonRequest, ArtworkAndSpeech):
+    language: Language = DEFAULT_LANGUAGE
+
     def planner_request(self):
-        return LessonRequest(topic=self.topic, seconds=self.seconds, pace=self.pace)
+        return LessonRequest(
+            topic=self.topic, seconds=self.seconds, pace=self.pace, language=self.language
+        )
 
 
 class Preferences(ArtworkAndSpeech):
@@ -42,7 +40,20 @@ class Preferences(ArtworkAndSpeech):
 def catalog(enabled: bool):
     return {
         "generation_enabled": enabled,
-        "voices": [{"id": key, "name": name} for key, name in VOICES.items()],
+        "languages": [
+            {
+                "code": code,
+                "name": profile.name,
+                "native_name": profile.native_name,
+                "default_voice": profile.default_voice,
+            }
+            for code, profile in LANGUAGES.items()
+        ],
+        "voices": [
+            {"id": key, "name": name, "language": code}
+            for code, profile in LANGUAGES.items()
+            for key, name in profile.voices.items()
+        ],
         "qualities": get_args(Quality.__value__),
         "paces": get_args(Pace.__value__),
         "durations": get_args(Duration.__value__),

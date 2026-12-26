@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -17,7 +18,30 @@ import httpx
 
 from chalk.accounts import provision
 from chalk.control import settings
+from chalk.languages import DEFAULT_LANGUAGE, LANGUAGES
 from chalk.lesson import Duration, LessonRequest
+
+
+def microphone(source: Path, destination: Path) -> int:
+    """Stage a single test utterance. Leave time for Chrome to connect the recorder."""
+    with wave.open(str(source), "rb") as wav:
+        frames = wav.getnframes()
+        rate = wav.getframerate()
+        if (
+            wav.getnchannels() != 1
+            or wav.getsampwidth() != 2
+            or not 8000 <= rate <= 48000
+            or not 0 < frames <= rate * 22
+        ):
+            raise ValueError
+        pcm = wav.readframes(frames)
+        if len(pcm) != frames * 2 or not any(pcm):
+            raise ValueError
+    with wave.open(str(destination), "wb") as output:
+        output.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        # The device starts playing before the browser has connected its worklet.
+        output.writeframes(bytes(2 * rate) + pcm)
+    return round(1000 * frames / rate) + 1500  # One second before speech, 500 ms after.
 
 
 def worker_messages(stream):
@@ -50,10 +74,22 @@ def main():
         dest="mode",
         action="store_const",
         const="fresh",
-        help="Spend credits on one new lesson per --topic, even if matching lessons already exist.",
+        help="Spend credits on each typed topic or one dictated prompt, even if previously saved.",
     )
     parser.add_argument(
-        "--topic", action="append", help="A lesson prompt. Repeat for each fresh lesson."
+        "--topic",
+        action="append",
+        help="A fresh lesson prompt, or optional expected transcript with --voice-input.",
+    )
+    parser.add_argument(
+        "--language",
+        choices=LANGUAGES,
+        help="Lesson and dictation language code for --fresh (default en-IN).",
+    )
+    parser.add_argument(
+        "--voice-input",
+        type=Path,
+        help="Dictate one --fresh topic with a mono PCM16 WAV (up to 22 seconds).",
     )
     parser.add_argument(
         "--seconds",
@@ -62,10 +98,12 @@ def main():
         help="Fresh lesson length (default 30).",
     )
     args = parser.parse_args()
-    if args.mode == "fresh" and not args.topic:
-        parser.error("--fresh requires one or more --topic arguments")
-    if args.mode != "fresh" and (args.topic or args.seconds):
-        parser.error("--topic and --seconds require --fresh")
+    if args.mode == "fresh" and not (args.topic or args.voice_input):
+        parser.error("--fresh requires --topic or --voice-input")
+    if args.mode != "fresh" and (args.topic or args.seconds or args.language or args.voice_input):
+        parser.error("--topic, --seconds, --language and --voice-input require --fresh")
+    if args.voice_input and len(args.topic or []) > 1:
+        parser.error("--voice-input accepts only one optional reference transcript")
     seconds = args.seconds or 30
     try:
         topics = [
@@ -88,6 +126,20 @@ def main():
     base = "http://127.0.0.1:" + port
     password = secrets.token_urlsafe(32)
     with TemporaryDirectory() as temp:
+        capture = Path(temp) / "capture.wav"
+        source = args.voice_input
+        if args.mode == "offline":
+            from tests.studio_worker import LESSONS, question_wav
+
+            topics = list(LESSONS)
+            source = Path(temp) / "question.wav"
+            source.write_bytes(question_wav())
+        elif source and not topics:
+            topics = [None]  # Dictation provides the prompt.
+        try:
+            capture_ms = microphone(source, capture) if source else 0
+        except (ValueError, RuntimeError, OSError, wave.Error, EOFError):
+            parser.error("Use a nonempty mono PCM16 WAV, 8-48 kHz, up to 22 seconds.")
         provision(
             Path(temp),
             "Student",
@@ -152,6 +204,9 @@ def main():
                     "CHECK_MODE": args.mode,
                     "CHECK_TOPICS": json.dumps(topics),
                     "CHECK_SECONDS": str(seconds),
+                    "CHECK_LANGUAGE": args.language or DEFAULT_LANGUAGE,
+                    "CHECK_VOICE_FILE": str(capture) if capture_ms else "",
+                    "CHECK_VOICE_MS": str(capture_ms),
                 },
             )
             return result.returncode

@@ -220,8 +220,8 @@ export const preferences = internalQuery({
   handler: async (ctx, { owner }) => {
     const row = await findPreferences(ctx, owner);
     if (!row) return null;
-    const { revision, seconds, pace, quality, voice } = row;
-    return { revision, seconds, pace, quality, voice };
+    const { revision, seconds, pace, quality, voice, language } = row;
+    return { revision, seconds, pace, quality, voice, language };
   },
 });
 
@@ -232,7 +232,7 @@ export const savePreferences = internalMutation({
     const row = await findPreferences(ctx, owner);
     if (revision !== (row?.revision ?? 0)) throw new ConvexError(409);
     const next = { ...settings, revision: revision + 1 };
-    if (row) await ctx.db.patch("preferences", row._id, next);
+    if (row) await ctx.db.patch("preferences", row._id, { ...next, language: settings.language });
     else await ctx.db.insert("preferences", { owner, ...next });
     return next;
   },

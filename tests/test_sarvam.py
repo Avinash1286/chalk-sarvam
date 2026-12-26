@@ -97,6 +97,27 @@ def test_request_failure_is_private_and_never_retried(tmp_path, status, orbit):
         assert receipt["retry_after"] == "2"
     if status == "timeout":
         assert receipt["status"] == "unknown"
+        assert receipt["failure"] == "timeout"
+        assert receipt["elapsed_ms"] >= 0
+        assert "private" not in json.dumps(receipt)
+
+
+def test_short_native_plan_requires_a_complete_stream(tmp_path):
+    req = LessonRequest(topic="Why is the sky blue?", seconds=30, language="ta-IN")
+
+    def drop_after_first_event(request):
+        body = json.loads(request.content)
+        assert body["stream"] and body["stream_options"] == {"include_usage": True}
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"{}"}}]}\n\n')
+
+    with httpx.Client(transport=httpx.MockTransport(drop_after_first_event)) as client:
+        with pytest.raises(RunError):
+            submit(req, key=TEST_KEY, root=tmp_path, run_id="partial", client=client)
+    folder = tmp_path / "partial"
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert receipt["status"] != "complete"
+    assert receipt["elapsed_ms"] >= receipt["first_body_ms"] >= receipt["headers_ms"]
+    assert not (folder / "directors.json").exists()
 
 
 def test_private_stream_needs_complete_content_and_stop(orbit):
@@ -165,11 +186,11 @@ def test_output_does_not_leak_keys_or_topic(tmp_path, monkeypatch, capsys, orbit
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
     Path(".env").write_text("SARVAM_API_KEY=" + TEST_KEY, encoding="utf-8-sig")
 
-    def fake_send(self, url, *, content, headers, follow_redirects):
-        assert headers["api-subscription-key"] == TEST_KEY
+    def fake_send(self, request, **kwargs):
+        assert request.headers["api-subscription-key"] == TEST_KEY
         return httpx.Response(200, json=reply(orbit))
 
-    monkeypatch.setattr(httpx.Client, "post", fake_send)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake_send)
     assert main(["plan", "--topic", REQUEST.topic, "--run-id", "sample", "--seconds", "60"]) == 0
     output = capsys.readouterr()
     assert TEST_KEY not in output.out + output.err
@@ -185,7 +206,7 @@ def test_offline_command_never_sends(monkeypatch, tmp_path, capsys):
     def block(*args, **kwargs):
         pytest.fail("Unexpected HTTP request")
 
-    monkeypatch.setattr(httpx.Client, "post", block)
+    monkeypatch.setattr(httpx.Client, "send", block)
     assert main(["preview", "--topic", REQUEST.topic]) == 0
     out = capsys.readouterr().out
     assert REQUEST.topic not in out and json.loads(out)["scenes"] == 9

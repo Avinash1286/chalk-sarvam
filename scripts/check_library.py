@@ -40,9 +40,17 @@ def check(gateway, worker):
     saved = gateway.call("savePreferences", owner=owner, revision=0, **options)
     assert saved == dict(revision=1, **options)
     expect(409, gateway.call, "savePreferences", owner=owner, revision=0, **options)
-    changed = gateway.call("savePreferences", owner=owner, **{**saved, "pace": "slow"})
+    changed = gateway.call(
+        "savePreferences",
+        owner=owner,
+        **{**saved, "pace": "slow", "language": "hi-IN", "voice": "ishita_hi_edtech"},
+    )
     assert changed["revision"] == 2 and changed["pace"] == "slow"
     assert gateway.call("preferences", owner=owner) == changed
+    assert changed["language"] == "hi-IN"
+    # An older client sending the original preferences must clear the new language.
+    gateway.call("savePreferences", owner=owner, revision=2, **options)
+    assert gateway.call("preferences", owner=owner) == dict(revision=3, **options)
     assert gateway.call("preferences", owner=other) is None
     print("Preference revisions and gateway-only access passed.", flush=True)
 

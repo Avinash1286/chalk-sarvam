@@ -1,11 +1,13 @@
 """Identify painted marker lettering without typesetting or redrawing any pixels."""
 
+import re
 from difflib import SequenceMatcher
 from functools import cache
 from threading import Lock
 
 import cv2
 import numpy as np
+from rapidocr_onnxruntime.ch_ppocr_det import TextDetector
 from rapidocr_onnxruntime.ch_ppocr_rec import TextRecognizer
 from rapidocr_onnxruntime.main import DEFAULT_CFG_PATH
 from rapidocr_onnxruntime.utils import read_yaml, update_model_path
@@ -13,6 +15,32 @@ from rapidocr_onnxruntime.utils import read_yaml, update_model_path
 from .animation import source_content
 
 _model_lock = Lock()
+_INDIC = re.compile(r"[\u0900-\u09ff\u0b80-\u0c7f]")  # Devanagari, Bengali, Tamil, Telugu
+
+
+def uses_indic_layout(heading: str | None, labels: list[str]) -> bool:
+    return any(_INDIC.search(text) for text in (heading or "", *labels))
+
+
+@cache
+def _detector():
+    # The bundled recognizer's alphabet omits Indic scripts. Its companion
+    # detector locates whole lines independently of the transcription alphabet.
+    config = update_model_path(read_yaml(DEFAULT_CFG_PATH))["Det"]
+    config.update(intra_op_num_threads=1, inter_op_num_threads=1, limit_side_len=480)
+    return TextDetector(config)
+
+
+def _line_boxes(rgb):
+    with _model_lock:
+        detect = _detector()
+    # Only locate lines on the preview. Measure each stroke on the native image.
+    scale = min(1.0, 960 / rgb.shape[1])
+    preview = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    boxes, _ = detect(preview[..., ::-1])
+    if boxes is not None:
+        for box in boxes:
+            yield cv2.boundingRect(box / scale)
 
 
 @cache
@@ -83,7 +111,7 @@ def _candidates(rgb: np.ndarray) -> tuple[np.ndarray, list[list[int]], np.ndarra
     return ids, list(groups.values()), stats
 
 
-def _ink(rgb: np.ndarray, components: np.ndarray, group: list[int]) -> np.ndarray:
+def _ink(rgb: np.ndarray, components: np.ndarray, group: list[int] | np.ndarray) -> np.ndarray:
     """Reclaim native antialiasing, cutting ties with nearby leaders and outlines."""
     core = np.isin(components, group)
     minimum = np.minimum(np.minimum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
@@ -99,6 +127,139 @@ def _ink(rgb: np.ndarray, components: np.ndarray, group: list[int]) -> np.ndarra
         other = cv2.distanceTransform((~competing).view(np.uint8), cv2.DIST_L1, 3)
         foreground &= distance < other
     return foreground & (distance <= 10)
+
+
+def _title_matches(rows, labels, heading, title):
+    """Use repeated painted words as visual anchors when layout alone is ambiguous."""
+    words = heading.split()
+    if len(set(labels)) < 2 or not all(words.count(name) == 1 for name in labels):
+        return None
+    columns = np.flatnonzero(title.any(axis=0))
+    gaps = np.diff(columns) - 1
+    cuts = np.sort(np.argsort(gaps)[::-1][: len(words) - 1])
+    if (
+        len(cuts) != len(words) - 1
+        or gaps[cuts].min() < cv2.boundingRect(title.view(np.uint8))[3] * 0.07
+    ):
+        return None
+
+    def signature(mask):
+        # Compare shapes at a common scale. Never resize or replace the
+        # painted pixels used for the actual reveal.
+        x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+        ink = mask[y : y + h, x : x + w].astype(np.float32)
+        return cv2.resize(ink, (96, 48), interpolation=cv2.INTER_AREA) > 0.5
+
+    fragments = np.split(columns, cuts + 1)
+    shapes = [signature(title[:, col[0] : col[-1] + 1]) for col in fragments]
+    names = []
+    for _, mask in rows:
+        ink = signature(mask)
+        scores = [(ink & shape).sum() / max(1, (ink | shape).sum()) for shape in shapes]
+        best, second = sorted(scores, reverse=True)[:2]
+        if best < 0.70 or best - second < 0.12:
+            return None
+        names.append(words[scores.index(best)])
+    return names if sorted(names) == sorted(labels) else None
+
+
+def _layout_names(rows, labels, heading=None, title=None):
+    """Preserve narration order unless painted shapes disambiguate the labels."""
+    if len(rows) != len(labels):
+        # Missing or extra ink. Preserve the instantaneous reveal on the
+        # nearest drawing cue instead of shifting the remaining names.
+        return [""] * len(rows)
+    if len(rows) < 2:
+        return labels
+    if heading and title is not None and title.any():
+        matches = _title_matches(rows, labels, heading, title)
+        if matches:
+            return matches
+
+    # An illustration may put a short label below the diagram instead of
+    # between its neighbors. Only move a name if both its base-letter count
+    # and its painted width clearly stand out at a comparable lettering size.
+    lengths = [sum(c.isalnum() for c in label) for label in labels]
+    longest, other = sorted(lengths, reverse=True)[:2]
+    if not other or longest < 2 * other:
+        return labels
+    sizes = [cv2.boundingRect(mask.view(np.uint8))[2:] for _, mask in rows]
+    widths, heights = zip(*sizes, strict=True)
+    widest, runner_up = sorted(widths, reverse=True)[:2]
+    if widest < 1.5 * runner_up or max(heights) > 1.4 * min(heights):
+        return labels
+    names = labels.copy()
+    names.insert(widths.index(widest), names.pop(lengths.index(longest)))
+    return names
+
+
+def _indic_text(rgb, heading, labels):
+    """Locate painted lines by layout. A planned name is a cue, not a transcription."""
+    height, width = rgb.shape[:2]
+    # A Devanagari or Bengali headline can connect an entire word. Do not
+    # reject wide components or strip off detached vowel marks and dots.
+    red, green, blue = cv2.split(rgb)
+    lightest = cv2.max(cv2.max(red, green), blue)
+    darkest = cv2.min(cv2.min(red, green), blue)
+    core = cv2.inRange(lightest, 0, 145) & cv2.inRange(lightest - darkest, 0, 40)
+    _, ids, stats, _ = cv2.connectedComponentsWithStats(core)
+    left, top, widths, heights, pixels = stats.T
+    # The detector can mistake a circular outline for the letter O. Keep
+    # components at lettering scale and discard hollow diagram contours.
+    glyph = (pixels >= 3) & (heights <= height * 0.19) & (pixels >= 0.1 * widths * heights)
+    glyph[0] = False
+    # A particle diagram can trigger a separate detection for each tiny ring.
+    # Ignore repeated dots only when one is the entire detection. Marks above
+    # or below a word must remain attached to its lettering.
+    diameter = np.maximum(widths, heights)
+    dots = glyph & (diameter <= 0.04 * height) & (np.minimum(widths, heights) >= 0.8 * diameter)
+    claimed = np.zeros_like(core, dtype=bool)
+    title = np.zeros_like(claimed)
+    rows = []
+    # A detached lower mark may be detected both alone and inside the word.
+    # Give the full line first claim on shared ink, regardless of detector order.
+    for x, y, w, h in sorted(_line_boxes(rgb), key=lambda box: box[2] * box[3], reverse=True):
+        # Reject outlines that cross the box, and long, thin leaders.
+        margin = round(0.18 * h)
+        group = np.flatnonzero(
+            glyph
+            & (left >= x - margin)
+            & (top >= y - margin)
+            & (left + widths <= x + w + margin)
+            & (top + heights <= y + h + margin)
+            & ((widths < 8 * heights) | (heights >= h * 0.2))
+        )
+        if not group.size or heights[group].max() < h * 0.25:
+            continue
+        if group.size == 1 and dots[group[0]]:
+            i = group[0]
+            similar = dots & (np.abs(diameter - diameter[i]) <= 0.2 * diameter[i])
+            distance = np.hypot(left[similar] - left[i], top[similar] - top[i])
+            if np.count_nonzero(distance < 4 * diameter[i]) >= 3:
+                continue
+        pad = margin + 10
+        area = np.s_[
+            max(0, y - pad) : min(height, y + h + pad),
+            max(0, x - pad) : min(width, x + w + pad),
+        ]
+        line = _ink(rgb[area], ids[area], group) & ~claimed[area]
+        if not line.any():
+            continue
+        claimed[area] |= line
+        if heading and y + h / 2 <= height * 0.2:
+            # A detector may find individual words in the reserved title band.
+            title[area] |= line
+        else:
+            mask = np.zeros_like(claimed)
+            mask[area] = line
+            rows.append((x + w / 2, mask))
+
+    result = [(heading, title)] if title.any() else []
+    # The board brief places sparse labels left to right in narration order.
+    rows.sort(key=lambda row: row[0])
+    names = _layout_names(rows, labels, heading, title)
+    result.extend((name, mask) for name, (_, mask) in zip(names, rows, strict=True))
+    return result
 
 
 def _normal(text: str) -> str:
@@ -214,6 +375,8 @@ def locate_text(
     rgb: np.ndarray, heading: str | None, labels: list[str]
 ) -> list[tuple[str, np.ndarray]]:
     """Return native boolean masks, heading first, then labels and confident extra text."""
+    if uses_indic_layout(heading, labels):
+        return _indic_text(rgb, heading, labels)
     height, width = rgb.shape[:2]
     ids, groups, stats = _candidates(rgb)
     crops = []

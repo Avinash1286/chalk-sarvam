@@ -1,9 +1,12 @@
 import cv2
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 
 from chalk import lettering
 from chalk.animation import source_content
+from chalk.cues import frame, schedule
+from chalk.regions import measure
 
 
 def _white():
@@ -154,3 +157,168 @@ def test_title_suffix_cannot_steal_the_entire_heading_cue():
     assert lettering._heading_fragments(lines, "Sun and Scattered Rays", 864) == {0, 1}
     lines[1] = detection("Sun", 355, 130, 138)
     assert not lettering._heading_fragments(lines, "Sun and Scattered Rays", 864)
+
+
+@pytest.mark.parametrize(
+    ("title", "left", "right"),
+    [
+        ("पानी का चक्र", "बादल", "वर्षा"),
+        ("पाण्याचे चक्र", "ढग", "पाऊस"),
+        ("পানির চক্র", "মেঘ", "বৃষ্টি"),
+        ("நீர் சுழற்சி", "மேகம்", "மழை"),
+        ("నీటి చక్రం", "మేఘం", "వర్షం"),
+    ],
+)
+def test_bundled_detector_measures_native_letters_and_keeps_all_marks(title, left, right):
+    try:
+        header_font = ImageFont.truetype("Nirmala.ttc", 58)
+        label_font = ImageFont.truetype("Nirmala.ttc", 42)
+    except OSError:
+        pytest.skip("Native glyph fixture requires the local Nirmala UI font.")
+
+    layers = {}
+    for text, position, font in [
+        (title, (420, 65), header_font),
+        (left, (200, 610), label_font),
+        (right, (912, 530), label_font),
+    ]:
+        layer = Image.new("RGB", (1344, 756), "white")
+        ImageDraw.Draw(layer).text(position, text, "black", font=font, anchor="lm")
+        layers[text] = np.array(layer)
+    rgb = np.minimum.reduce(list(layers.values()))
+    cv2.circle(rgb, (665, 336), 122, (0, 0, 0), 6, cv2.LINE_AA)
+    cv2.arrowedLine(rgb, (242, 400), (490, 302), (12, 55, 232), 8, cv2.LINE_AA)
+    cv2.line(rgb, (810, 600), (1288, 600), (4, 4, 4), 5, cv2.LINE_AA)
+    found = lettering.locate_text(rgb, title, [left, right])
+    assert [text for text, _ in found] == [title, left, right]
+    for text, mask in found:
+        np.testing.assert_array_equal(mask, source_content(layers[text]))
+
+
+def test_joined_letters_and_detached_marks_share_one_instant_cue(monkeypatch):
+    # Geometry fixture independent of the machine's installed fonts. Simulate
+    # connected headline strokes, detached dots and two detected title words.
+    rgb = _white()
+    boxes = [(96, 25, 180, 50), (296, 25, 100, 50), (640, 225, 100, 50), (100, 354, 120, 50)]
+    for x, y, w, _ in boxes:
+        rgb[y + 12 : y + 16, x : x + w] = 0
+        for start in range(x + 10, x + w, 20):
+            rgb[y + 16 : y + 48, start : start + 4] = 0
+        rgb[y : y + 5, x + 12 : x + 17] = 0
+    # A nearby line and a colorful arrow must not become part of a label.
+    rgb[278:281, 640:736] = 0
+    cv2.arrowedLine(rgb, (290, 330), (490, 256), (12, 55, 232), 8)
+    monkeypatch.setattr(lettering, "_line_boxes", lambda _: boxes)
+    monkeypatch.setattr(lettering, "_recognize", None)
+    track = dict(
+        heading={"text": "जल चक्र"},
+        duration_samples=72000,
+        cues=[
+            dict(
+                beat_id="a",
+                start_sample=0,
+                end_sample=72000,
+                labels=[dict(text="जल", start_sample=14700), dict(text="बादल", start_sample=34000)],
+            )
+        ],
+    )
+    board = measure(Image.fromarray(rgb), track)
+    title, first, second, *art = board.parts
+    assert [p["text"] for p in (title, first, second)] == ["जल चक्र", "जल", "बादल"]
+    assert all(p["text_source"] == "layout" for p in (title, first, second))
+    assert board.shift == 174
+    assert board.owner[25, 108 + board.shift] == board.owner[50, 306 + board.shift] == 1
+    assert board.owner[354, 112] == board.owner[400, 110] == 2
+    assert board.owner[225, 652] == board.owner[270, 650] == 3
+    assert board.owner[278, 680] > 3
+    np.testing.assert_array_equal(board.pixels[100:], rgb[100:])
+    np.testing.assert_array_equal(board.pixels[:100], np.roll(rgb[:100], board.shift, axis=1))
+    _, events, _ = schedule(board, track, 0, {p["id"]: "a" for p in art}, {})
+    instant = [(e["start_frame"], e["end_frame"]) for e in events if e["action"] == "show"]
+    assert instant == [(frame(t), frame(t)) for t in (0, 14700, 34000)]
+
+
+def test_ambiguous_label_count_does_not_invent_names_or_shift_timings(monkeypatch):
+    rgb = _white()
+    rgb[310:335, 88:98] = 0
+    rgb[315:335, 103:112] = 0
+    cv2.circle(rgb, (111, 260), 40, (40, 120, 244), -1)
+    monkeypatch.setattr(lettering, "_line_boxes", lambda _: [(84, 305, 35, 33)])
+    track = dict(
+        heading={"text": None},
+        cues=[dict(labels=[dict(text="நீர்", start_sample=50), dict(text="மழை", start_sample=90)])],
+    )
+    board = measure(Image.fromarray(rgb), track)
+    part = board.parts[0]
+    assert part["kind"] == "text" and part["text_source"] == "unassigned"
+    assert part["text"] == "" and part["start_sample"] is None
+    assert board.owner[320, 90] == board.owner[320, 106] == 1
+
+
+def test_detector_mistaking_round_artwork_for_a_letter_leaves_it_drawable(monkeypatch):
+    rgb = _white()
+    cv2.circle(rgb, (420, 260), 100, (0, 0, 0), 6, cv2.LINE_AA)
+    monkeypatch.setattr(lettering, "_line_boxes", lambda _: [(300, 140, 240, 240)])
+    assert lettering.locate_text(rgb, "जल चक्र", ["सूर्य"]) == []
+
+
+def test_particle_cluster_between_bengali_labels_does_not_steal_word_cues(monkeypatch):
+    # Reproduce a board where OCR returned two individual molecules in
+    # addition to the actual label lines. Neither is a free-standing letter.
+    rgb = np.full((864, 1536, 3), 255, np.uint8)
+    for x, y in [(360, 310), (912, 440)]:
+        rgb[y : y + 5, x : x + 160] = 0
+        for start in range(x + 8, x + 160, 16):
+            rgb[y : y + 42, start : start + 6] = 0
+    for x, y in [(697, 385), (706, 358), (727, 370), (747, 390), (770, 405), (722, 402)]:
+        cv2.circle(rgb, (x, y), 8, (156, 156, 156), -1)
+        cv2.circle(rgb, (x, y), 8, (0, 0, 0), 2, cv2.LINE_AA)
+    boxes = [(880, 433, 244, 72), (739, 384, 18, 15), (691, 377, 17, 17), (342, 289, 231, 88)]
+    monkeypatch.setattr(lettering, "_line_boxes", lambda _: boxes)
+    names = ["নীল আলো", "চোখে পৌঁছায়"]
+    found = lettering.locate_text(rgb, None, names)
+    assert [name for name, _ in found] == names
+    assert not any(mask[:, 600:840].any() for _, mask in found)
+
+
+def test_long_label_out_of_order_keeps_its_word_cue():
+    # The plant illustration put water at the roots, left of sunlight and air.
+    # Both short labels retain their order when matching the much longer name.
+    boxes = [(840, 79, 61), (961, 179, 74), (1045, 105, 63)]
+    rows = [(x, np.ones((h, w), bool)) for x, w, h in boxes]
+    names = ["సూర్యరశ్మి", "నీరు", "గాలి"]
+    assert lettering._layout_names(rows, names) == ["నీరు", "సూర్యరశ్మి", "గాలి"]
+    # Comparable widths or different lettering scales cannot establish identity.
+    for size in [(74, 121), (126, 179)]:
+        rows[1] = (961, np.ones(size, bool))
+        assert lettering._layout_names(rows, names) == names
+
+
+@pytest.mark.parametrize("mark_first", [True, False])
+def test_duplicate_lower_telugu_mark_detection_keeps_one_complete_word(monkeypatch, mark_first):
+    rgb = _white()
+    rgb[285:320, 600:614] = 0
+    rgb[296:320, 630:668] = 0
+    rgb[323:336, 632:662] = 0
+    # The lower mark extends below the main box but is included in the
+    # word's normal component margin. OCR sometimes detects it twice.
+    boxes = [(630, 321, 35, 18), (596, 280, 90, 48)]
+    monkeypatch.setattr(lettering, "_line_boxes", lambda _: boxes if mark_first else boxes[::-1])
+    [(name, mask)] = lettering.locate_text(rgb, None, ["పచ్చదనం"])
+    assert name == "పచ్చదనం"
+    np.testing.assert_array_equal(mask, source_content(rgb))
+
+
+def test_repeated_heading_words_resolve_reversed_labels_only_when_unambiguous():
+    drop = np.zeros((40, 50), bool)
+    drop[:4] = drop[:, 6:11] = drop[:, 39:45] = True
+    ray = drop.T.copy()
+    heading = np.zeros((60, 160), bool)
+    heading[8:48, 5:55] = drop
+    heading[8:48, 70:90] = True
+    heading[5:55, 104:144] = ray
+    names = ["बूंद", "किरण"]
+    rows = [(30, ray[::2, ::2]), (66, drop[::2, ::2])]
+    assert lettering._layout_names(rows, names, "बूंद में किरण", heading) == names[::-1]
+    rows[1] = (66, ray)
+    assert lettering._layout_names(rows, names, "बूंद में किरण", heading) == names

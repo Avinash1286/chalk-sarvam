@@ -16,10 +16,12 @@ def frame(sample: int) -> int:
 def _at_word(track, cue, word):
     if not word:
         return cue["start_sample"]
+    punctuation = ".,?!:;।॥"
+    target = word.casefold().strip(punctuation)
     for w in track["words"]:
         if (
             cue["start_sample"] <= w["start_sample"] < cue["end_sample"]
-            and w["text"].casefold().strip(".,?!:;") == word.casefold()
+            and w["text"].casefold().strip(punctuation) == target
         ):
             return w["start_sample"]
     raise RunError("A reviewed word must belong to its spoken phrase.")

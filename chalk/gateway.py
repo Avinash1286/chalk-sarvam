@@ -4,27 +4,24 @@ import hashlib
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .accounts import Accounts, SignIn
+from .accounts import Accounts, Key, SignIn
 from .cognito import Cognito
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
+from .dictation import install_dictation
+from .languages import DEFAULT_LANGUAGE
 from .options import Generation, Preferences, catalog
 from .run import _encode
 
 STUDIO = Path(__file__).resolve().parents[1] / "studio" / "dist"
 PLAYER = Path(__file__).parent / "player"
 HLS = PLAYER.parents[1] / "node_modules" / "hls.js" / "dist" / "hls.min.js"
-Key = Annotated[
-    str,
-    Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._:-]+$"),
-]
 
 
 def playlist(row):
@@ -71,7 +68,7 @@ def create_app(env=None, *, control=None):
             service.close()
             movies.close()
 
-    app = FastAPI(title="Chalk AI", version="0.7.0", lifespan=life)
+    app = FastAPI(title="Chalk AI", version="0.8.0", lifespan=life)
 
     @app.exception_handler(ControlError)
     async def unavailable(request, exc):
@@ -108,6 +105,8 @@ def create_app(env=None, *, control=None):
             if secrets.compare_digest(bearer.encode(), ("Bearer " + token).encode()):
                 return hashlib.sha256(token.encode()).hexdigest()
         raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+    install_dictation(app, service, env, auth)
 
     def viewer(request: Request, job: str):
         if "authorization" in request.headers:
@@ -149,7 +148,9 @@ def create_app(env=None, *, control=None):
 
     @app.get("/v1/settings")
     def preferences(owner: str = Depends(auth)):
-        return service.call("preferences", owner=owner) or Preferences().model_dump()
+        return Preferences.model_validate(
+            service.call("preferences", owner=owner) or {}
+        ).model_dump()
 
     @app.put("/v1/settings")
     def save(prefs: Preferences, owner: str = Depends(auth)):
@@ -181,7 +182,11 @@ def create_app(env=None, *, control=None):
         if env.get("CHALK_ENABLE_PAID") != "1":
             raise HTTPException(403, "New provider requests are disabled.")
         data = brief.model_dump()
-        return submit(owner, key, "generate", _encode(data), "application/json", details=data)
+        # Keep the content hash for a delayed retry of a pre-language English request.
+        payload = (
+            brief.model_dump(exclude={"language"}) if brief.language == DEFAULT_LANGUAGE else data
+        )
+        return submit(owner, key, "generate", _encode(payload), "application/json", details=data)
 
     @app.post("/v1/jobs/{job}/resume", status_code=202)
     def resume(job: str, key: Key, owner: str = Depends(auth)):

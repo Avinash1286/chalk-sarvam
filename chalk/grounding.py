@@ -8,6 +8,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .alignment import SAMPLE_RATE
+from .brief import contains_name
 from .run import RunError
 
 
@@ -168,7 +169,7 @@ def _label_targets(labels, parts, beats, width):
             i
             for i, beat in enumerate(beats)
             if any(name == entry["text"].casefold() for entry in beat.get("labels", []))
-            and re.search(r"\b" + re.escape(name) + r"\b", beat["phrase"], re.I)
+            and contains_name(beat["phrase"], name)
         ]
         if len(spoken) != 1:
             continue

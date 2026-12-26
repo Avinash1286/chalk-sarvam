@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { dictationTables, languageCode } from "./dictationSchema";
 import { sessionTables } from "./sessionSchema";
 import { storageTables } from "./storageSchema";
 
@@ -16,6 +17,7 @@ export const fileRef = v.object({
   size: v.number(),
 });
 export const options = {
+  language: v.optional(languageCode), // English lessons saved before language selection
   seconds: v.union(
     v.literal(30),
     v.literal(60),
@@ -32,6 +34,7 @@ export const options = {
 export const details = v.object({ topic: v.string(), ...options });
 
 export default defineSchema({
+  ...dictationTables,
   ...sessionTables,
   ...storageTables,
   resumes: defineTable({

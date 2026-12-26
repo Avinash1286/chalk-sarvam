@@ -2,6 +2,14 @@
 
 Studio stores the library, recovery bundles and published movies in Convex. Each generation worker also keeps private prompts, provider responses, speech, drawings, caches and movie files on its own disk. Deleting a chat revokes access and schedules removal of its linked Convex files. The worker files have a separate cleanup step.
 
+## Voice questions
+
+Studio sends a short recording to the gateway when recording stops or reaches 25 seconds. Cancel during recording to discard it locally. The gateway strips WAV metadata and temporarily queues the audio in Convex. One worker claims it and deletes the stored clip in the same transaction. The worker checks the audio digest and sends the clip to Saaras once. Chalk does not write these microphone recordings to the worker's lesson directory.
+
+Unclaimed requests expire after six seconds. The worker has 17 seconds from claim to return a transcript. The owner can fetch a successful transcript for 60 seconds. A scheduled sweep every 30 seconds removes expired content in bounded batches, so physical cleanup can take longer under load. It keeps the owner, language and request digests for another 24 hours to prevent duplicate charges. These rules cover Chalk's application records. Provider retention and infrastructure backups are separate.
+
+Sending the edited question as a lesson creates a separate private lesson record covered by the normal library and worker rules.
+
 ## Inspect before removing data
 
 On each worker, stop local writers and use the project root and worker configuration for the deployment that owns the files. The following command previews eligible runs. It queries Convex with the worker credential and makes no provider requests.

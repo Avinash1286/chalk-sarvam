@@ -42,22 +42,26 @@ function route(name: string, role: Role, target: Target) {
       if ((role === "gateway" && !isGateway) || (role === "worker" && !isWorker)) {
         return reply(403, { error: "forbidden" });
       }
-      // All media, including the input bundle, travels via direct storage URLs.
-      if (Number(request.headers.get("content-length")) > 16384) {
+      // Only short dictation clips travel inline. Lesson media uses direct storage.
+      const limit = name === "dictate" ? 1_120_000 : 16_384;
+      if (Number(request.headers.get("content-length")) > limit) {
         return reply(413, { error: "too_large" });
       }
       let args: Record<string, unknown>;
       try {
         const text = await request.text();
-        if (text.length > 16384) return reply(413, { error: "too_large" });
+        if (text.length > limit) return reply(413, { error: "too_large" });
         args = JSON.parse(text);
         if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error();
+        if (name === "dictate" && typeof args.audio === "string") {
+          args.audio = Uint8Array.from(atob(args.audio), (c) => c.charCodeAt(0)).buffer;
+        }
       } catch {
         return reply(400, { error: "invalid_request" });
       }
-      if (name === "claim") args.lease = crypto.randomUUID();
+      if (name === "claim" || name === "claimDictation") args.lease = crypto.randomUUID();
       // Request time comes from this action. Cached reads must never extend a session.
-      if (name === "session") args.now = Date.now();
+      if (name === "session" || name === "dictationStatus") args.now = Date.now();
       try {
         const result =
           "query" in target
@@ -80,6 +84,10 @@ function route(name: string, role: Role, target: Target) {
 }
 
 route("upload", "either", { mutation: internal.storage.upload });
+route("dictate", "gateway", { mutation: internal.dictation.dictate });
+route("dictationStatus", "gateway", { query: internal.dictation.dictationStatus });
+route("claimDictation", "worker", { mutation: internal.dictation.claimDictation });
+route("finishDictation", "worker", { mutation: internal.dictation.finishDictation });
 route("issueSession", "gateway", { mutation: internal.sessions.issueSession });
 route("consumeSession", "gateway", { mutation: internal.sessions.consumeSession });
 route("revokeSessions", "gateway", { mutation: internal.sessions.revokeSessions });

@@ -68,12 +68,14 @@ function GenerationCaption() {
 
 function JobResponse({
   voiceName,
+  languageName,
   job,
   playback,
   onResume,
   onDelete,
 }: {
   voiceName?: string;
+  languageName?: string;
   job: VideoJob;
   playback: SubmittedPlayback | null;
   onResume: (job: VideoJob) => Promise<void>;
@@ -182,7 +184,12 @@ function JobResponse({
         <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
           {[
             ...(job.voice
-              ? ["Sarvam 105B", "P-Image-2", voiceName || job.voice]
+              ? [
+                  "Sarvam 105B",
+                  "P-Image-2",
+                  languageName || job.language,
+                  voiceName || job.voice,
+                ]
               : []),
             ...(job.total_seconds || job.target_duration_seconds
               ? [
@@ -253,6 +260,7 @@ function JobResponse({
 
 export function ChatView({
   voiceName,
+  languageName,
   job,
   playback,
   composer,
@@ -262,6 +270,7 @@ export function ChatView({
   locked,
 }: {
   voiceName?: string;
+  languageName?: string;
   job?: VideoJob;
   playback: SubmittedPlayback | null;
   composer: ReactNode;
@@ -284,9 +293,8 @@ export function ChatView({
               clear?
             </h1>
             <p className="mt-3 max-w-md text-muted-foreground">
-              Start with a concept or a question that needs a visual
-              explanation. Chalk AI writes a script, designs each scene,
-              narrates it, and renders a hand-drawn video.
+              Type or speak a question. Chalk AI explains it step by step with
+              whiteboard drawings and narration in your chosen language.
             </p>
             <ul
               aria-label="What to expect"
@@ -330,6 +338,7 @@ export function ChatView({
           </div>
           <JobResponse
             voiceName={voiceName}
+            languageName={languageName}
             key={job.id}
             job={job}
             playback={playback}

@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import json
 import os
 import shutil
 import signal
@@ -206,6 +207,16 @@ def verify(src, env):
             print(log.read_text(encoding="utf-8", errors="replace"), flush=True)
     if not (src / ".verified").is_file():
         raise SystemExit("Local integration checks did not finish.")
+    report = json.loads((src / "outputs/studio-offline/report.json").read_bytes())
+    if not report["passed"] or len(report["lessons"]) != 2:
+        raise SystemExit("Offline Studio playback checks did not finish.")
+    for lesson in report["lessons"]:
+        print(
+            f"Chrome {lesson['language']} played to the end. "
+            f"Playback {lesson['playingMs']} ms, {len(lesson['waitsMs'])} post-start waits, "
+            f"{lesson['resets']} resets, {lesson['dropped']} dropped frames.",
+            flush=True,
+        )
 
 
 def main():

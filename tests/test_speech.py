@@ -8,6 +8,7 @@ from email.parser import BytesParser
 import httpx
 import pytest
 
+from chalk.languages import LANGUAGES
 from chalk.run import RunError
 from chalk.speech import DEFAULT_VOICE, lesson_pace, narrate, transcribe
 
@@ -34,6 +35,66 @@ def multipart(request):
         part.get_param("name", header="content-disposition"): part.get_payload(decode=True)
         for part in message.iter_parts()
     }
+
+
+@pytest.mark.parametrize(
+    "language,script",
+    [
+        ("hi-IN", "प्रकाश बिखरता है।"),
+        ("bn-IN", "আলো ছড়িয়ে পড়ে।"),
+        ("mr-IN", "प्रकाश पसरतो."),
+        ("ta-IN", "ஒளி சிதறுகிறது."),
+        ("te-IN", "కాంతి చెల్లాచెదురవుతుంది."),
+    ],
+)
+def test_same_language_for_audio_and_word_evidence(tmp_path, language, script):
+    voice = LANGUAGES[language].default_voice
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        if request.url.path == "/text-to-speech":
+            body = json.loads(request.content)
+            assert body["speaker"] == voice and body["language_code"] == language
+            assert body["text"] == script
+            return httpx.Response(200, json=bulbul_reply(wav()))
+        body = multipart(request)
+        assert body["language_code"].decode() == language
+        assert body["mode"] == b"transcribe"
+        assert body["timestamp_granularity"] == b"word"
+        assert body["file"] == wav()
+        return httpx.Response(
+            200, json={"words": [{"text": script.split()[0], "start": 0.01, "end": 0.5}]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        for _ in range(2):
+            audio = narrate(
+                client=client,
+                script=script,
+                voice=voice,
+                language=language,
+                key=TEST_KEY,
+                pace=1,
+                directory=tmp_path / "bulbul",
+            )
+            words = transcribe(
+                client=client,
+                key=TEST_KEY,
+                wav=audio,
+                language=language,
+                directory=tmp_path / "saaras",
+            )
+            assert words[0]["text"] == script.split()[0]
+        with pytest.raises(RunError, match="changed"):
+            transcribe(
+                client=client,
+                key=TEST_KEY,
+                wav=audio,
+                language="en-IN",
+                directory=tmp_path / "saaras",
+            )
+    assert calls == ["/text-to-speech", "/speech-to-text"]
 
 
 @pytest.mark.parametrize(

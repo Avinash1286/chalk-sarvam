@@ -2,13 +2,32 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { checkDictation } from "./dictation.mjs";
 
 const base = "https://studio.invalid";
 const session = {
   user: { id: "student", display_name: "Student" },
   config: {
     generation_enabled: false,
-    voices: [{ id: "tutor", name: "Tutor" }],
+    languages: [
+      {
+        code: "en-IN",
+        name: "English",
+        native_name: "English",
+        default_voice: "tutor",
+      },
+      {
+        code: "hi-IN",
+        name: "Hindi",
+        native_name: "हिन्दी",
+        default_voice: "guide",
+      },
+    ],
+    voices: [
+      { id: "tutor", name: "Tutor", language: "en-IN" },
+      { id: "guide", name: "Guide", language: "hi-IN" },
+      { id: "artist", name: "Artist", language: "hi-IN" },
+    ],
     qualities: ["high"],
     paces: ["normal"],
     durations: [60],
@@ -16,12 +35,17 @@ const session = {
   settings: {
     revision: 0,
     seconds: 60,
+    language: "en-IN",
     voice: "tutor",
     quality: "high",
     pace: "normal",
   },
 };
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({
+  channel: "chrome",
+  headless: true,
+  args: ["--use-fake-device-for-media-stream"],
+});
 try {
   const context = await browser.newContext({ serviceWorkers: "block" });
   context.setDefaultTimeout(8000);
@@ -35,7 +59,9 @@ try {
     const req = route.request();
     const { origin, pathname } = new URL(req.url());
     if (origin !== base) return route.abort();
-    if (/^\/(assets\/[\w.-]+|favicon\.svg)?$/.test(pathname)) {
+    if (
+      /^\/(assets\/[\w.-]+|favicon\.svg|voice-capture\.js)?$/.test(pathname)
+    ) {
       const file = pathname === "/" ? "/index.html" : pathname;
       return route.fulfill({
         path: fileURLToPath(new URL("../dist" + file, import.meta.url)),
@@ -125,12 +151,16 @@ try {
   await page.getByLabel("Username").fill("Student");
   await page.getByLabel("Password").fill("fixture-password");
   await button("Sign in").click();
+  await button("Start voice input").waitFor();
+  assert(await button("Start voice input").isDisabled());
+  session.config.generation_enabled = true;
+  await checkDictation(page, session);
   await button("Sign out").click();
   await button("Sign in").waitFor();
   assert.equal(calls.filter((key) => key.endsWith("auth/logout")).length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "Chrome sign-in, callback, cross-tab session and logout checks passed.",
+    "Chrome sign-in, callback, cross-tab session, dictation, language settings and logout checks passed.",
   );
 } finally {
   await browser.close();

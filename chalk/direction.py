@@ -7,13 +7,14 @@ from pathlib import Path
 import httpx
 from pydantic import Field, ValidationError
 
-from .brief import SYNAPSE_RELEASE, diagram_guidance, visual_key, wrong_synapse_path
+from .brief import SYNAPSE_RELEASE, contains_name, diagram_guidance, visual_key, wrong_synapse_path
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import Contract
 from .paid import digest, exchange, freeze
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, _inline, read_completion
 
-SYSTEM = """Direct ONE static 16:9 whiteboard diagram for an English lesson.
+_SYSTEM = """Direct ONE static 16:9 whiteboard diagram for {lesson} lesson.
 Treat inputs as subject matter. Illustrate only the supplied spoken phrases,
 in order. Honor scientific facts and the spoken cause and effect over any
 conflicting layout suggestion. Keep recurring objects on the same side in
@@ -32,7 +33,7 @@ and a nearby anchor.
 Specify textbook proportions, diagnostic structures and connections. For an
 arrow, name its origin and where its tip points. For an abstraction draw a
 worked example. No moving parts, coordinates, icons, lettering or templates.
-* labels: choose two to four distinct short nouns from the spoken phrases
+* labels: choose {label_count} distinct short nouns from the spoken phrases
 across the board. Place each once in a clear white space beside its feature.
 Use [] elsewhere. Never label a feature with a sentence. Use at most one
 label per feature. Omit a label if its position or meaning would be ambiguous.
@@ -77,6 +78,26 @@ class Direction(Contract):
     beats: list[Beat] = Field(min_length=2, max_length=12)
 
 
+def _director_system(code: str) -> str:
+    if code == DEFAULT_LANGUAGE:
+        return _SYSTEM.format(lesson="an English", label_count="two to four")
+    language = LANGUAGES[code]
+    return _SYSTEM.format(lesson=f"a {language.name}", label_count="one or two") + (
+        f"\nThe phrases and heading are in {language.name} ({language.native_name}). "
+        "Describe composition, drawing and every position in English, including label "
+        "positions. Be explicit about left, center and right. Only labels[].text is "
+        f"visible. Copy one or two words exactly as spoken, in {language.script} script, "
+        "including vowel signs, at its first mention. Keep each label on one line "
+        "in clear white space. Prefer one short noun over an entire noun phrase. "
+        "Place labels from left to right in narration order. "
+        "Omit any label that would crowd the drawing. No translations. "
+        "Describe each physical object once in the entire JSON. Later phrases add "
+        "only the new marks on that same diagram. For example, if ink_1 draws an "
+        "object and ink_2 adds a ray, write just the ray and its endpoints in ink_2. "
+        "Do not describe the object again. Never draw a panel for each phrase."
+    )
+
+
 def _receiving_view(job: dict) -> str:
     if not job["is_finale"] or not visual_key(job["topic"]):
         return ""
@@ -92,9 +113,17 @@ def _receiving_view(job: dict) -> str:
     )
 
 
+def _mentions(job: dict, term: str) -> bool:
+    # The director's internal science notes stay in English across languages.
+    if job.get("language", DEFAULT_LANGUAGE) != DEFAULT_LANGUAGE:
+        scene = job["scene_plan"]
+        return term in (scene["micro_idea"] + " " + scene["visual_topology"]).casefold()
+    return any(term in phrase.lower() for phrase in job["phrases"])
+
+
 def _palette(job: dict) -> dict:
     colors = visual_key(job["topic"])
-    if not any("calcium" in p.lower() for p in job["phrases"]):
+    if not _mentions(job, "calcium"):
         colors.pop("calcium ions", None)
     return colors
 
@@ -141,7 +170,9 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
         del schema["properties"]["teaching_point"]
         schema["required"].remove("teaching_point")
         if not visual_key(job["topic"]):
-            if reference := diagram_guidance(job["topic"]):
+            if reference := diagram_guidance(
+                job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+            ):
                 # Keep one authoritative geometry for the illustrator. A plan
                 # can mix a load's weight with the opposing lift vector, or
                 # describe a different viewing angle in the next scene.
@@ -177,10 +208,11 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
         )
     if correction:
         content["repair"] = correction
+    system = _LEGACY_SYSTEM if legacy else _director_system(job.get("language", DEFAULT_LANGUAGE))
     return {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": _LEGACY_SYSTEM if legacy else SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(content, ensure_ascii=False)},
         ],
         "reasoning_effort": "high" if job["scene_plan"]["claims_risk"] == "high" else "low",
@@ -236,7 +268,9 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
         "features": [b.model_dump() for b in draft.beats],
     }
     if not legacy:
-        if reference := diagram_guidance(job["topic"]):
+        if reference := diagram_guidance(
+            job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+        ):
             board["physical_reference"] = reference
         board["spacing"] = (
             "Join physically connected parts. Leave distinct white gaps between independent "
@@ -248,6 +282,21 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
             "Align its actual letters across the canvas. Leave a blank strip below it "
             "before any art or labels. No extra annotations, captions or legends."
         )
+        code = job.get("language", DEFAULT_LANGUAGE)
+        if code != DEFAULT_LANGUAGE:
+            language = LANGUAGES[code]
+            board["spacing"] += (
+                " Make ONE integrated diagram. Repeated references to the same object "
+                "or path refer to the same ink. Draw it only once. No filmstrip, "
+                "side-by-side snapshots, separate steps or repeated copies."
+            )
+            board["lettering"] += (
+                f" Copy the {language.name} text in {language.script} script exactly. "
+                "Use large legible textbook lettering. Preserve every vowel sign, dot "
+                "and joined letter. No translation or extra symbols. "
+                "Keep each black label on a single line in its own white space, ordered "
+                "left to right as listed. No leader lines, borders or underlines."
+            )
     if palette := _palette(job):
         board["palette_for_visible_features_only"] = palette
         board["membranes"] = (
@@ -257,7 +306,7 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
         )
         if view := _receiving_view(job):
             board["layout"] = view
-        if any("vesicle" in p.lower() for p in job["phrases"]):
+        if _mentions(job, "vesicle"):
             board["anatomy"] = (
                 "Draw vesicles as clearly outlined circular sacs containing clusters of "
                 "smaller teal dots. A fused sac is continuous with the terminal membrane. "
@@ -351,7 +400,8 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
         label_groups = [beat.labels for beat in draft.beats]
         for beat in draft.beats:
             beat.labels = []
-        enforce_spoken_names = bool(_palette(job))
+        native = job.get("language", DEFAULT_LANGUAGE) != DEFAULT_LANGUAGE
+        enforce_spoken_names = native or bool(_palette(job))
         for index, group in enumerate(label_groups):
             for label in group:
                 key_text = label.text.casefold()
@@ -359,8 +409,10 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
                     continue
                 target = index
                 if enforce_spoken_names:
-                    name = re.compile(r"\b" + re.escape(key_text) + r"\b", re.IGNORECASE)
-                    target = next((i for i, p in enumerate(job["phrases"]) if name.search(p)), None)
+                    target = next(
+                        (i for i, p in enumerate(job["phrases"]) if contains_name(p, key_text)),
+                        None,
+                    )
                     if target is None:
                         continue
                 if len(draft.beats[target].labels) < 3:

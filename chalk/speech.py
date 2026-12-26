@@ -14,15 +14,15 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .alignment import SAMPLE_RATE
+from .languages import DEFAULT_LANGUAGE, DEFAULT_VOICE, Language
 from .paid import STT, TTS, exchange
 from .planning import PACE_ADJUSTMENT
 from .run import RunError
 
-DEFAULT_VOICE = "aparna_en_edtech"
 _PACE = {"slow": 0.9, "normal": 1.0, "brisk": 1.1}
-# This tutor delivered roughly 142 words/minute at 1.0 in our English trials.
-# The lesson budget assumes 132. Set pace before synthesis, never stretch PCM.
-_VOICE_PACE = {DEFAULT_VOICE: 0.93}
+# Voice-specific estimates from the English and Hindi trials, targeting 132 wpm.
+# Set pace before synthesis, never stretch the recorded PCM.
+_VOICE_PACE = {DEFAULT_VOICE: 0.93, "ishita_hi_edtech": 0.86}
 _TEXT_LIMIT = 2_500
 _CLIP_FRAMES = 30 * SAMPLE_RATE
 
@@ -54,7 +54,7 @@ def _sections(text: str) -> list[str]:
     sections = []
     while len(text) > _TEXT_LIMIT:
         window = text[: _TEXT_LIMIT + 1]
-        cuts = [m.start() for m in re.finditer(r"(?<=[.!?])\s", window)]
+        cuts = [m.start() for m in re.finditer(r"(?<=[.!?।॥])\s", window)]
         if not cuts:
             cuts = [m.start() for m in re.finditer(r"\s", window)]
         if not cuts:
@@ -73,7 +73,14 @@ def lesson_pace(voice: str, pace: str, spoken: int, target: int) -> float:
 
 
 def narrate(
-    *, client: httpx.Client, key: str, script: str, voice: str, pace: float, directory: Path
+    *,
+    client: httpx.Client,
+    key: str,
+    script: str,
+    voice: str,
+    pace: float,
+    directory: Path,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> bytes:
     """Return a single WAV. Each request has a separate replayable receipt."""
     if not script.strip() or not voice.strip() or not 0.5 <= pace <= 2:
@@ -87,7 +94,7 @@ def narrate(
             url=TTS,
             body={
                 "model": "bulbul:v4-flash",
-                "language_code": "en-IN",
+                "language_code": language,
                 "speaker": voice,
                 "text": text,
                 "pace": pace,
@@ -144,7 +151,14 @@ class _Transcript(BaseModel):
     words: list[_Word] = Field(min_length=1)
 
 
-def transcribe(*, client: httpx.Client, key: str, wav: bytes, directory: Path) -> list[dict]:
+def transcribe(
+    *,
+    client: httpx.Client,
+    key: str,
+    wav: bytes,
+    directory: Path,
+    language: Language = DEFAULT_LANGUAGE,
+) -> list[dict]:
     """Return transcript words in scene seconds, preserving unmeasured timestamps."""
     words = []
     for i, (first_frame, clip) in enumerate(_clips(read_pcm(wav)), 1):
@@ -155,7 +169,7 @@ def transcribe(*, client: httpx.Client, key: str, wav: bytes, directory: Path) -
             url=STT,
             body={
                 "model": "saaras:v4",
-                "language_code": "en-IN",
+                "language_code": language,
                 "mode": "transcribe",
                 "timestamp_granularity": "word",
             },

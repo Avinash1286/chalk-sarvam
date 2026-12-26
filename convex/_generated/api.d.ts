@@ -9,6 +9,8 @@
  */
 
 import type * as crons from "../crons.js";
+import type * as dictation from "../dictation.js";
+import type * as dictationSchema from "../dictationSchema.js";
 import type * as http from "../http.js";
 import type * as jobs from "../jobs.js";
 import type * as sessionSchema from "../sessionSchema.js";
@@ -24,6 +26,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   crons: typeof crons;
+  dictation: typeof dictation;
+  dictationSchema: typeof dictationSchema;
   http: typeof http;
   jobs: typeof jobs;
   sessionSchema: typeof sessionSchema;

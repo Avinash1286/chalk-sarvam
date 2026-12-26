@@ -4,7 +4,8 @@ import json
 import re
 from typing import Any
 
-from .brief import SYNAPSE_RELEASE, SYSTEM, diagram_guidance, lesson_brief, visual_key
+from .brief import SYNAPSE_RELEASE, diagram_guidance, lesson_brief, planner_system, visual_key
+from .languages import DEFAULT_LANGUAGE
 from .lesson import LessonPlan, LessonRequest
 from .planning import normalize_plan
 
@@ -43,7 +44,7 @@ def request_body(request: LessonRequest) -> dict:
     )
     definitions = schema.pop("$defs")
     schema = _inline(schema, definitions)
-    instructions = SYSTEM
+    instructions = planner_system(request)
     if re.search(
         r"\b(forces?|tension|torque|pulleys?|friction|levers?|mechanics)\b", request.topic, re.I
     ):
@@ -51,7 +52,7 @@ def request_body(request: LessonRequest) -> dict:
             "\nDistinguish motion from force. Identify who acts on which object, "
             "and attach the force arrow to that object."
         )
-    if reference := diagram_guidance(request.topic):
+    if reference := diagram_guidance(request.topic, language=request.language):
         instructions += "\n" + reference
     colors = visual_key(request.topic)
     if colors:
@@ -83,7 +84,9 @@ def request_body(request: LessonRequest) -> dict:
             "type": "json_schema",
             "json_schema": {"name": "lesson_plan", "strict": True, "schema": schema},
         },
-        "stream": request.scene_count >= 4,
+        # Keep the connection active during longer native-script completions.
+        # A full stop event and the final usage packet still precede any scene work.
+        "stream": request.language != DEFAULT_LANGUAGE or request.scene_count >= 4,
     }
     if body["stream"]:
         body["stream_options"] = {"include_usage": True}

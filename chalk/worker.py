@@ -20,6 +20,7 @@ from PIL import Image
 from .assets import build
 from .bundle import pack, unpack
 from .control import Control, ControlError, settings
+from .dictation import start_dictation
 from .options import Generation
 from .render import render
 from .run import RunError, submit
@@ -230,6 +231,7 @@ def main():
     _reader()  # Preload the recognizer once, before the first lease.
     service = Control(env, "worker")
     name = secrets.token_hex(12)
+    stop_dictation = start_dictation(service, env)
     print("Worker ready.", flush=True)
     try:
         while True:
@@ -250,6 +252,7 @@ def main():
     except KeyboardInterrupt:
         return 0
     finally:
+        stop_dictation()
         service.close()
 
 

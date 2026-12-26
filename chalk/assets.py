@@ -13,6 +13,7 @@ from . import pruna, speech
 from .alignment import SAMPLE_RATE, align, label_onset
 from .brief import lesson_brief
 from .direction import direct
+from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
 from .lesson import LessonRequest
 from .paid import digest, freeze
 from .planning import director_inputs
@@ -75,6 +76,7 @@ def _record(client: httpx.Client, key: str, script: str, settings: dict, directo
         key=key,
         script=script,
         voice=settings["voice"],
+        language=settings.get("language", DEFAULT_LANGUAGE),
         pace=settings["speech_rate"],
         directory=directory / "bulbul",
     )
@@ -82,9 +84,11 @@ def _record(client: httpx.Client, key: str, script: str, settings: dict, directo
     return audio
 
 
-def _listen(client: httpx.Client, key: str, audio: bytes, directory: Path) -> tuple[int, list]:
+def _listen(
+    client: httpx.Client, key: str, audio: bytes, directory: Path, language: Language
+) -> tuple[int, list]:
     observations = speech.transcribe(
-        client=client, key=key, wav=audio, directory=directory / "saaras"
+        client=client, key=key, wav=audio, directory=directory / "saaras", language=language
     )
     freeze(directory / "observations.json", _encode(observations))
     return len(speech.read_pcm(audio)) // 2, observations
@@ -166,7 +170,14 @@ def _schedule(
                     parts = ready.setdefault(sid, {})
                     if kind == "narration":
                         recorded.add(sid)
-                        timing = voices.submit(_listen, client, sarvam_key, result, scene)
+                        timing = voices.submit(
+                            _listen,
+                            client,
+                            sarvam_key,
+                            result,
+                            scene,
+                            settings.get("language", DEFAULT_LANGUAGE),
+                        )
                         pending[timing] = (scene, "transcription")
                         if opening and len(recorded) == len(jobs):
                             timeline = _timeline(directory, jobs)
@@ -301,7 +312,7 @@ def build(
     client: httpx.Client,
     sarvam_key: str,
     pruna_key: str,
-    voice: str = speech.DEFAULT_VOICE,
+    voice: str | None = None,
     quality: str = "high",
     workers: int = 6,
     opening: Opening | None = None,
@@ -312,9 +323,15 @@ def build(
     for name, key in (("SARVAM_API_KEY", sarvam_key), ("PRUNA_API_KEY", pruna_key)):
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise RunError(f"Configure {name} in the environment or local .env.")
-    if quality not in ("high", "medium") or not voice.strip() or workers < 1:
-        raise RunError("Choose a voice, high or medium quality, and at least one worker.")
+    profile = LANGUAGES[brief.language]
+    if voice is None:
+        voice = profile.default_voice
+    if quality not in ("high", "medium") or voice not in profile.voices or workers < 1:
+        raise RunError(
+            "Check settings. Choose a compatible voice, high or medium quality, and at least one worker."
+        )
     settings = {
+        **({"language": brief.language} if brief.language != DEFAULT_LANGUAGE else {}),
         "voice": voice,
         "pace": brief.pace,
         "quality": quality,
