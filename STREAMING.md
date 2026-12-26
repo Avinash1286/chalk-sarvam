@@ -1,5 +1,7 @@
 # Private streaming preview
 
+For the full chat workspace, gallery and preferences, see [Studio](STUDIO.md).
+
 The gateway, Convex and the worker run as separate processes. Convex owns the queue, leases, job state, input file, published segments and completed movie. The browser sees same-origin URLs from FastAPI. The API can start a fresh lesson or render an existing set of scenes without contacting a provider.
 
 ## Local setup
@@ -50,18 +52,23 @@ A new request first runs the planner, scene direction, Bulbul narration, Pruna a
 
 ## HTTP interface
 
-Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Both creation routes require an `Idempotency-Key` header. A matching job belongs to the same token. A different token has a different private library. Replacing a token changes which jobs are accessible.
+Use `Authorization: Bearer <CHALK_API_TOKEN>` on the server side. Studio uses its own authenticated browser session. Both creation routes require an `Idempotency-Key` header. A matching job belongs to the same token. A different token has a different private library. Replacing a token changes which jobs are accessible.
 
 | Request | Result |
 |---|---|
+| POST, GET or DELETE /v1/session | Sign in, read the current user, catalog and preferences, or revoke a browser session. |
+| GET or PUT /v1/settings | Read or replace per-account settings with an optimistic revision. |
+| GET /v1/jobs | Newest private lessons first. Follow the returned cursor until null. |
 | POST /v1/jobs/render | Private application/zip bundle, at most 256 MiB. Returns 202 with id and status. |
-| POST /v1/jobs/generate | JSON with topic, seconds and pace. Requires explicit provider enablement. |
+| POST /v1/jobs/generate | JSON with topic, seconds, pace and optional voice and quality. Requires explicit provider enablement. |
 | GET /v1/jobs/{id} | State, attempt, measured duration, ordered segment durations, times and failure code. |
+| POST /v1/jobs/{id}/resume | Requeue a failed render with reusable inputs using an Idempotency-Key. Requires the owner. |
+| GET /v1/jobs/{id}/poster.jpg | Read the authenticated gallery thumbnail if hasPoster is true. |
 | POST /v1/jobs/{id}/tickets | Relative viewing path valid for one use within 60 seconds. |
 | GET /v1/jobs/{id}/index.m3u8 | EVENT playlist. Returns 425 until the first segment is ready. |
 | GET /v1/jobs/{id}/segments/{n}.ts | Verified MPEG-TS bytes for a published segment. |
 | GET or HEAD /v1/jobs/{id}/lesson.mp4 | Completed file with byte ranges, 206 and 416 responses. |
-| DELETE /v1/jobs/{id} | Cancels work and revokes further media access. Stored files and job records remain. |
+| DELETE /v1/jobs/{id} | Cancels work and revokes further media access. A scheduled task removes the stored files in bounded batches. An idempotency tombstone remains. |
 
 The gateway checks the ticket and sets a one-hour, read-only HttpOnly cookie for the selected lesson. Ticket and cookie state is local to one gateway process. Restarting the gateway requires a fresh ticket. Keep access logging disabled for one-time links. Service roles authenticate separately on the Convex HTTP actions. Treat the entire local machine and the ZIP as private. There is no public signup, multi-process session service or public sharing in this preview.
 
@@ -69,7 +76,7 @@ The gateway checks the ticket and sets a one-hour, read-only HttpOnly cookie for
 
 - A scheduled mutation makes the job available. An atomic claim grants a 45-second lease. Heartbeats extend the deadline. A scheduled watchdog and a bounded recovery cron reclaim expired render jobs with up to three total attempts.
 - The worker checks the ZIP structure and hashes before touching the renderer. A replacement worker downloads the same bundle from Convex, rerenders from frame zero and checks already published segment hashes. It cannot replace published bytes. Keep worker codec versions and thread settings identical.
-- An interrupted paid generation is left failed for receipt inspection. Automatic worker recovery never starts a second paid generation. Cancellation stops new publication immediately. An already submitted provider operation may still be billed.
+- An interrupted provider stage is left failed for receipt inspection. After asset generation the worker uploads a verified render bundle and associates it with the lease. From then on even a fresh host can replay the render with no provider requests. A pre-checkpoint job that had already started rendering can resume from its original host if the complete inputs remain there. Automatic worker recovery never starts a second paid generation. Cancellation stops new publication immediately. An already submitted provider operation may still be billed.
 - One H.264/AAC encode feeds both the three-second, keyframe-aligned TS segments and the MP4. The MP4 edit list handles AAC priming. The transport stream omits the negative-time priming packet. The renderer prepares the next board while encoding the current one. The ordered publisher holds at most two pending segments.
 - The player starts at the beginning. It uses the actual buffered interval and observed publication rate to decide when to start. The active HLS stream remains attached through completion. Later visits use the MP4. The gateway verifies the MP4 before caching it on temporary disk and checks access for every range request.
 

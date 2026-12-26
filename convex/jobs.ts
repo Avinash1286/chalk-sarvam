@@ -3,13 +3,15 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { failure, fileRef, kind } from "./schema";
+import { details, failure, fileRef, kind, options } from "./schema";
 import { findFile, publish, readFile } from "./storage";
 
 const LEASE_MS = 45_000;
 const EPSILON = 0.05;
 const SOURCE = -2;
 const FINAL = -1;
+const POSTER = -3;
+const CHECKPOINT = -4;
 const ownerArgs = { id: v.string(), owner: v.string() };
 const leaseArgs = { id: v.string(), lease: v.string() };
 const released = { lease: undefined, worker: undefined, expires: undefined };
@@ -43,6 +45,7 @@ async function enqueue(ctx: MutationCtx, id: Id<"jobs">, due: number) {
     status: "queued",
     ready: false,
     due,
+    error: undefined,
     updatedAt: Date.now(),
   });
   await ctx.scheduler.runAt(due, internal.jobs.wake, { id });
@@ -58,15 +61,74 @@ export const wake = internalMutation({
   },
 });
 
+// An operator may recover a complete local bundle, but only the owner can
+// requeue it. The digest binds this recovery to the original private request.
+export const restore = internalMutation({
+  args: { id: v.string(), sourceSha256: v.string(), title: v.string(), checkpoint: fileRef },
+  handler: async (ctx, { id, sourceSha256, title, checkpoint }) => {
+    const jobId = ctx.db.normalizeId("jobs", id);
+    const job = jobId && (await ctx.db.get("jobs", jobId));
+    if (!job) throw new ConvexError(404);
+    if (!title.trim() || [...title].length > 100) throw new ConvexError(400);
+    if (
+      job.kind !== "generate" ||
+      job.status !== "failed" ||
+      (job.error !== "generation_failed" && job.error !== "storage_failed") ||
+      job.checkpoint ||
+      job.totalSeconds !== undefined ||
+      (await findFile(ctx, job._id, SOURCE))?.sha256 !== sourceSha256 ||
+      (await findFile(ctx, job._id, CHECKPOINT))
+    )
+      throw new ConvexError(409);
+    await publish(ctx, job._id, CHECKPOINT, checkpoint);
+    await ctx.db.patch("jobs", job._id, { checkpoint: true, title, updatedAt: Date.now() });
+    return { id: job._id, status: job.status };
+  },
+});
+
+function canResume(job: Doc<"jobs">) {
+  return (
+    job.status === "failed" &&
+    job.error !== "source_invalid" &&
+    (job.kind === "render" || !!job.checkpoint || job.totalSeconds !== undefined)
+  );
+}
+
+// Manual retry is safe only when all inputs already exist. Retain the attempt
+// counter for scheduled watchdogs and the segment prefix for hash verification.
+export const resume = internalMutation({
+  args: { ...ownerArgs, key: v.string() },
+  handler: async (ctx, { id, owner, key }) => {
+    if (!key.trim()) throw new ConvexError(400);
+    const job = await owned(ctx, { id, owner });
+    if (job.status === "cancelled") throw new ConvexError(409);
+    const previous = await ctx.db
+      .query("resumes")
+      .withIndex("by_owner_key", (q) => q.eq("owner", owner).eq("key", key))
+      .unique();
+    if (previous) {
+      if (previous.job !== job._id) throw new ConvexError(409);
+      return { id: job._id, status: job.status };
+    }
+    if (!canResume(job)) throw new ConvexError(409);
+    await ctx.db.insert("resumes", { owner, key, job: job._id });
+    await enqueue(ctx, job._id, Date.now());
+    return { id: job._id, status: "queued" };
+  },
+});
+
 export const create = internalMutation({
-  args: { owner: v.string(), key: v.string(), source: fileRef, kind },
-  handler: async (ctx, { owner, key, source, kind }) => {
+  args: { owner: v.string(), key: v.string(), source: fileRef, kind, details: v.optional(details) },
+  handler: async (ctx, { owner, key, source, kind, details }) => {
     if (!owner.trim() || !key.trim()) throw new ConvexError(400);
+    if (details && (!details.topic.trim() || !details.voice.trim())) throw new ConvexError(400);
     const row = await ctx.db
       .query("jobs")
       .withIndex("by_owner_key", (q) => q.eq("owner", owner).eq("key", key))
       .unique();
     if (row) {
+      // A late browser retry must never recreate a deleted paid request.
+      if (row.status === "cancelled") throw new ConvexError(409);
       const prior = await findFile(ctx, row._id, SOURCE);
       if (kind !== row.kind || !prior) throw new ConvexError(409);
       await publish(ctx, row._id, SOURCE, source, prior);
@@ -77,6 +139,7 @@ export const create = internalMutation({
       owner,
       key,
       kind,
+      details,
       status: "queued",
       ready: false,
       createdAt: now,
@@ -90,20 +153,74 @@ export const create = internalMutation({
   },
 });
 
+// Expose the same private metadata in both views, never the lease or storage IDs.
+function summary(job: Doc<"jobs">) {
+  return {
+    id: job._id,
+    status: job.status,
+    kind: job.kind,
+    details: job.details ?? null,
+    title: job.title ?? null,
+    hasPoster: job.hasPoster ?? false,
+    canResume: canResume(job),
+    sceneEnds: job.sceneEnds ?? [],
+    segments: job.segments,
+    totalSeconds: job.totalSeconds ?? null,
+    error: job.error ?? null,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    attempt: job.attempt,
+  };
+}
+
 export const status = internalQuery({
   args: ownerArgs,
-  handler: async (ctx, args) => {
-    const job = await owned(ctx, args);
+  handler: async (ctx, args) => summary(await owned(ctx, args)),
+});
+
+export const library = internalQuery({
+  args: { owner: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { owner, cursor }) => {
+    const result = await ctx.db
+      .query("jobs")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .order("desc")
+      .filter((q) => q.neq(q.field("status"), "cancelled"))
+      .paginate({ numItems: 24, cursor, maximumRowsRead: 96 });
     return {
-      id: job._id,
-      status: job.status,
-      segments: job.segments,
-      totalSeconds: job.totalSeconds ?? null,
-      error: job.error ?? null,
-      createdAt: job.createdAt,
-      updatedAt: job.updatedAt,
-      attempt: job.attempt,
+      items: result.page.map(summary),
+      cursor: result.isDone ? null : result.continueCursor,
     };
+  },
+});
+
+function findPreferences(ctx: QueryCtx, owner: string) {
+  return ctx.db
+    .query("preferences")
+    .withIndex("by_owner", (q) => q.eq("owner", owner))
+    .unique();
+}
+
+export const preferences = internalQuery({
+  args: { owner: v.string() },
+  handler: async (ctx, { owner }) => {
+    const row = await findPreferences(ctx, owner);
+    if (!row) return null;
+    const { revision, seconds, pace, quality, voice } = row;
+    return { revision, seconds, pace, quality, voice };
+  },
+});
+
+export const savePreferences = internalMutation({
+  args: { owner: v.string(), revision: v.number(), ...options },
+  handler: async (ctx, { owner, revision, ...settings }) => {
+    if (!owner.trim() || !settings.voice.trim()) throw new ConvexError(400);
+    const row = await findPreferences(ctx, owner);
+    if (revision !== (row?.revision ?? 0)) throw new ConvexError(409);
+    const next = { ...settings, revision: revision + 1 };
+    if (row) await ctx.db.patch("preferences", row._id, next);
+    else await ctx.db.insert("preferences", { owner, ...next });
+    return next;
   },
 });
 
@@ -114,9 +231,9 @@ export const file = internalQuery({
     if (
       job.status === "cancelled" ||
       !Number.isSafeInteger(args.index) ||
-      args.index < FINAL ||
+      (args.index < FINAL && args.index !== POSTER) ||
       args.index >= job.segments.length ||
-      (args.index === FINAL && job.status !== "complete")
+      (args.index < 0 && job.status !== "complete")
     ) {
       throw new ConvexError(404);
     }
@@ -135,8 +252,16 @@ export const cancel = internalMutation({
         ready: false,
         due: undefined,
         error: undefined,
+        details: undefined,
+        title: undefined,
+        checkpoint: undefined,
+        hasPoster: undefined,
+        sceneEnds: undefined,
+        segments: [],
+        totalSeconds: undefined,
         updatedAt: Date.now(),
       });
+      await ctx.scheduler.runAfter(0, internal.storage.purge, { job: job._id });
     }
     return { status: "cancelled" };
   },
@@ -154,7 +279,7 @@ export const claim = internalMutation({
     const id = job._id;
     const attempt = job.attempt + 1;
     const expires = Date.now() + LEASE_MS;
-    const source = await readFile(ctx, id, SOURCE);
+    const source = await readFile(ctx, id, job.checkpoint ? CHECKPOINT : SOURCE);
     await ctx.db.patch("jobs", id, {
       status: "running",
       ready: false,
@@ -165,7 +290,16 @@ export const claim = internalMutation({
       updatedAt: Date.now(),
     });
     await ctx.scheduler.runAt(expires, internal.jobs.watch, { id, attempt });
-    return { id, attempt, lease, kind: job.kind, source, segments: job.segments };
+    return {
+      id,
+      attempt,
+      lease,
+      kind: job.kind,
+      source,
+      segments: job.segments,
+      checkpoint: job.checkpoint ?? false,
+      title: job.title ?? null,
+    };
   },
 });
 
@@ -179,14 +313,46 @@ export const heartbeat = internalMutation({
 });
 
 export const start = internalMutation({
-  args: { ...leaseArgs, totalSeconds: v.number() },
+  args: {
+    ...leaseArgs,
+    totalSeconds: v.number(),
+    title: v.optional(v.string()),
+    sceneEnds: v.optional(v.array(v.number())),
+    checkpoint: v.optional(fileRef),
+  },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
-    if (!positive(args.totalSeconds)) throw new ConvexError(400);
-    if (job.totalSeconds !== undefined && job.totalSeconds !== args.totalSeconds) {
+    const { totalSeconds, title, sceneEnds } = args;
+    if (!positive(totalSeconds)) throw new ConvexError(400);
+    if (
+      sceneEnds &&
+      (!sceneEnds.length ||
+        sceneEnds.some((t, i) => !positive(t) || (i > 0 && t <= sceneEnds[i - 1])) ||
+        Math.abs(sceneEnds.at(-1)! - totalSeconds) > EPSILON)
+    )
+      throw new ConvexError(400);
+    if (
+      (job.totalSeconds !== undefined && job.totalSeconds !== totalSeconds) ||
+      (job.title !== undefined && title !== undefined && job.title !== title) ||
+      (job.sceneEnds &&
+        sceneEnds &&
+        (job.sceneEnds.length !== sceneEnds.length ||
+          job.sceneEnds.some((t, i) => t !== sceneEnds[i])))
+    ) {
       throw new ConvexError(409);
     }
-    await ctx.db.patch("jobs", job._id, { totalSeconds: args.totalSeconds, updatedAt: Date.now() });
+    if (args.checkpoint) {
+      if (job.kind !== "generate") throw new ConvexError(409);
+      const previous = await findFile(ctx, job._id, CHECKPOINT);
+      await publish(ctx, job._id, CHECKPOINT, args.checkpoint, previous);
+    }
+    await ctx.db.patch("jobs", job._id, {
+      checkpoint: args.checkpoint ? true : job.checkpoint,
+      totalSeconds,
+      title: title ?? job.title,
+      sceneEnds: sceneEnds ?? job.sceneEnds,
+      updatedAt: Date.now(),
+    });
     return { ok: true };
   },
 });
@@ -216,7 +382,7 @@ export const segment = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { ...leaseArgs, file: fileRef },
+  args: { ...leaseArgs, file: fileRef, poster: v.optional(fileRef) },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
     if (
@@ -225,8 +391,17 @@ export const finish = internalMutation({
       Math.abs(duration(job) - job.totalSeconds) > EPSILON
     )
       throw new ConvexError(409);
+    if (args.poster) {
+      if (args.poster.size > 512 * 1024) throw new ConvexError(400);
+      await publish(ctx, job._id, POSTER, args.poster);
+    }
     await publish(ctx, job._id, FINAL, args.file);
-    await ctx.db.patch("jobs", job._id, { ...released, status: "complete", updatedAt: Date.now() });
+    await ctx.db.patch("jobs", job._id, {
+      ...released,
+      status: "complete",
+      hasPoster: !!args.poster,
+      updatedAt: Date.now(),
+    });
     return { ok: true };
   },
 });
@@ -247,14 +422,14 @@ export const fail = internalMutation({
 
 async function expire(ctx: MutationCtx, job: Doc<"jobs">) {
   // A generation lease may have paid for a prediction that never reached us.
-  if (job.kind === "render" && job.attempt < 3) {
+  if ((job.kind === "render" || job.checkpoint) && job.attempt < 3) {
     await enqueue(ctx, job._id, Date.now() + job.attempt * 1000);
   } else {
     await ctx.db.patch("jobs", job._id, {
       ...released,
       status: "failed",
       updatedAt: Date.now(),
-      error: job.kind === "render" ? "render_failed" : "generation_failed",
+      error: job.kind === "render" || job.checkpoint ? "render_failed" : "generation_failed",
     });
   }
 }

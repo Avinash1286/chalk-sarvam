@@ -11,12 +11,15 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 
+from .accounts import COOKIE, Accounts, SignIn
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
-from .lesson import LessonRequest
+from .options import Generation, Preferences, catalog
 from .run import _encode
 
+STUDIO = Path(__file__).resolve().parents[1] / "studio" / "dist"
 PLAYER = Path(__file__).parent / "player"
 HLS = PLAYER.parents[1] / "node_modules" / "hls.js" / "dist" / "hls.min.js"
 Key = Annotated[
@@ -82,6 +85,7 @@ def create_app(env=None, *, control=None):
     ):
         raise ValueError("Generate separate private API and service tokens.")
     service = control or Control(env, "gateway")
+    accounts = Accounts(env)
     passes = Passes()
     movies = Movies(service)
 
@@ -93,7 +97,7 @@ def create_app(env=None, *, control=None):
             service.close()
             movies.close()
 
-    app = FastAPI(title="Chalk AI", version="0.4.0", lifespan=life)
+    app = FastAPI(title="Chalk AI", version="0.5.0", lifespan=life)
 
     @app.exception_handler(ControlError)
     async def unavailable(request, exc):
@@ -113,14 +117,16 @@ def create_app(env=None, *, control=None):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.url.path.startswith(("/watch/", "/open/")):
+        if request.url.path == "/" or request.url.path.startswith(("/watch/", "/open/")):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; media-src 'self' blob:; img-src 'self' data:; "
-                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+                "style-src 'self' 'unsafe-inline'; worker-src 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
             )
         return response
 
     def auth(request: Request):
+        if "authorization" not in request.headers and COOKIE in request.cookies:
+            return accounts.user(request)["id"]
         bearer = request.headers.get("authorization", "")
         for token in tokens:
             if secrets.compare_digest(bearer.encode(), ("Bearer " + token).encode()):
@@ -130,14 +136,45 @@ def create_app(env=None, *, control=None):
     def viewer(request: Request, job: str):
         if "authorization" in request.headers:
             return auth(request)
+        if COOKIE in request.cookies and "chalk_" + job not in request.cookies:
+            return accounts.user(request)["id"]
         owner, allow = passes.get(request.cookies.get("chalk_" + job), ticket=False)
         if job != allow:
             raise HTTPException(404)
         return owner
 
-    def submit(owner, key, kind, data, mime):
+    @app.post("/v1/session", status_code=204)
+    def login(request: Request, response: Response, credentials: SignIn):
+        accounts.login(request, response, credentials)
+
+    @app.delete("/v1/session", status_code=204)
+    def logout(request: Request, response: Response):
+        accounts.logout(request, response)
+
+    @app.get("/v1/session")
+    def session(request: Request):
+        user = accounts.user(request)
+        return {
+            "user": user,
+            "config": catalog(env.get("CHALK_ENABLE_PAID") == "1"),
+            "settings": preferences(user["id"]),
+        }
+
+    @app.get("/v1/settings")
+    def preferences(owner: str = Depends(auth)):
+        return service.call("preferences", owner=owner) or Preferences().model_dump()
+
+    @app.put("/v1/settings")
+    def save(prefs: Preferences, owner: str = Depends(auth)):
+        return service.call("savePreferences", owner=owner, **prefs.model_dump())
+
+    @app.get("/v1/jobs")
+    def library(cursor: str | None = None, owner: str = Depends(auth)):
+        return service.call("library", owner=owner, cursor=cursor)
+
+    def submit(owner, key, kind, data, mime, **metadata):
         source = service.upload(data, mime)
-        return service.call("create", owner=owner, key=key, kind=kind, source=source)
+        return service.call("create", owner=owner, key=key, kind=kind, source=source, **metadata)
 
     @app.post("/v1/jobs/render", status_code=202)
     async def render(request: Request, key: Key, owner: str = Depends(auth)):
@@ -153,10 +190,15 @@ def create_app(env=None, *, control=None):
         return await run_in_threadpool(submit, owner, key, "render", bytes(data), "application/zip")
 
     @app.post("/v1/jobs/generate", status_code=202)
-    def generate(brief: LessonRequest, key: Key, owner: str = Depends(auth)):
+    def generate(brief: Generation, key: Key, owner: str = Depends(auth)):
         if env.get("CHALK_ENABLE_PAID") != "1":
             raise HTTPException(403, "New provider requests are disabled.")
-        return submit(owner, key, "generate", _encode(brief.model_dump()), "application/json")
+        data = brief.model_dump()
+        return submit(owner, key, "generate", _encode(data), "application/json", details=data)
+
+    @app.post("/v1/jobs/{job}/resume", status_code=202)
+    def resume(job: str, key: Key, owner: str = Depends(auth)):
+        return service.call("resume", owner=owner, id=job, key=key)
 
     @app.get("/v1/jobs/{job}")
     def status(job: str, owner: str = Depends(viewer)):
@@ -213,10 +255,19 @@ def create_app(env=None, *, control=None):
         file = service.call("file", id=job, owner=owner, index=index)
         return Response(b"".join(service.chunks(file)), media_type="video/mp2t")
 
+    @app.get("/v1/jobs/{job}/poster.jpg", include_in_schema=False)
+    def poster(job: str, owner: str = Depends(viewer)):
+        image = service.call("file", id=job, owner=owner, index=-3)
+        return Response(b"".join(service.chunks(image)), media_type="image/jpeg")
+
     @app.head("/v1/jobs/{job}/lesson.mp4", include_in_schema=False)
     @app.get("/v1/jobs/{job}/lesson.mp4")
     def download(job: str, owner: str = Depends(viewer)):
         file = service.call("file", id=job, owner=owner, index=-1)
         return movies.response(file)
+
+    # Only expose Vite's output. Never mount the source checkout or provider files.
+    if (STUDIO / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=STUDIO, html=True), name="studio")
 
     return app

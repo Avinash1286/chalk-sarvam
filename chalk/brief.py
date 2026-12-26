@@ -24,7 +24,8 @@ immediately. Otherwise use an empty string. End on the original example.
 Provide a plan, not a transcript, frame list or finished image prompt.
 
 Write compact teacher notes. Each field must finish its thought. Aim for:
-* title: two to five words that could be painted at the top of the board.
+* title: two to five words naming the actual concept or question on this board.
+  Avoid story roles such as Hook, Misconception, Mechanism or Resolution.
 * lesson_arc: one simple sentence per field, about 12 words. Put the learner's
   mistaken belief in core_misconception and its resolution in aha_sentence.
 * visual_conventions: three to six short entries, one consistent rule each.

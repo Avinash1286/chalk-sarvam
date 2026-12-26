@@ -7,6 +7,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -14,11 +15,12 @@ from threading import Event, Thread
 import cv2
 import httpx
 from dotenv import dotenv_values
+from PIL import Image
 
 from .assets import build
-from .bundle import unpack
+from .bundle import pack, unpack
 from .control import Control, ControlError, settings
-from .lesson import LessonRequest
+from .options import Generation
 from .render import render
 from .run import RunError, submit
 
@@ -58,16 +60,35 @@ def generate(env, raw, root, run_id, check):
     pruna = credentials.get("PRUNA_API_KEY")
     if not sarvam or not pruna:
         raise RunError("Provider credentials required.")
-    brief = LessonRequest.model_validate_json(raw)
+    options = Generation.model_validate_json(raw)
+    brief = options.planner_request()
     # Abort subsequent network operations if cancellation invalidates our lease.
     with httpx.Client(
         trust_env=False,
         timeout=httpx.Timeout(180, connect=15),
         event_hooks={"request": [lambda request: check()]},
     ) as client:
-        submit(brief, key=sarvam, root=root, run_id=run_id, client=client)
+        plan = submit(brief, key=sarvam, root=root, run_id=run_id, client=client)
         check()
-        build(root=root, run_id=run_id, client=client, sarvam_key=sarvam, pruna_key=pruna)
+        build(
+            root=root,
+            run_id=run_id,
+            client=client,
+            sarvam_key=sarvam,
+            pruna_key=pruna,
+            voice=options.voice,
+            quality=options.quality,
+        )
+        return plan.title
+
+
+def poster(run: Path) -> bytes:
+    # Use a complete board for the gallery, avoiding a seek into a mostly blank opening.
+    with Image.open(run / "assets/s01/image/board.png") as image:
+        image.thumbnail((640, 360), Image.Resampling.LANCZOS)
+        target = BytesIO()
+        image.convert("RGB").save(target, format="JPEG", quality=87)
+        return target.getvalue()
 
 
 def process(service, job, env, threads=2):
@@ -79,20 +100,42 @@ def process(service, job, env, threads=2):
             check()
             run_id = "lesson"
             root = Path(scratch)
-            if job["kind"] == "generate":
+            checkpoint = {}
+            if job.get("checkpoint"):
+                review = unpack(raw, root / run_id)
+                title = job["title"]
+            elif job["kind"] == "generate":
                 reason = "generation_failed"
                 # Keep paid receipts across restarts. Never reuse a partial provider run.
                 root = Path("runs")
                 run_id = "generated-" + job["id"]
-                generate(env, raw, root, run_id, check)
+                if job.get("attempt", 1) == 1:
+                    title = generate(env, raw, root, run_id, check)
+                else:
+                    # A pre-checkpoint job may have finished its assets on this host.
+                    # Never enter a paid stage when resuming, even if files are missing.
+                    reason = "source_invalid"
+                    title = job["title"]
+                check()
+                archive = pack(root / run_id)
+                reason = "storage_failed"
+                checkpoint["checkpoint"] = service.upload(archive, "application/zip")
+                del archive
                 review = None
             else:
                 review = unpack(raw, root / run_id)
+                first = json.loads((root / run_id / "assets/s01/director.json").read_bytes())
+                title = str(first.get("heading", {}).get("text", ""))[:100] or "Saved lesson"
             del raw
             run = root / run_id
             meta = json.loads((run / "assets" / "manifest.json").read_bytes())
             service.call(
-                "start", **lease, totalSeconds=meta["duration_samples"] / meta["sample_rate"]
+                "start",
+                **lease,
+                **checkpoint,
+                totalSeconds=meta["duration_samples"] / meta["sample_rate"],
+                title=title,
+                sceneEnds=[s["end_sample"] / meta["sample_rate"] for s in meta["scenes"]],
             )
             reason = "render_failed"
             # One ordered publisher can overlap network time with encoding. At
@@ -119,7 +162,10 @@ def process(service, job, env, threads=2):
             check()
             reason = "storage_failed"
             final = service.upload((run / "lesson.mp4").read_bytes(), "video/mp4")
-            service.call("finish", **lease, file=final)
+            preview = None
+            with suppress(ControlError, OSError):
+                preview = service.upload(poster(run), "image/jpeg")
+            service.call("finish", **lease, file=final, **({"poster": preview} if preview else {}))
             return True
     except ControlError as exc:
         # Stale leases cannot change newer results. On transport loss let the

@@ -103,9 +103,36 @@ In the final headless Chrome run, one player decoded audio and played the 21-seg
 
 249 local tests passed. TypeScript, browser script syntax and Python lint and formatting checks passed. See the [reproduction steps](STREAMING.md).
 
+## Stage 5 · Studio, library and generation controls
+
+- [x] Build the responsive React chat, settings, sidebar search, gallery, progress display and single HLS player.
+- [x] Connect private local accounts, persistent preferences, idempotent generation and authenticated media delivery.
+- [x] Add verified render checkpoints, operator recovery, owner-only resume, cancellation and scheduled storage cleanup.
+- [x] Retain the original movie and board across recovery. Prevent a stale playlist prefix from immediately starting playback after worker replacement.
+- [x] Test two new provider-backed topics and two offline fixture topics in installed Chrome. Verify sound decoding, downloads, ranges, mobile layout, gallery, sign-out and account isolation.
+
+### Browser checks · December 26, 2026
+
+Chrome 159 ran the production Studio build against local Convex and FastAPI. All four final checks ran to the end with one unmuted video, decoded audio, no recorded post-start waits and no playback resets. Times below are seconds from the indicated button click. A dash means the movie was already complete. Dropped frames are Chrome playback counters.
+
+| Example | Start of timing | First HLS response for a segment | Playing | MP4 ready | Playback ended | Dropped frames |
+|---|---|---:|---:|---:|---:|---:|
+| Blue sky | Open saved video | - | 1.092 | - | 29.946 | 16 / 705 |
+| Fixed pulley | Resume rendering | 10.067 | 16.079 | 26.300 | 46.899 | 0 / 769 |
+| One quarter | Generate with fixtures | 4.411 | 7.512 | 14.950 | 37.632 | 24 / 750 |
+| Rectangle area | Generate with fixtures | 4.308 | 7.359 | 12.266 | 37.479 | 0 / 750 |
+
+Both live requests targeted 30 seconds. Neither finished on its first attempt. These results cannot establish fresh generation latency. The first sky segment arrived 43.570 seconds after the original click. The second heading encountered artwork during centering and the renderer stopped. It now looks for the nearest clear row in the heading band and still rejects genuine overlap. A first restart stalled after consuming the retained prefix. A replacement worker completed the movie with the original media. Studio now waits for new publication before autoplay on a resumed job. The final sky test played the saved MP4.
+
+The second pulley direction and its one correction repeated instructions and contradicted the first illustration. The correction prompt now asks for a fresh description without copying the broken draft. A private, manually reviewed direction tied to the recorded response resolved this particular run. Only the missing second image, narration and transcription were requested after review. Both scenes retain the original generated headings, which use story roles. The planner now asks for subject-specific titles. Neither revised prompt was tested with additional live requests.
+
+The two real lessons used four Pruna drawings, 869 Bulbul input characters, 58.893 seconds of Saaras audio, and 7,095 input and 4,736 output tokens across eleven Sarvam 105B calls. No provider operation was resubmitted on an uncertain receipt. The math tests used deterministic provider responses and audio probes with the actual animation, encode, storage and HLS pipeline.
+
+254 Python tests, nine player tests, the TypeScript build and local Convex library and worker replacement checks passed. See [Studio setup and recovery](STUDIO.md) for reproduction.
+
 ## Next milestones
 
-- [ ] Add hosted account sign-in, the private lesson library and Studio.
-- [ ] Implement durable deletion, retention and cleanup of abandoned uploads.
-- [ ] Measure a new provider-backed generation through the browser with explicit spending authorization.
+- [ ] Retest from new prompts through playback in one uninterrupted run with separate spending approval.
+- [ ] Add hosted account sign-in and a multi-process session store.
+- [ ] Define worker receipt retention and clean up abandoned uploads.
 - [ ] Publish a hosted demo and release notes.

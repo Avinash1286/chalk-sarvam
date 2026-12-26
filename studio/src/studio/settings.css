@@ -1,0 +1,389 @@
+.wb-settings {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 40px 36px 64px;
+  color: var(--foreground);
+}
+.wb-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 30px;
+}
+.wb-settings-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  margin-bottom: 12px;
+}
+.wb-settings-header h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.wb-settings-header p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+  margin: 10px 0 0;
+}
+.wb-settings-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wb-settings-layout {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: 32px;
+  border-top: 1px solid var(--border);
+  padding-top: 28px;
+}
+.wb-settings-nav {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: 4px;
+}
+.wb-settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  text-align: left;
+}
+.wb-settings-nav button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.wb-settings-nav button[aria-current="page"] {
+  background: var(--secondary);
+  color: var(--foreground);
+  font-weight: 600;
+}
+.wb-settings-content {
+  min-width: 0;
+}
+.wb-settings-section-heading {
+  margin-bottom: 24px;
+}
+.wb-settings-section-heading h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.wb-settings-section-heading p {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.wb-settings-card {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 13.6px;
+  background: var(--card);
+  margin-bottom: 16px;
+}
+.wb-settings-card h3 {
+  margin: 0 0 17px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.wb-settings-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+.wb-settings-card-heading h3 {
+  margin: 0;
+}
+.wb-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 16px;
+  margin-bottom: 18px;
+}
+.wb-settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
+  min-width: 0;
+}
+.wb-settings :is(select, input:not([type="range"])) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  height: 40px;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0 11px;
+  font-size: 13px;
+  font-weight: 400;
+  min-width: 0;
+}
+.wb-settings input::placeholder {
+  color: var(--muted-foreground);
+}
+.wb-settings :is(select, input):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wb-settings-full-field {
+  margin-bottom: 16px;
+}
+.wb-settings-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+  margin: 6px 0 14px;
+}
+.wb-settings-hint svg {
+  vertical-align: -2px;
+  display: inline-block;
+  margin-right: 4px;
+}
+.wb-settings-inline {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.wb-settings-inline .wb-settings-hint {
+  margin: 0;
+}
+.wb-settings-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.wb-settings-primary,
+.wb-settings-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.wb-settings-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.wb-settings-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.wb-settings-secondary {
+  border-color: var(--border);
+  color: var(--foreground);
+  background: var(--background);
+}
+.wb-settings-secondary:hover:not(:disabled),
+.wb-settings-back:hover {
+  background: var(--accent);
+}
+.wb-settings-link {
+  border: 0;
+  padding: 6px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wb-settings-danger {
+  color: var(--destructive);
+}
+.wb-settings button {
+  cursor: pointer;
+}
+.wb-settings :disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.wb-settings-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.wb-settings-status[data-ready="true"] {
+  background: color-mix(in oklch, #059669 8%, var(--card));
+  color: #047857;
+}
+.wb-settings-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 14px 16px;
+  color: var(--muted-foreground);
+  background: var(--secondary);
+  border-radius: 10px;
+}
+.wb-settings-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.wb-settings-note p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.wb-settings-save {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 20px;
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.wb-settings-save > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.wb-settings-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.wb-settings-success {
+  color: #047857;
+  font-size: 12px;
+  margin: 16px 0 0;
+  line-height: 1.6;
+}
+.wb-settings-message {
+  border: 1px solid color-mix(in oklch, var(--destructive) 25%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 4%, var(--card));
+  color: var(--destructive);
+  border-radius: 9px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 16px;
+}
+.wb-settings-message p {
+  margin: 0;
+}
+.wb-settings-message .wb-settings-link {
+  color: inherit;
+  margin-top: 4px;
+}
+.wb-settings-spin {
+  animation: wb-settings-spin 1s linear infinite;
+}
+@keyframes wb-settings-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 1000px) {
+  .wb-settings {
+    padding: 28px 24px 48px;
+  }
+  .wb-settings-layout {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .wb-settings-nav {
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 3px;
+  }
+  .wb-settings-nav button {
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+}
+@media (max-width: 600px) {
+  .wb-settings {
+    padding: 24px 16px 40px;
+  }
+  .wb-settings-header {
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 22px;
+  }
+  .wb-settings-header h1 {
+    font-size: 27px;
+  }
+  .wb-settings-card {
+    padding: 17px;
+  }
+  .wb-settings-fields {
+    grid-template-columns: 1fr;
+    gap: 15px;
+  }
+  .wb-settings-nav button {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+  .wb-settings-nav button svg {
+    width: 15px;
+    height: 15px;
+  }
+  .wb-settings-inline {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .wb-settings-save {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .wb-settings-save .wb-settings-primary {
+    align-self: stretch;
+  }
+}

@@ -1,0 +1,339 @@
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type Hls from "hls.js";
+import { loadHls, workerPath } from "./hls";
+import { fileUrl, mediaUrl } from "./api";
+import type { VideoJob } from "./api";
+import { isActive } from "./jobPresentation";
+import {
+  alignOpeningFrame,
+  observePublication,
+  openingBuffered,
+  startSubmittedPlayback,
+} from "./playback";
+import type { FirstBatch, SubmittedPlayback } from "./playback";
+
+type Issue = "unsupported" | "playback";
+
+export function ScenePlayer({
+  job,
+  playback,
+}: {
+  job: VideoJob;
+  playback: SubmittedPlayback | null;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(playback?.video ?? null);
+  const host = useRef<HTMLDivElement>(null);
+  const nativeHls = useRef(false);
+  const positioned = useRef(false);
+  const firstBatch = useRef<FirstBatch | null>(null);
+  const connection = useRef<AbortSignal | null>(null);
+  const bookmark = useRef({ time: 0, playing: false });
+  // A person already watching can play through ENDLIST as the download becomes ready.
+  const [openedLive] = useState(() =>
+    Boolean(job.preview_url && job.status !== "ready"),
+  );
+  const [issue, setIssue] = useState<Issue | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [opening, setOpening] = useState(Boolean(playback));
+  const [attempt, setAttempt] = useState(0);
+  const [startControl, setStartControl] = useState<"muted" | "manual" | null>(
+    null,
+  );
+  const [preferFile, setPreferFile] = useState(false);
+  const live = Boolean(
+    openedLive && !(job.status === "ready" && (preferFile || issue)),
+  );
+  const source = new URL(
+    live ? mediaUrl(job, true) : fileUrl(job),
+    location.origin,
+  ).href;
+  useLayoutEffect(() => {
+    const video = videoRef.current ?? document.createElement("video");
+    videoRef.current = video;
+    video.crossOrigin = "use-credentials";
+    video.controls = true;
+    video.playsInline = true;
+    video.className = "aspect-video w-full";
+    host.current?.append(video);
+    return () => {
+      video.remove();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const video = videoRef.current!;
+    video.setAttribute(
+      "aria-label",
+      `Whiteboard explainer: ${job.title || job.topic}`,
+    );
+    video.preload = playback || live ? "auto" : "metadata";
+  }, [job.title, job.topic, playback, live]);
+
+  const isCurrent = useEffectEvent(
+    (intent: SubmittedPlayback) =>
+      intent === playback && intent.video.isConnected && !document.hidden,
+  );
+  const tryStart = useEffectEvent(() => {
+    const video = videoRef.current!;
+    const signal = connection.current;
+    firstBatch.current = observePublication(firstBatch.current, job);
+    if (
+      !playback ||
+      document.hidden ||
+      !signal ||
+      signal.aborted ||
+      !openingBuffered(video, job, nativeHls.current, firstBatch.current)
+    )
+      return;
+    if (video.seeking) return;
+    if (live && !nativeHls.current && !positioned.current) {
+      positioned.current = true;
+      if (!alignOpeningFrame(video)) return;
+    }
+    if (!playback.claim()) return;
+    const current = () => !signal.aborted && isCurrent(playback);
+    void startSubmittedPlayback(video, current).then((result) => {
+      if (current() && (result === "muted" || result === "manual"))
+        setStartControl(result);
+    });
+  });
+  useEffect(() => {
+    tryStart();
+  }, [
+    job.preview_ready_to_play,
+    job.attempt,
+    job.published_seconds,
+    job.total_seconds,
+    job.status,
+    playback,
+  ]);
+
+  const onPlay = useEffectEvent(() => {
+    positioned.current = true;
+    setOpening(false);
+    playback?.claim();
+  });
+  const onStall = useEffectEvent(() => {
+    if (live && isActive(job)) setWaiting(true);
+  });
+  const onLoaded = useEffectEvent(() => {
+    if (!live) setPreferFile(true);
+    setIssue(null);
+    setWaiting(false);
+    tryStart();
+  });
+  useEffect(() => {
+    const video = videoRef.current!;
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    video.addEventListener("loadeddata", onLoaded, options);
+    video.addEventListener("canplay", tryStart, options);
+    video.addEventListener("seeked", tryStart, options);
+    video.addEventListener("progress", tryStart, options);
+    video.addEventListener("play", onPlay, options);
+    video.addEventListener(
+      "playing",
+      () => {
+        setWaiting(false);
+        setStartControl((current) => (current === "manual" ? null : current));
+      },
+      options,
+    );
+    video.addEventListener("pause", () => setWaiting(false), options);
+    video.addEventListener("waiting", () => setWaiting(true), options);
+    video.addEventListener("stalled", onStall, options);
+    video.addEventListener("ended", onStall, options);
+    video.addEventListener(
+      "volumechange",
+      () => {
+        if (!video.muted)
+          setStartControl((current) => (current === "muted" ? null : current));
+      },
+      options,
+    );
+    document.addEventListener("visibilitychange", tryStart, options);
+    return () => events.abort();
+  }, []);
+  const retry = () => {
+    if (job.status === "ready") setPreferFile(true);
+    setIssue(null);
+    setAttempt((n) => n + 1);
+  };
+
+  const onPublication = useEffectEvent(() => {
+    if (live && issue === "playback") retry();
+  });
+  // Reconnect a failed player when the server announces a longer event.
+  useEffect(() => {
+    onPublication();
+  }, [job.published_seconds]);
+
+  useEffect(() => {
+    const video = videoRef.current!;
+    const controller = new AbortController();
+    connection.current = controller.signal;
+    nativeHls.current = false;
+    let hls: Hls | undefined;
+    let disposed = false;
+    let recoveredMedia = false;
+    const saved = bookmark.current;
+    const restore = () => {
+      if (saved.time > 0) video.currentTime = saved.time;
+      else if (
+        nativeHls.current &&
+        video.seekable.length &&
+        video.currentTime > video.seekable.start(0)
+      ) {
+        // Native players may initially position an EVENT playlist at its live edge.
+        video.currentTime = video.seekable.start(0);
+      }
+      if (saved.playing) {
+        void video.play().catch(() => {
+          if (!disposed) setStartControl("manual");
+        });
+      }
+    };
+    const fail = () => {
+      if (!disposed) setIssue("playback");
+    };
+    video.addEventListener("loadedmetadata", restore, { once: true });
+    const attachNativeSource = () => {
+      nativeHls.current = live;
+      video.addEventListener("error", fail);
+      video.src = source;
+    };
+    // Chromium can advertise native HLS but start a growing EVENT at the live
+    // edge. Prefer the explicit start position on MediaSource-capable players.
+    if (
+      !live ||
+      (typeof MediaSource === "undefined" &&
+        video.canPlayType("application/vnd.apple.mpegurl"))
+    ) {
+      attachNativeSource();
+    } else {
+      void loadHls()
+        .then(({ default: HLS }) => {
+          if (disposed) return;
+          if (!HLS.isSupported()) {
+            if (video.canPlayType("application/vnd.apple.mpegurl"))
+              attachNativeSource();
+            else setIssue("unsupported");
+            return;
+          }
+          // HLS.js resolves the relative playlist entries to absolute URLs.
+          const directory = new URL(".", source).href;
+          hls = new HLS({
+            enableWorker: true,
+            workerPath,
+            startFragPrefetch: true,
+            startPosition: saved.time,
+            lowLatencyMode: false,
+            liveSyncMode: "buffered",
+            xhrSetup(xhr, url) {
+              if (!url.startsWith(directory)) throw new Error("Invalid stream");
+              xhr.withCredentials = true;
+            },
+          });
+          hls.on(HLS.Events.FRAG_BUFFERED, tryStart);
+          hls.on(HLS.Events.ERROR, (_, error) => {
+            if (!error.fatal) return;
+            if (error.type === HLS.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+              recoveredMedia = true;
+              hls?.recoverMediaError();
+            } else fail();
+          });
+          hls.loadSource(source);
+          hls.attachMedia(video);
+        })
+        .catch(fail);
+    }
+    return () => {
+      disposed = true;
+      controller.abort();
+      if (video.readyState || video.currentTime > 0) {
+        bookmark.current = {
+          time: video.currentTime,
+          playing: !video.paused && !video.ended,
+        };
+      }
+      video.removeEventListener("loadedmetadata", restore);
+      video.removeEventListener("error", fail);
+      hls?.destroy();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [live, source, attempt]);
+
+  function playWithSound() {
+    const video = videoRef.current!;
+    video.muted = false;
+    setStartControl(null);
+    if (startControl === "manual")
+      void video.play().catch(() => setStartControl("manual"));
+  }
+
+  const available = Math.floor(job.published_seconds);
+  const prefix =
+    Math.floor(available / 60) + ":" + String(available % 60).padStart(2, "0");
+  const waitingForScenes = live && waiting && isActive(job);
+  return (
+    <div className="space-y-2">
+      <div className="relative overflow-hidden rounded-2xl border border-border bg-black shadow-sm">
+        <div ref={host} />
+        {waitingForScenes ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute inset-x-0 bottom-12 flex justify-center px-4"
+          >
+            <span className="rounded-full bg-black/80 px-3.5 py-1.5 text-xs font-medium text-white shadow">
+              Next scene is being drawn…
+            </span>
+          </div>
+        ) : null}
+      </div>
+      {startControl && !issue && (
+        <button
+          type="button"
+          onClick={playWithSound}
+          className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
+        >
+          {startControl === "muted" ? "Unmute narration" : "Play with sound"}
+        </button>
+      )}
+      {issue ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {live && issue === "unsupported" ? (
+            "This browser can play the MP4 when generation finishes."
+          ) : (
+            <>
+              {live
+                ? "The preview could not be loaded."
+                : "The video could not be loaded."}{" "}
+              <button
+                type="button"
+                className="font-medium text-foreground underline"
+                onClick={retry}
+              >
+                Retry playback
+              </button>
+            </>
+          )}
+        </p>
+      ) : live && isActive(job) ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {waitingForScenes
+            ? "Next scene is being drawn…"
+            : opening && !startControl
+              ? "Buffering the opening…"
+              : `${prefix} available`}
+        </p>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,76 @@
+# Chalk AI Studio
+
+Studio is a private React application served by FastAPI. Convex holds the lesson library, preferences, job state, verified media and playback manifests. Use a local machine you trust. The gateway supports a single process and local accounts here. Hosting and external identity providers are separate work.
+
+## Run Studio
+
+Use Python 3.12, uv, Node 24 and npm from the repository root. Run the commands below in PowerShell. Keep this backend separate from any other projects.
+
+**1. Install and start Convex**
+
+```powershell
+uv sync --locked
+npm ci
+npm run build
+$env:CONVEX_AGENT_MODE = "anonymous"
+npm run convex
+```
+
+Leave the terminal running. Wait for the local functions to be ready on ports 3290 and 3291.
+
+**2. Create an account and start the gateway**
+
+```powershell
+uv run --frozen python scripts/local.py
+uv run --frozen python -m chalk.accounts student
+uv run --frozen uvicorn chalk.gateway:create_app --factory --host 127.0.0.1 --port 8793 --no-access-log --no-proxy-headers
+```
+
+Choose a password at the prompt. Create each username only once. Accounts get separate private libraries. To see the main CLI user's jobs, create a trusted account with `uv run --frozen python -m chalk.accounts owner --link-cli` instead. This grants full access to that library, including deletion. Keep the ignored `.local/accounts/` directory and `.env.stage4` private and backed up. The password file contains a salted scrypt verifier and the account's library identifier.
+
+**3. Start the worker in another terminal**
+
+```powershell
+uv run --frozen python -m chalk.worker
+```
+
+Open [Studio](http://127.0.0.1:8793/) and sign in. With generation disabled you can browse or replay existing lessons. For a saved run, use the linked account and the [replay command](STREAMING.md#local-setup).
+
+To enable fresh lessons, place `SARVAM_API_KEY` and `PRUNA_API_KEY` in the worker's private `.env` and set `CHALK_ENABLE_PAID=1` in `.env.stage4`. Restart both the gateway and worker. Every signed-in user can then spend provider credits. Keep both bound to your local machine. To disable spending, turn off the flag and restart both processes.
+
+For UI development run `npm run dev` and visit the loopback address printed by Vite. Vite forwards `/v1` requests to the gateway on port 8793. Rebuild with `npm run build` before checking the production bundle in FastAPI.
+
+## Using Studio
+
+- Choose a suggestion or type a question. Enter submits, Shift+Enter adds a line. Select a target length and open **Options** to change the voice, pace or image quality for this lesson.
+- **Settings** saves defaults for new chats. The normal defaults are one minute, Aparna, normal pace and Pruna quality mode. Standard uses speed mode. Both modes use prompt enhancement.
+- The sidebar tracks pending and finished jobs. The progress bar counts scenes whose complete audio intervals are covered by published segments. The first scene can begin playing before that count advances. The short rotating captions are decorative.
+- Automatic playback starts on the submitting tab once the measured buffer is sufficient. If the browser restricts sound, use the player prompt. Returning to an existing chat leaves playback under your control.
+- The gallery displays the first board of each finished lesson. For older videos without posters it loads a frame from the saved movie when the card enters the viewport. Hover for a silent preview, open a card to watch, or download the MP4 in its chat.
+- Deleting a chat revokes media access and schedules removal of its stored files. The server retains a cancellation record to prevent duplicate paid submissions. Worker-local receipts and working files in `runs/` have a separate lifecycle. A request already accepted by a provider may still cost money.
+- **Check submission** repeats the original idempotency key after a lost response. A failed render with reusable inputs can be resumed. Completed boards, timing and audio are checkpointed in Convex before rendering so an interrupted encode can also resume on a replacement worker. A failed provider operation requires checking the receipts before requesting more paid work.
+
+## Recover an interrupted lesson
+
+First inspect the private receipts in `runs/generated-<id>/`. A missing response to a submitted call needs investigation with the provider. Never delete receipts or change the job ID to bypass this check.
+
+If the direction and its single correction both returned valid JSON but the drawing instructions failed validation, an operator can review the second draft locally. Keep the original files. In that scene directory, write `reviewed-direction.json` with two properties. Set `response_sha256` to the lowercase hex SHA-256 of `correction/response.bin` and `draft` to the reviewed direction object. Use the schema in the correction request, including one `ink_N` per original spoken phrase. The worker verifies the response digest and applies the same drawing and label checks. This does not replace an already committed board.
+
+With approval for any missing paid operations, use the [asset command](README.md#create-the-illustrated-scenes) on the same run ID and settings. When a complete local manifest exists but the original job failed before saving its render inputs, the worker operator can run `uv run --frozen python -m scripts.restore <id>`. Supply the job ID without the `generated-` prefix. This checks the files, uploads the render bundle and binds it to the original request digest. The owner must still select **Resume** in Studio. Restoring a complete bundle and resuming a render do not call providers.
+
+## Privacy and checks
+
+Sign-in sets a private HttpOnly, SameSite=Strict cookie. The session expires after 12 hours or when the gateway restarts. Browser writes require a Studio header and matching origin. The gateway handles owner selection and checks access for every media request. Credentials for CLI access, Convex and inference stay on the server. Keep the gateway on loopback. This setup has no public self-registration, hosted identity provider or cross-process session store.
+
+Run `npm run check` for type checks, the production build and player tests. Run `uv run --frozen python -m pytest -q` for Python tests. With an **idle, dedicated local Convex deployment**, configured secrets and no other workers or gateway running, use the following checks.
+
+```powershell
+uv run --frozen python -m scripts.check_library
+npm run test:chrome
+```
+
+The Chrome check starts a temporary local gateway and a test worker. Installed Chrome plays two 30-second lessons using deterministic provider responses and audio probes. The actual queue, animation, encoding, storage, playlist and network paths are exercised. Screenshots and a measurement report go into the ignored `outputs/studio-offline/` directory.
+
+To retest previously recorded live topics without spending, use `npm run test:chrome -- --saved`. This requires both lessons in the linked library and disables new generation on the gateway and worker.
+
+For an explicitly funded test, `npm run test:chrome -- --live` checks two specific topics through the real worker. It opens matching completed lessons, resumes eligible failed renders and submits only missing topics. This uses the primary CLI library and assumes its default settings. Each invocation can incur new charges. The private report and screenshots are saved under `outputs/studio-live/`. The report labels fresh submissions, saved playback and resumed renders separately. Each timer starts at the corresponding click. The playing event and audio decode counters measure browser behavior. They cannot verify speaker volume or instructional quality.

@@ -1,4 +1,5 @@
-import { ConvexError } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
@@ -8,6 +9,26 @@ type FileRef = Doc<"files">["data"];
 export const upload = internalMutation({
   args: {},
   handler: async (ctx) => ({ url: await ctx.storage.generateUploadUrl() }),
+});
+
+// Jobs are fenced before scheduling. Each batch commits storage and metadata
+// deletion together with the next wakeup, even for a long event playlist.
+export const purge = internalMutation({
+  args: { job: v.id("jobs") },
+  handler: async (ctx, { job }): Promise<void> => {
+    if ((await ctx.db.get("jobs", job))?.status !== "cancelled") return;
+    const batchSize = 16;
+    const files = await ctx.db
+      .query("files")
+      .withIndex("by_job_index", (q) => q.eq("job", job))
+      .take(batchSize + 1);
+    for (const file of files.slice(0, batchSize)) {
+      const storageId = file.data.storageId;
+      if (await ctx.db.system.get("_storage", storageId)) await ctx.storage.delete(storageId);
+      await ctx.db.delete("files", file._id);
+    }
+    if (files.length > batchSize) await ctx.scheduler.runAfter(0, internal.storage.purge, { job });
+  },
 });
 
 export async function findFile(ctx: QueryCtx, job: Id<"jobs">, index: number) {

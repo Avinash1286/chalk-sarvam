@@ -1,0 +1,194 @@
+export type Preferences = {
+  revision: number;
+  seconds: number;
+  voice: string;
+  quality: "high" | "medium";
+  pace: "slow" | "normal" | "brisk";
+};
+export type Create = Omit<Preferences, "revision"> & { topic: string };
+export type Config = {
+  generation_enabled: boolean;
+  voices: { id: string; name: string }[];
+  qualities: Preferences["quality"][];
+  paces: Preferences["pace"][];
+  durations: number[];
+};
+type Session = {
+  config: Config;
+  settings: Preferences;
+  user: { id: string; display_name: string };
+};
+type JobRecord = {
+  id: string;
+  title: string | null;
+  kind: "render" | "generate";
+  attempt: number;
+  status: "queued" | "running" | "complete" | "failed" | "cancelled";
+  error:
+    | "source_invalid"
+    | "render_failed"
+    | "storage_failed"
+    | "generation_failed"
+    | null;
+  segments: number[];
+  sceneEnds: number[];
+  hasPoster: boolean;
+  canResume: boolean;
+  details: Create | null;
+  totalSeconds: number | null;
+  createdAt: number;
+  updatedAt: number;
+};
+const reasons = {
+  source_invalid: "The lesson files are incomplete or damaged.",
+  render_failed: "The animation could not be completed.",
+  storage_failed: "The lesson could not be saved.",
+  generation_failed:
+    "Generation stopped. Check the provider receipts before submitting again.",
+};
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function mediaPath(id: string, stream: boolean) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid lesson ID.");
+  return "/v1/jobs/" + id + (stream ? "/index.m3u8" : "/lesson.mp4");
+}
+
+export function asVideo(row: JobRecord) {
+  if (row.status === "cancelled") throw new ApiError(404, "Lesson deleted.");
+  const published = row.segments.reduce((sum, n) => sum + n, 0);
+  const status =
+    row.status === "complete"
+      ? "ready"
+      : row.status === "running"
+        ? "generating"
+        : row.status;
+  const ends = row.sceneEnds;
+  return {
+    id: row.id,
+    title: row.title || "",
+    topic: row.details?.topic || row.title || "Saved lesson",
+    status: status as "ready" | "queued" | "generating" | "failed",
+    attempt: row.attempt,
+    voice: row.details?.voice,
+    revision: row.updatedAt,
+    created_at: new Date(row.createdAt).toISOString(),
+    preview_url: published ? mediaPath(row.id, true) : null,
+    preview_ready_to_play: published > 0,
+    download_url: status === "ready" ? mediaPath(row.id, false) : null,
+    scene_count:
+      ends.length || (row.details ? Math.ceil(row.details.seconds / 20) : 0),
+    preview_scene_count: ends.filter((end) => end <= published + 0.05).length,
+    poster: row.hasPoster
+      ? "/v1/jobs/" + encodeURIComponent(row.id) + "/poster.jpg"
+      : undefined,
+    published_seconds: published,
+    total_seconds: row.totalSeconds,
+    target_duration_seconds: row.details?.seconds,
+    failure: row.error
+      ? {
+          reason: reasons[row.error],
+          resumable: row.canResume,
+        }
+      : null,
+  };
+}
+export type VideoJob = ReturnType<typeof asVideo>;
+export const mediaUrl = (job: VideoJob, stream = false) =>
+  mediaPath(job.id, stream);
+export const fileUrl = (job: VideoJob) => mediaUrl(job);
+
+export async function request<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  key?: string,
+): Promise<T> {
+  const res = await fetch("/v1/" + path, {
+    method,
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+    headers: {
+      ...(method === "GET" ? {} : { "X-Chalk-Request": "studio-v1" }),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(key ? { "Idempotency-Key": key } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return undefined as T;
+  if (!res.ok) {
+    if (res.status === 401 && path !== "session") expire();
+    const detail = (await res.json().catch(() => null))?.detail;
+    const message =
+      path === "settings" && res.status === 409
+        ? "Your settings changed elsewhere. Reload the saved settings."
+        : typeof detail === "string"
+          ? detail
+          : res.status === 422
+            ? "Check the information you entered."
+            : "Studio is unavailable.";
+    throw new ApiError(res.status, message);
+  }
+  return res.json();
+}
+
+export async function library() {
+  const rows = new Map<string, VideoJob>();
+  let cursor: string | null = null;
+  do {
+    const page: { items: JobRecord[]; cursor: string | null } = await request(
+      "jobs" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+    );
+    for (const row of page.items) rows.set(row.id, asVideo(row));
+    cursor = page.cursor;
+  } while (cursor);
+  return rows;
+}
+export async function detail(id: string) {
+  return asVideo(await request<JobRecord>("jobs/" + encodeURIComponent(id)));
+}
+export function submit(body: Create, key: string, resume?: string) {
+  return request<{ id: string }>(
+    resume ? "jobs/" + encodeURIComponent(resume) + "/resume" : "jobs/generate",
+    "POST",
+    resume ? undefined : body,
+    key,
+  );
+}
+
+const sessions = new BroadcastChannel("chalk-session");
+function expire() {
+  document.querySelectorAll("video").forEach((video) => video.pause());
+  window.dispatchEvent(new Event("chalk-expired"));
+}
+function clearLocal() {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith("chalk:")) sessionStorage.removeItem(key);
+  }
+}
+sessions.onmessage = () => {
+  expire();
+  clearLocal();
+  location.reload();
+};
+export const bootstrap = () => request<Session>("session");
+export async function login(username: string, password: string) {
+  await request("session", "POST", { username, password });
+  sessions.postMessage("signed-in");
+  return bootstrap();
+}
+export async function logout() {
+  await request("session", "DELETE");
+  clearLocal();
+  expire();
+  sessions.postMessage("signed-out");
+}

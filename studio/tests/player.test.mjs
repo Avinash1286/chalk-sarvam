@@ -1,0 +1,203 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyDetail,
+  nextDetailDelay,
+  openingBuffered,
+  observePublication,
+  startSubmittedPlayback,
+  alignOpeningFrame,
+  preparePlayback,
+} from "../src/studio/playback.ts";
+test("opening polls account for request time without shortening retries", () => {
+  assert.equal(nextDetailDelay(500, 230, true), 270);
+  assert.equal(nextDetailDelay(500, 700, true), 0);
+  assert.equal(nextDetailDelay(500, 230, false), 500);
+  assert.equal(nextDetailDelay(1000, 700, true), 1000);
+  assert.equal(nextDetailDelay(8000, 9000, true), 8000);
+});
+test("detail polls cannot revive a deleted item or replace newer progress", () => {
+  const job = {
+    id: "a",
+    revision: 2,
+    status: "generating",
+    published_seconds: 6,
+  };
+  const jobs = [job, { id: "b" }];
+  assert.equal(applyDetail(jobs, { ...job }), jobs);
+  assert.equal(applyDetail(jobs, { ...job, revision: 1 }), jobs);
+  assert.equal(applyDetail(jobs, { ...job, id: "deleted" }), jobs);
+  const longer = { ...job, published_seconds: 9 };
+  const updated = applyDetail(jobs, longer);
+  assert.equal(updated[0], longer);
+  assert.equal(updated[1], jobs[1]);
+  assert.equal(jobs[0], job);
+  assert.equal(applyDetail(updated, job), updated);
+  const ready = { ...longer, status: "ready" };
+  const complete = applyDetail(updated, ready);
+  assert.equal(complete[0], ready);
+  assert.equal(applyDetail(complete, longer), complete);
+  assert.equal(applyDetail(updated, { ...ready, revision: 3 })[0].revision, 3);
+});
+const video = {
+  readyState: 3,
+  HAVE_FUTURE_DATA: 3,
+  currentTime: 0,
+  paused: true,
+  buffered: { length: 1, start: () => 0.04, end: () => 12 },
+};
+const job = {
+  attempt: 1,
+  status: "generating",
+  preview_url: "/preview",
+  preview_ready_to_play: true,
+  published_seconds: 12,
+  total_seconds: 60,
+};
+const first = observePublication(null, { ...job, published_seconds: 3 }, 1000);
+const buffered = (seconds) => ({
+  ...video,
+  duration: seconds,
+  buffered: { ...video.buffered, end: () => seconds },
+});
+
+test("only autostart when the opening has future data and a playable job", () => {
+  for (const preview_ready_to_play of [undefined, false, true])
+    assert.equal(
+      openingBuffered(
+        video,
+        { ...job, preview_ready_to_play },
+        false,
+        first,
+        6000,
+      ),
+      !!preview_ready_to_play,
+    );
+  const ready = { ...job, status: "ready", preview_url: null };
+  assert.equal(
+    openingBuffered({ ...video, readyState: 2 }, ready, false, first, 6000),
+    false,
+  );
+  assert.equal(openingBuffered(buffered(2), ready, false, first, 6000), true);
+  assert.equal(
+    openingBuffered(video, { ...job, status: "failed" }, false, first, 6000),
+    false,
+  );
+});
+test("measure contiguous browser data, never the published count alone", () => {
+  assert.equal(openingBuffered(buffered(3), job, false, first, 6000), false);
+  assert.equal(openingBuffered(buffered(9.96), job, false, first, 6000), true);
+  const hole = { length: 2, start: (i) => [0, 7][i], end: (i) => [3, 24][i] };
+  assert.equal(
+    openingBuffered({ ...video, buffered: hole }, job, false, first, 6000),
+    false,
+  );
+  const native = { ...video, buffered: { length: 0 } };
+  assert.equal(openingBuffered(native, job, false, first, 6000), false);
+  assert.equal(openingBuffered(native, job, true, first, 6000), true);
+  assert.equal(
+    openingBuffered(
+      native,
+      { ...job, published_seconds: 6 },
+      true,
+      first,
+      6000,
+    ),
+    false,
+  );
+});
+test("slow publication reserves more media until encoding catches up", () => {
+  // Nine new media seconds took 11 seconds to produce. At this rate a
+  // 12-second prefix is unsafe despite having more than ten seconds.
+  assert.equal(openingBuffered(video, job, false, first, 12000), false);
+  assert.equal(
+    openingBuffered(
+      video,
+      { ...job, published_seconds: 18 },
+      false,
+      first,
+      13000,
+    ),
+    true,
+  );
+  const short = { ...job, published_seconds: 8, total_seconds: 8 };
+  assert.equal(openingBuffered(buffered(8), short, false, first, 10000), true);
+});
+test("resume holds a 12-second prefix until the new worker demonstrates progress", () => {
+  const queued = { ...job, status: "queued" };
+  const queuedAt = observePublication(first, queued, 1000);
+  assert.equal(openingBuffered(video, queued, false, queuedAt, 2000), false);
+  const resumed = { ...job, attempt: 2 };
+  const prefix = observePublication(queuedAt, resumed, 3000);
+  assert.equal(openingBuffered(video, resumed, false, prefix, 20000), false);
+  const fresh = { ...resumed, published_seconds: 15 };
+  const started = observePublication(prefix, fresh, 22000);
+  assert.equal(
+    openingBuffered(buffered(15), fresh, false, started, 22500),
+    false,
+  );
+  const progress = { ...fresh, published_seconds: 18 };
+  assert.equal(observePublication(started, progress, 24000), started);
+  assert.equal(
+    openingBuffered(buffered(18), progress, false, started, 24000),
+    true,
+  );
+  assert.equal(
+    openingBuffered(buffered(18), progress, false, started, 28000),
+    false,
+  );
+  const replacement = { ...progress, attempt: 3 };
+  const next = observePublication(started, replacement, 30000);
+  assert.equal(
+    openingBuffered(buffered(18), replacement, false, next, 31000),
+    false,
+  );
+  assert.equal(
+    openingBuffered(
+      video,
+      { ...resumed, status: "ready" },
+      false,
+      prefix,
+      20000,
+    ),
+    true,
+  );
+});
+test("one submitted element gets at most one autoplay across repeated events", () => {
+  const element = { play: async () => {}, pause() {} };
+  globalThis.document = { createElement: () => element };
+  try {
+    const intent = preparePlayback("initial");
+    assert.equal(intent.key, "initial");
+    assert.equal(intent.video, element);
+    assert.equal(intent.claim(), true);
+    assert.equal(intent.claim(), false);
+    const resumed = preparePlayback("resume");
+    assert.notEqual(resumed.key, intent.key);
+    assert.equal(resumed.claim(), true);
+  } finally {
+    delete globalThis.document;
+  }
+});
+test("AAC priming alignment", () => {
+  const v = { ...video, seeking: false };
+  assert.equal(alignOpeningFrame(v), true);
+  assert.equal(v.currentTime, 0.04);
+});
+test("audible, muted, manual and abandoned start", async () => {
+  for (const allowed of ["audible", "muted", "manual", undefined]) {
+    const player = {
+      muted: false,
+      async play() {
+        if (allowed === "audible" || (allowed === "muted" && this.muted))
+          return;
+        throw new DOMException("denied", "NotAllowedError");
+      },
+    };
+    assert.equal(
+      await startSubmittedPlayback(player, () => !!allowed),
+      allowed,
+    );
+    assert.equal(player.muted, allowed === "muted");
+  }
+});

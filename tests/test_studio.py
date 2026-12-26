@@ -1,0 +1,141 @@
+"""Exercise private Studio with real FastAPI cookies and an isolated control transport."""
+
+import json
+
+import httpx
+import pytest
+
+from chalk.accounts import COOKIE, provision
+from chalk.control import Control
+from chalk.gateway import create_app
+from chalk.options import Generation
+
+WRITE = {"Origin": "https://studio.test", "X-Chalk-Request": "studio-v1"}
+CREDENTIALS = {"username": "Student", "password": "temporary local test passphrase"}
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+async def studio(tmp_path, anyio_backend):
+    env = {
+        "CHALK_ACCOUNTS": str(tmp_path),
+        "CHALK_API_TOKEN": "a" * 40,
+        "CHALK_GATEWAY_SECRET": "g" * 40,
+        "CHALK_CONVEX_SITE": "https://control.invalid",
+        "CHALK_CONVEX_URL": "https://files.invalid",
+        "CHALK_ENABLE_PAID": "1",
+    }
+    provision(tmp_path, **CREDENTIALS)
+    provision(tmp_path, "Other", CREDENTIALS["password"])
+    calls = []
+
+    def send(request):
+        body = json.loads(request.content)
+        op = request.url.path.split("/")[-1]
+        calls.append((op, body))
+        match op:
+            case "preferences":
+                return httpx.Response(200, content=b"null")
+            case "savePreferences":
+                return httpx.Response(200, json={**body, "revision": 1})
+            case "library":
+                return httpx.Response(200, json={"items": [], "cursor": None})
+            case "upload":
+                return httpx.Response(200, json={"url": "https://files.invalid/payload"})
+            case "payload":
+                return httpx.Response(200, json={"storageId": "private"})
+            case "create" | "resume":
+                return httpx.Response(200, json={"id": "new", "status": "queued"})
+            case _:
+                return httpx.Response(404)
+
+    service = Control(env, "gateway", transport=httpx.MockTransport(send))
+    app = create_app(env, control=service)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=WRITE["Origin"]
+        ) as client,
+    ):
+        yield client, calls
+
+
+@pytest.mark.anyio
+async def test_login_scope_and_revocation(studio):
+    client, calls = studio
+    for path in ("session", "jobs", "settings", "jobs/test/lesson.mp4"):
+        assert (await client.get("/v1/" + path)).status_code == 401
+    for headers in ({}, {**WRITE, "Origin": "https://external.invalid"}):
+        assert (
+            await client.post("/v1/session", json=CREDENTIALS, headers=headers)
+        ).status_code == 403
+    assert (
+        await client.post("/v1/session", json={**CREDENTIALS, "password": "wrong"}, headers=WRITE)
+    ).status_code == 401
+    login = await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)
+    assert login.status_code == 204
+    for value in ("httponly", "samesite=strict", "secure"):
+        assert value in login.headers["set-cookie"].lower()
+    token = client.cookies[COOKIE]
+    session = await client.get("/v1/session")
+    assert session.json()["user"]["display_name"] == "Student"
+    assert session.json()["config"]["generation_enabled"]
+    assert token not in session.text
+    assert CREDENTIALS["password"] not in session.text
+    assert (await client.get("/v1/jobs")).status_code == 200
+    assert calls[-1][1]["owner"] == session.json()["user"]["id"]
+    assert (await client.delete("/v1/jobs/private")).status_code == 403
+    assert (await client.delete("/v1/session", headers=WRITE)).status_code == 204
+    assert (
+        await client.get("/v1/jobs", headers={"Cookie": COOKIE + "=" + token})
+    ).status_code == 401
+    assert (
+        await client.post("/v1/session", json={**CREDENTIALS, "username": "Other"}, headers=WRITE)
+    ).status_code == 204
+    assert (await client.get("/v1/session")).json()["user"]["id"] != session.json()["user"]["id"]
+
+
+@pytest.mark.anyio
+async def test_settings_and_submission_share_contract(studio):
+    client, calls = studio
+    (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
+    state = (await client.get("/v1/session")).json()
+    prefs = state["settings"]
+    assert prefs["seconds"] in state["config"]["durations"]
+    assert prefs["pace"] in state["config"]["paces"]
+    assert prefs["quality"] in state["config"]["qualities"]
+    prefs.update(
+        seconds=30, pace="brisk", quality="medium", voice=state["config"]["voices"][1]["id"]
+    )
+    assert (await client.put("/v1/settings", json=prefs, headers=WRITE)).json()["revision"] == 1
+    prefs.pop("revision")
+    body = {**prefs, "topic": "How do tides work?"}
+    post = {**WRITE, "Idempotency-Key": "test-key"}
+    url = "/v1/jobs/generate"
+    assert (await client.post(url, json=body, headers=WRITE)).status_code == 422
+    for key, value in (
+        ("voice", "unknown"),
+        ("pace", "rapid"),
+        ("quality", "unavailable"),
+        ("seconds", 4),
+        ("owner", "other"),
+    ):
+        assert (await client.post(url, json={**body, key: value}, headers=post)).status_code == 422
+    assert not any(op == "create" for op, _ in calls)
+    assert (await client.post(url, json=body, headers=post)).status_code == 202
+    op, create = calls[-1]
+    assert op == "create" and create["details"] == body
+    assert create["key"] == "test-key"
+    assert create["owner"] == state["user"]["id"]
+    assert calls[-2] == ("payload", body)
+    assert Generation.model_validate(body).planner_request().model_dump() == {
+        "topic": body["topic"],
+        "seconds": 30,
+        "pace": "brisk",
+    }
+    assert (await client.post("/v1/jobs/new/resume", headers=post)).status_code == 202
+    assert calls[-1] == ("resume", dict(owner=create["owner"], id="new", key="test-key"))

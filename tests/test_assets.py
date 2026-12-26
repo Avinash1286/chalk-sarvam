@@ -16,7 +16,7 @@ from chalk.alignment import SAMPLE_RATE
 from chalk.assets import _exclusive, build
 from chalk.direction import direct
 from chalk.lesson import LessonRequest
-from chalk.paid import STT, TTS
+from chalk.paid import STT, TTS, digest
 from chalk.run import RunError, submit
 from chalk.sarvam import ENDPOINT
 
@@ -204,9 +204,22 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
     job = dict(kind="generate", id="abc", lease="ours", source={})
     assert worker.process(store, job, settings)
     assert store.events == ["start", "segment", "segment", "finish"]
-    assert [mime for data, mime in store.files] == ["video/mp2t", "video/mp2t", "video/mp4"]
-    assert store.files[2][0][4:8] == b"ftyp"
+    assert [mime for data, mime in store.files] == [
+        "application/zip",
+        "video/mp2t",
+        "video/mp2t",
+        "video/mp4",
+        "image/jpeg",
+    ]
+    assert Image.open(io.BytesIO(store.files[4][0])).size == (640, 360)
+    assert store.files[3][0][4:8] == b"ftyp"
     counts = providers.calls.copy()
+    # A replacement host needs only the committed bundle. All paid work stays off.
+    replay = Store()
+    replay.chunks = lambda source: iter([store.files[0][0]])
+    assert worker.process(replay, {**job, "checkpoint": True, "attempt": 2, "title": "Orbit"}, {})
+    assert replay.files == store.files[1:]
+    assert providers.calls == counts
     # A second attempt must stop at the immutable plan reservation.
     assert not worker.process(store, job, settings)
     assert providers.calls == counts and store.events[-1] == "fail"
@@ -353,3 +366,32 @@ def test_no_creative_correction_on_missing_receipt(planned, failure):
                 direct(client=client, key=S_KEY, job=job, directory=directory)
     assert len(calls) == 1
     assert not (directory / "correction").exists()
+
+
+def test_overlong_direction_gets_clean_repair_then_private_review(planned):
+    directory = planned / "orbit"
+    job = {**read(directory / "directors.json")[0], "phrases": PHRASES}
+    requests = []
+
+    def repeat(request):
+        request_json = json.loads(request.content)
+        requests.append(json.loads(request_json["messages"][1]["content"]))
+        return answer({**DRAFT, "composition": "Same repeated sentence. " * 90})
+
+    with httpx.Client(transport=httpx.MockTransport(repeat)) as client:
+        with pytest.raises(RunError, match="one correction"):
+            direct(client=client, key=S_KEY, job=job, directory=directory)
+    assert len(requests) == 2
+    assert "prior" not in requests[1]["repair"]
+    assert requests[1]["repair"]["fix_fields"] == [["composition"]]
+    path = directory / "reviewed-direction.json"
+    reviewed = {"draft": DRAFT, "response_sha256": "0" * 64}
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        path.write_text(json.dumps(reviewed))
+        with pytest.raises(RunError, match="mismatched"):
+            direct(client=client, key=S_KEY, job=job, directory=directory)
+        reviewed["response_sha256"] = digest((directory / "correction/response.bin").read_bytes())
+        path.write_text(json.dumps(reviewed))
+        director, _ = direct(client=client, key=S_KEY, job=job, directory=directory)
+    assert director["script"] == SCRIPT
+    assert director["composition"] == DRAFT["composition"]

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>Chalk AI</title>
+  <rect width="100" height="100" rx="26" fill="#161e30" />
+  <g transform="translate(-3 -3) scale(1.06)">
+    <path fill="#fffdf6" d="M76 28Q76 36 68 36L63 33Q66 26 59 27C46 27 30 47 29 59C28 74 45 74 64 64L83 54Q80 59 72 65L80 60Q66 78 46 83C28 88 13 80 14 61C15 44 30 22 50 16C64 12 75 16 76 28Z" />
+    <path fill="#ffc43d" d="M48 39Q49 34.8 53 36.5L75 47Q79 49 75 51.4L49 64C45 65.5 43 64.5 43.5 61Z" />
+    <path fill="#161e30"
+      d="M16.7 58Q18 44 32 31L24 41L26 40Q20 46 16.7 58Z M28 80Q42 85 63 73Q45 86 28 80Z M62 16Q69 16 73 26Q68 18 62 16Z M30 48Q34 40 45 32Q35 39 30 48Z" />
+  </g>
+</svg>

@@ -1,0 +1,170 @@
+import type { VideoJob } from "./api";
+
+export const detailInterval = 500;
+
+export function nextDetailDelay(
+  delay: number,
+  elapsed: number,
+  awaitingOpening: boolean,
+) {
+  // While waiting for the opener, count successful request time toward the
+  // interval. Requests stay serial and errors still get the full backoff.
+  return awaitingOpening && delay === detailInterval
+    ? Math.max(0, delay - elapsed)
+    : delay;
+}
+
+export function applyDetail(jobs: VideoJob[], job: VideoJob): VideoJob[] {
+  const index = jobs.findIndex((item) => item.id === job.id);
+  const previous = jobs[index];
+  // Avoid reviving a deleted item or rewinding a newer library response.
+  if (!previous || previous.revision > job.revision) return jobs;
+  if (previous.revision === job.revision) {
+    // Convex can commit two transitions within the same millisecond.
+    if (previous.status === "ready" || previous.status === "failed")
+      return jobs;
+    if (previous.published_seconds > job.published_seconds) return jobs;
+    if (
+      previous.status === job.status &&
+      previous.published_seconds === job.published_seconds
+    )
+      return jobs;
+  }
+  return jobs.with(index, job);
+}
+
+export interface SubmittedPlayback {
+  key: string;
+  video: HTMLVideoElement;
+  claim: () => boolean;
+}
+
+export function preparePlayback(key: string): SubmittedPlayback {
+  // Some browsers grant audible playback per element. Use the Generate gesture on the
+  // very element that will receive this job's stream. No source is loaded at submission.
+  const video = document.createElement("video");
+  video.crossOrigin = "use-credentials";
+  video.playsInline = true;
+  void video.play().catch(() => {});
+  video.pause();
+  let pending = true;
+  return {
+    key,
+    video,
+    claim() {
+      const allowed = pending;
+      pending = false;
+      return allowed;
+    },
+  };
+}
+
+export interface FirstBatch {
+  time: number;
+  seconds: number;
+  attempt: number;
+  retained: boolean;
+}
+
+export function observePublication(
+  first: FirstBatch | null,
+  job: VideoJob,
+  now = performance.now(),
+): FirstBatch {
+  const { attempt, published_seconds: seconds } = job;
+  // A new worker must verify the retained prefix before publishing. Its
+  // cold-start time says nothing about the rate of subsequent encoding.
+  if (!first || first.attempt !== attempt || job.status === "queued") {
+    return {
+      attempt,
+      seconds,
+      time: now,
+      retained: attempt > 1 || job.status === "queued",
+    };
+  }
+  if (first.retained && seconds > first.seconds) {
+    return { attempt, seconds, time: now, retained: false };
+  }
+  return first;
+}
+
+export function openingBuffered(
+  video: HTMLVideoElement,
+  job: VideoJob,
+  nativeHls: boolean,
+  first: FirstBatch,
+  now = performance.now(),
+): boolean {
+  if (video.readyState < video.HAVE_FUTURE_DATA) return false;
+  if (job.status === "ready") return true;
+  if (
+    job.status !== "generating" ||
+    !job.preview_url ||
+    !job.preview_ready_to_play
+  )
+    return false;
+
+  // A growing EVENT's video.duration is only its current prefix. Forecast
+  // remaining work from measured narration and observed publication speed.
+  // Reserve ten seconds for playlist refresh and variable scene setup costs.
+  const tolerance = 0.05;
+  const gained = job.published_seconds - first.seconds;
+  // Measure two distinct publication points on this worker before letting
+  // a long prefix from a previous attempt qualify for autoplay.
+  if (job.attempt > 1 && (first.retained || gained <= 0 || now <= first.time))
+    return false;
+  const cost = gained > 0 ? (now - first.time) / 1000 / gained : 1;
+  const remaining = Math.max(
+    0,
+    (job.total_seconds ?? 0) - job.published_seconds,
+  );
+  const reserve = Math.max(0, cost - 1) * remaining;
+  const lead = Math.min(10 + reserve, job.total_seconds ?? Infinity);
+  if (job.published_seconds + tolerance < lead) return false;
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (
+      video.buffered.start(i) <= video.currentTime + tolerance &&
+      video.buffered.end(i) > video.currentTime &&
+      video.buffered.end(i) - video.currentTime + tolerance >= lead
+    )
+      return true;
+  }
+  // Native HLS may signal canplay before reporting its buffered ranges to JavaScript.
+  return nativeHls && video.buffered.length === 0;
+}
+
+// MSE can expose an AAC priming interval before the first video frame.
+// Starting inside that empty range makes hls.js recover by skipping another
+// 100 ms of the opener. Anchor to the first real frame before calling play.
+export function alignOpeningFrame(video: HTMLVideoElement): boolean {
+  if (video.seeking) return false;
+  if (!video.paused || video.currentTime !== 0 || !video.buffered.length)
+    return true;
+  const first = video.buffered.start(0);
+  if (!(first > 0.001 && first <= 0.05)) return true;
+  video.currentTime = first;
+  return !video.seeking;
+}
+
+export async function startSubmittedPlayback(
+  video: HTMLVideoElement,
+  stillCurrent: () => boolean,
+): Promise<"audible" | "muted" | "manual" | undefined> {
+  try {
+    await video.play();
+    return "audible";
+  } catch (error) {
+    if (!stillCurrent()) return;
+    if (!(error instanceof DOMException && error.name === "NotAllowedError"))
+      return "manual";
+  }
+  video.muted = true;
+  try {
+    await video.play();
+    return "muted";
+  } catch {
+    if (!stillCurrent()) return;
+    video.muted = false;
+    return "manual";
+  }
+}

@@ -9,7 +9,7 @@ from pydantic import Field, ValidationError
 
 from .brief import SYNAPSE_RELEASE, visual_key, wrong_synapse_path
 from .lesson import Contract
-from .paid import exchange, freeze
+from .paid import digest, exchange, freeze
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, _inline, read_completion
 
@@ -194,6 +194,19 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
     correction = None
     for attempt in ("direction", "correction"):
         turn = directory / attempt
+        # Keep old receipts replayable even when the correction prompt changes.
+        if correction and "prior" in correction:
+            saved = turn / "request.json"
+            if not saved.is_file() or saved.read_bytes() != _encode(_request(job, correction)):
+                correction = {
+                    "fix_fields": correction["fix_fields"],
+                    "issue": (
+                        "Start fresh from the supplied spoken phrases. Use one or two short "
+                        "sentences for the entire layout. Each ink group adds one new feature. "
+                        "Name each object once. Do not repeat any sentence or clause. "
+                        "Check causal direction and use a single continuous drawing."
+                    ),
+                }
         raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=_request(job, correction))
         try:
             data, metadata = read_completion(raw, streaming=False)
@@ -203,6 +216,18 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
             correction = {"issue": "Return a shorter, complete scene with all required fields."}
             continue
         freeze(turn / "usage.json", _encode(metadata))
+        # An operator can review an exhausted draft without editing either paid response.
+        review = directory / "reviewed-direction.json"
+        if attempt == "correction" and review.is_file():
+            try:
+                reviewed = json.loads(review.read_bytes())
+                if reviewed["response_sha256"] != digest(raw) or not isinstance(
+                    reviewed["draft"], dict
+                ):
+                    raise ValueError
+                data = reviewed["draft"]
+            except (ValueError, TypeError, KeyError):
+                raise RunError("Invalid direction review or mismatched response.") from None
         try:
             beats = data.get("beats")
             names = [f"ink_{i}" for i in range(1, len(job["phrases"]) + 1)]

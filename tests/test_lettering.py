@@ -1,8 +1,10 @@
 import cv2
 import numpy as np
+import pytest
 
 from chalk import lettering
 from chalk.animation import source_content
+from chalk.run import RunError
 
 
 def _white():
@@ -58,3 +60,33 @@ def test_blank_or_colored_art_has_no_lettering(monkeypatch):
     cv2.line(rgb, (70, 400), (800, 400), (0, 0, 0), 3)
     monkeypatch.setattr(lettering, "_recognize", None)
     assert lettering.locate_text(rgb, None, ["Unknown"]) == []
+
+
+def test_centered_descender_clears_drawing_without_overpainting():
+    from chalk.regions import _move_heading
+
+    board = np.full((100, 200, 3), 255, np.uint8)
+    title = np.zeros((100, 200), bool)
+    title[10:31, 60:100] = True
+    board[title] = [21, 22, 23]
+    board[30:, 100:] = [120, 180, 240]
+    art = board[30:, 100:].copy()
+    assert _move_heading(board, title) == 20
+    assert title[9:30, 80:120].all()
+    assert (board[title] == [21, 22, 23]).all()
+    assert (board[30:, 100:] == art).all()
+
+
+def test_no_heading_space_preserves_every_pixel():
+    from chalk.regions import _move_heading
+
+    board = np.full((100, 200, 3), 255, np.uint8)
+    title = np.zeros((100, 200), bool)
+    title[10:31, 60:100] = True
+    board[title] = 0
+    board[:, 100:] = [120, 180, 240]
+    original = board.copy()
+    with pytest.raises(RunError, match="cover a drawing"):
+        _move_heading(board, title)
+    assert np.array_equal(board, original)
+    assert title[10:31, 60:100].all()

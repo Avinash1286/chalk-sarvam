@@ -25,18 +25,30 @@ def _move_heading(rgb, title):
     if not len(cols):
         return 0
     dx = round((rgb.shape[1] - 1 - int(cols[0]) - int(cols[-1])) / 2)
-    if dx:
-        y, x = np.nonzero(title)
-        if x.min() + dx < 0 or x.max() + dx >= rgb.shape[1]:
-            raise RunError("Centered title would clip the painted edge.")
-        if np.any((~title[y, x + dx]) & (rgb[y, x + dx].min(axis=1) < 235)):
-            raise RunError("Centered title would cover a drawing.")
-        letters = rgb[y, x].copy()
-        rgb[y, x] = 255
-        title[y, x] = False
-        title[y, x + dx] = True
-        rgb[y, x + dx] = letters
-    return dx
+    if not dx:
+        return 0
+    y, x = np.nonzero(title)
+    dest = x + dx
+    if dest.min() < 0 or dest.max() >= rgb.shape[1]:
+        raise RunError("Centered title would clip the painted edge.")
+    # Descenders can brush the first row of an illustration. Keep the measured
+    # horizontal center and try the nearest clear baseline in the header band.
+    # With no clear space, leave the lettering in place. Never overwrite artwork.
+    occupied = (rgb.min(axis=2) < 235) & ~title
+    top, bottom = int(y.min()), int(y.max())
+    for distance in range(1 + min(rgb.shape[0] // 20, (bottom - top + 1) // 3)):
+        for dy in (0,) if not distance else (-distance, distance):
+            if top + dy < 0 or bottom + dy >= rgb.shape[0]:
+                continue
+            if occupied[y + dy, dest].any():
+                continue
+            letters = rgb[y, x].copy()
+            rgb[y, x] = 255
+            title[y, x] = False
+            title[y + dy, dest] = True
+            rgb[y + dy, dest] = letters
+            return dx
+    raise RunError("Centered title would cover a drawing.")
 
 
 def _islands(mask):

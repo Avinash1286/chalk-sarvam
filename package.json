@@ -4,15 +4,30 @@
   "type": "module",
   "scripts": {
     "convex": "convex dev --local-cloud-port 3290 --local-site-port 3291 --tail-logs disable",
-    "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs"
+    "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs && node --check scripts/studio.mjs && node --check scripts/media-events.mjs && npm run build && npm run test:studio",
+    "dev": "vite studio",
+    "build": "tsc --noEmit -p studio && vite build studio",
+    "test:studio": "node --experimental-strip-types --test studio/tests/*.test.mjs",
+    "test:chrome": "uv run --frozen python -m scripts.check_studio"
   },
   "dependencies": {
     "convex": "1.52.0",
-    "hls.js": "1.7.5"
+    "hls.js": "1.7.5",
+    "lucide-react": "0.554.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
     "@types/node": "^24.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "playwright": "^1.62.1",
-    "typescript": "~5.9.3"
+    "postcss": "8.5.35",
+    "prettier": "3.10.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "~5.9.3",
+    "vite": "8.4.5"
   }
 }

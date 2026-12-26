@@ -80,9 +80,14 @@ function route(name: string, role: Role, target: Target) {
 route("upload", "either", { mutation: internal.storage.upload });
 route("create", "gateway", { mutation: internal.jobs.create });
 route("status", "gateway", { query: internal.jobs.status });
+route("library", "gateway", { query: internal.jobs.library });
+route("preferences", "gateway", { query: internal.jobs.preferences });
+route("savePreferences", "gateway", { mutation: internal.jobs.savePreferences });
 route("file", "gateway", { query: internal.jobs.file });
 route("cancel", "gateway", { mutation: internal.jobs.cancel });
+route("resume", "gateway", { mutation: internal.jobs.resume });
 route("claim", "worker", { mutation: internal.jobs.claim });
+route("restore", "worker", { mutation: internal.jobs.restore });
 route("heartbeat", "worker", { mutation: internal.jobs.heartbeat });
 route("start", "worker", { mutation: internal.jobs.start });
 route("segment", "worker", { mutation: internal.jobs.segment });
