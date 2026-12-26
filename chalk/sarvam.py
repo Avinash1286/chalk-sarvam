@@ -1,9 +1,10 @@
 """Wire contract for a Sarvam 105B planning turn. Never execute partial content."""
 
 import json
+import re
 from typing import Any
 
-from .brief import SYNAPSE_RELEASE, SYSTEM, lesson_brief, visual_key
+from .brief import SYNAPSE_RELEASE, SYSTEM, diagram_guidance, lesson_brief, visual_key
 from .lesson import LessonPlan, LessonRequest
 from .planning import normalize_plan
 
@@ -43,6 +44,15 @@ def request_body(request: LessonRequest) -> dict:
     definitions = schema.pop("$defs")
     schema = _inline(schema, definitions)
     instructions = SYSTEM
+    if re.search(
+        r"\b(forces?|tension|torque|pulleys?|friction|levers?|mechanics)\b", request.topic, re.I
+    ):
+        instructions += (
+            "\nDistinguish motion from force. Identify who acts on which object, "
+            "and attach the force arrow to that object."
+        )
+    if reference := diagram_guidance(request.topic):
+        instructions += "\n" + reference
     colors = visual_key(request.topic)
     if colors:
         instructions += (

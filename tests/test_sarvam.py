@@ -153,6 +153,9 @@ def test_teaching_sequence_and_pacing_are_explicit():
 
 def test_refuse_to_clip_provider_prose(orbit):
     orbit["scenes"][0]["visual_topology"] = "long description " * 22
+    plan, _ = read_reply(json.dumps(reply(orbit)).encode(), REQUEST, streaming=False)
+    assert plan.scenes[0].visual_topology == orbit["scenes"][0]["visual_topology"].strip()
+    orbit["scenes"][0]["visual_topology"] = "long description " * 100
     with pytest.raises(ReplyError, match="invalid_plan"):
         read_reply(json.dumps(reply(orbit)).encode(), REQUEST, streaming=False)
 

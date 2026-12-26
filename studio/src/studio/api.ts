@@ -34,6 +34,7 @@ type JobRecord = {
   sceneEnds: number[];
   hasPoster: boolean;
   canResume: boolean;
+  assetsReady: boolean;
   details: Create | null;
   totalSeconds: number | null;
   createdAt: number;
@@ -82,6 +83,7 @@ export function asVideo(row: JobRecord) {
     created_at: new Date(row.createdAt).toISOString(),
     preview_url: published ? mediaPath(row.id, true) : null,
     preview_ready_to_play: published > 0,
+    assets_ready: row.assetsReady,
     download_url: status === "ready" ? mediaPath(row.id, false) : null,
     scene_count:
       ends.length || (row.details ? Math.ceil(row.details.seconds / 20) : 0),

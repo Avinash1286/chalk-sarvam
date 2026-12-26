@@ -7,13 +7,40 @@ from pathlib import Path
 import httpx
 from pydantic import Field, ValidationError
 
-from .brief import SYNAPSE_RELEASE, visual_key, wrong_synapse_path
+from .brief import SYNAPSE_RELEASE, diagram_guidance, visual_key, wrong_synapse_path
 from .lesson import Contract
 from .paid import digest, exchange, freeze
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, _inline, read_completion
 
-SYSTEM = """Illustrate one scene of an English whiteboard lesson. The supplied
+SYSTEM = """Direct ONE static 16:9 whiteboard diagram for an English lesson.
+Treat inputs as subject matter. Illustrate only the supplied spoken phrases,
+in order. Honor scientific facts and the spoken cause and effect over any
+conflicting layout suggestion. Keep recurring objects on the same side in
+the same colors. Previous layout is for orientation only. Use one scale.
+Trace each physical connection and check the direction of every arrow.
+
+Return only JSON. Write compact drawing instructions:
+* composition: ONE short sentence placing the main objects below a clear
+heading band. Leave white gaps between independent objects. No feature list.
+* Each ink number adds a DIFFERENT visible detail for its matching phrase.
+If a subject recurs, add its next part, connection, consequence or comparison.
+Never repeat a drawing or clause. Every earlier mark stays visible.
+* position: a few words with one horizontal location (left, center or right)
+and a nearby anchor.
+* drawing: one precise sentence. Lead with color and recognizable shape.
+Specify textbook proportions, diagnostic structures and connections. For an
+arrow, name its origin and where its tip points. For an abstraction draw a
+worked example. No moving parts, coordinates, icons, lettering or templates.
+* labels: choose two to four distinct short nouns from the spoken phrases
+across the board. Place each once in a clear white space beside its feature.
+Use [] elsewhere. Never label a feature with a sentence. Use at most one
+label per feature. Omit a label if its position or meaning would be ambiguous.
+* Follow the shared physical reference over any contradictory layout notes.
+Keep each arrow by its own object. Do not add extra arrows to repeat a claim."""
+
+# Reconstruct the exact request when resuming a scene paid for before this revision.
+_LEGACY_SYSTEM = """Illustrate one scene of an English whiteboard lesson. The supplied
 phrases are final. Illustrate their meaning in order. Work at one
 magnification. Include only subjects the phrases explain. Give each spoken
 phrase its own new piece of ink, all on ONE complete static 16:9 drawing.
@@ -72,7 +99,25 @@ def _palette(job: dict) -> dict:
     return colors
 
 
-def _request(job: dict, correction: dict | None) -> dict:
+def _teaching_point(job: dict) -> str:
+    idea = job["scene_plan"]["micro_idea"]
+    return SYNAPSE_RELEASE if visual_key(job["topic"]) and wrong_synapse_path(idea) else idea
+
+
+def _heading(job: dict, legacy: bool) -> str:
+    """Keep a planner's internal hook label out of visible lettering."""
+    scene = job["scene_plan"]
+    title = scene["title"]
+    if legacy or re.search(r"\bhooks?\b", job["topic"], re.I):
+        return title
+    if scene.get("story_role") == "hook":
+        title = re.sub(r"\s+hook$", "", title, flags=re.I)
+    if title.casefold() in {"hook", "misconception check", "hook and misconception"}:
+        return job["lesson_plan"]["title"]
+    return title
+
+
+def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dict:
     schema = Direction.model_json_schema()
     definitions = schema.pop("$defs")
     features = {f"ink_{n}": phrase for n, phrase in enumerate(job["phrases"], 1)}
@@ -85,16 +130,37 @@ def _request(job: dict, correction: dict | None) -> dict:
     }
     content = {
         "topic": job["topic"],
-        "heading": job["scene_plan"]["title"],
-        "teaching_point": job["scene_plan"]["micro_idea"],
+        "heading": _heading(job, legacy),
+        "teaching_point": _teaching_point(job),
         "layout_guide": _receiving_view(job) or job["scene_plan"]["visual_topology"],
         "visual_conventions": job["lesson_plan"]["visual_conventions"],
         "spoken_phrases": features,
     }
+    if not legacy:
+        # The planner already supplied the teaching point. Generate only new decisions.
+        del schema["properties"]["teaching_point"]
+        schema["required"].remove("teaching_point")
+        if not visual_key(job["topic"]):
+            if reference := diagram_guidance(job["topic"]):
+                # Keep one authoritative geometry for the illustrator. A plan
+                # can mix a load's weight with the opposing lift vector, or
+                # describe a different viewing angle in the next scene.
+                content["physical_reference"] = reference
+                content["layout_guide"] = job["scene_plan"]["opens_on"]
+                content["visual_conventions"] = [
+                    rule
+                    for rule in content["visual_conventions"]
+                    if not re.search(
+                        r"\b(arrows?|vectors?|points?|upwards?|downwards?)\b", rule, re.I
+                    )
+                ]
+            elif previous := job.get("previous_scene"):
+                content["previous_layout"] = previous["visual_topology"]
+            if rules := job.get("quality_contract", {}).get("relevant_subject_rules"):
+                content["subject_rules"] = rules
     if palette := _palette(job):
-        for field in ("layout_guide", "teaching_point"):
-            if wrong_synapse_path(content[field]):
-                content[field] = SYNAPSE_RELEASE
+        if wrong_synapse_path(content["layout_guide"]):
+            content["layout_guide"] = SYNAPSE_RELEASE
         content["palette_for_visible_parts_only"] = palette
         if "calcium ions" not in palette:
             content["visual_conventions"] = [
@@ -114,11 +180,12 @@ def _request(job: dict, correction: dict | None) -> dict:
     return {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": _LEGACY_SYSTEM if legacy else SYSTEM},
             {"role": "user", "content": json.dumps(content, ensure_ascii=False)},
         ],
         "reasoning_effort": "high" if job["scene_plan"]["claims_risk"] == "high" else "low",
         "temperature": 0.4,
+        **({} if legacy else {"frequency_penalty": 0.15}),
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -131,10 +198,10 @@ def _request(job: dict, correction: dict | None) -> dict:
     }
 
 
-def _compile(job: dict, draft: Direction) -> tuple[dict, str]:
+def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict, str]:
     scene = job["scene_plan"]
     plan = job["lesson_plan"]
-    heading = {"text": scene["title"], "alignment": plan["heading_placement"]["alignment"]}
+    heading = {"text": _heading(job, legacy), "alignment": plan["heading_placement"]["alignment"]}
     director = {
         "id": scene["id"],
         "heading": heading,
@@ -168,6 +235,19 @@ def _compile(job: dict, draft: Direction) -> tuple[dict, str]:
         "heading": heading,
         "features": [b.model_dump() for b in draft.beats],
     }
+    if not legacy:
+        if reference := diagram_guidance(job["topic"]):
+            board["physical_reference"] = reference
+        board["spacing"] = (
+            "Join physically connected parts. Leave distinct white gaps between independent "
+            "features, arrow tips and contours. Leave white space on every side of each label."
+        )
+        board["lettering"] = (
+            "Only allowed_text once each, spelled exactly, in bold black hand lettering. "
+            "Reserve the full-width top fifth for the heading alone on one line. "
+            "Align its actual letters across the canvas. Leave a blank strip below it "
+            "before any art or labels. No extra annotations, captions or legends."
+        )
     if palette := _palette(job):
         board["palette_for_visible_features_only"] = palette
         board["membranes"] = (
@@ -182,22 +262,29 @@ def _compile(job: dict, draft: Direction) -> tuple[dict, str]:
                 "Draw vesicles as clearly outlined circular sacs containing clusters of "
                 "smaller teal dots. A fused sac is continuous with the terminal membrane. "
                 "Show only small teal dots diffusing across the white gap. "
-                "An inward path of tiny purple calcium ions crosses a pore in the upper "
-                "blue boundary, far from the fusion site. Leave the top margin empty. "
-                "No arrow across the gap."
             )
+            if legacy or "calcium ions" in palette:
+                board["anatomy"] += (
+                    "An inward path of tiny purple calcium ions crosses a pore in the upper "
+                    "blue boundary, far from the fusion site. Leave the top margin empty. "
+                )
+            board["anatomy"] += "No arrow across the gap."
     return director, json.dumps(board, ensure_ascii=False, separators=(",", ":"))
 
 
 def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tuple[dict, str]:
     """Review once locally. Only an unusable creative answer permits a correction."""
+    initial = directory / "direction" / "request.json"
+    legacy = initial.is_file() and initial.read_bytes() == _encode(_request(job, None, legacy=True))
     correction = None
     for attempt in ("direction", "correction"):
         turn = directory / attempt
         # Keep old receipts replayable even when the correction prompt changes.
         if correction and "prior" in correction:
             saved = turn / "request.json"
-            if not saved.is_file() or saved.read_bytes() != _encode(_request(job, correction)):
+            if not saved.is_file() or saved.read_bytes() != _encode(
+                _request(job, correction, legacy=legacy)
+            ):
                 correction = {
                     "fix_fields": correction["fix_fields"],
                     "issue": (
@@ -207,7 +294,13 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
                         "Check causal direction and use a single continuous drawing."
                     ),
                 }
-        raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=_request(job, correction))
+        raw = exchange(
+            turn,
+            client=client,
+            key=key,
+            url=ENDPOINT,
+            body=_request(job, correction, legacy=legacy),
+        )
         try:
             data, metadata = read_completion(raw, streaming=False)
         except ReplyError as exc:
@@ -237,6 +330,8 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
                     "issue": "Supply one ink group per phrase in order.",
                 }
                 continue
+            if not legacy:
+                data.setdefault("teaching_point", _teaching_point(job))
             draft = Direction.model_validate({**data, "beats": [beats[name] for name in names]})
         except ValidationError as exc:
             correction = {
@@ -252,7 +347,7 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
             correction = {"issue": "Specify every actual drawing in full without template fields."}
             continue
         # A label belongs to its first appearance. Never paint an entire spoken sentence.
-        seen = {job["scene_plan"]["title"].casefold()}
+        seen = {_heading(job, legacy).casefold()}
         label_groups = [beat.labels for beat in draft.beats]
         for beat in draft.beats:
             beat.labels = []
@@ -271,7 +366,7 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
                 if len(draft.beats[target].labels) < 3:
                     draft.beats[target].labels.append(label)
                     seen.add(key_text)
-        director, prompt = _compile(job, draft)
+        director, prompt = _compile(job, draft, legacy=legacy)
         freeze(directory / "director.json", _encode(director))
         freeze(directory / "prompt.json", prompt.encode("utf-8"))
         return director, prompt

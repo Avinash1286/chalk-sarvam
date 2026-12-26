@@ -106,6 +106,21 @@ test("measure contiguous browser data, never the published count alone", () => {
     false,
   );
 });
+test("two fragments start a fast, checkpointed first attempt only", () => {
+  const fast = { ...job, published_seconds: 6, assets_ready: true };
+  const update = observePublication(first, fast, 3000);
+  assert.equal(openingBuffered(buffered(6), fast, false, update, 4120), true);
+  assert.equal(openingBuffered(buffered(5.8), fast, false, update, 4120), false);
+  assert.equal(openingBuffered(buffered(6), fast, true, update, 4120), false);
+  assert.equal(openingBuffered(buffered(6), fast, false, update, 6500), false);
+  assert.equal(openingBuffered(buffered(6), fast, false, first, 3000), false);
+  const slow = observePublication(first, fast, 4400);
+  assert.equal(openingBuffered(buffered(6), fast, false, slow, 4500), false);
+  const partial = { ...fast, assets_ready: false };
+  assert.equal(openingBuffered(buffered(6), partial, false, update, 4120), false);
+  assert.equal(applyDetail([partial], fast)[0], fast);
+});
+
 test("slow publication reserves more media until encoding catches up", () => {
   // Nine new media seconds took 11 seconds to produce. At this rate a
   // 12-second prefix is unsafe despite having more than ten seconds.

@@ -45,15 +45,20 @@ def test_connected_fiber_has_two_cuts_but_single_rectangle_has_none():
     assert regions._bridges(np.ones_like(mask)) == []
 
 
-def test_heading_rejects_overlapping_painted_diagram():
+def test_heading_collision_keeps_title_owned_and_drawing_separate(monkeypatch):
     rgb = np.full((100, 400, 3), 255, np.uint8)
     title = np.zeros(rgb.shape[:2], bool)
     title[20:30, 10:65] = True
     rgb[title] = 0
-    rgb[25, 200] = [0, 100, 200]
-    with pytest.raises(RunError, match="cover a drawing"):
-        regions._move_heading(rgb, title)
-    assert rgb[25, 200].tolist() == [0, 100, 200]
+    rgb[25:40, 200:215] = [0, 100, 200]
+    monkeypatch.setattr(regions, "locate_text", lambda *args: [("Signal", title.copy())])
+    board = regions.measure(Image.fromarray(rgb), dict(heading={"text": "Signal"}, cues=[]))
+    np.testing.assert_array_equal(board.pixels, rgb)
+    assert board.shift == 0
+    heading, diagram = board.parts
+    assert heading["title"] and heading["start_sample"] == 0
+    assert heading["box"] == [10, 20, 65, 30] and (board.owner[title] == 1).all()
+    assert diagram["kind"] == "graphic" and (board.owner[25:40, 200:215] == 2).all()
 
 
 def test_insets_cannot_float_ahead_of_their_host():
@@ -120,3 +125,56 @@ def test_invalid_review_never_invents_a_new_region_or_word(bad):
     reviewed = dict(signature="ok", assignment={"p": "start"}) | bad
     with pytest.raises(RunError):
         apply_review({"p": "start"}, reviewed, "ok", {"start"})
+
+
+def test_vertical_bridge_preserves_each_native_pixel_once():
+    ink = np.zeros((360, 240), bool)
+    ink[30:130, 40:200] = True
+    ink[130:250, 117:122] = True
+    ink[250:320, 75:165] = True
+    rgb = np.full((*ink.shape, 3), 255, np.uint8)
+    rgb[ink] = 0
+    layers = list(regions._graphics(rgb, ink.copy()))
+    assert len(layers) == 2
+    coverage = np.zeros_like(ink, dtype=np.int32)
+    for x, y, mask in layers:
+        h, w = mask.shape
+        coverage[y : y + h, x : x + w] += mask
+    np.testing.assert_array_equal(coverage, ink)
+    assert layers[1][1] == 250
+
+
+def test_centered_mechanism_reveals_hand_arrow_and_labeled_load_separately():
+    black = [4, 4, 4]
+    parts = [
+        _part("wheel", [640, 120, 990, 570], 13600, black),
+        _part("hand", [937, 570, 1062, 703], 3800, black),
+        _part("pull", [960, 708, 1003, 790], 1200, black),
+        _part("lift", [624, 459, 667, 534], 1100, black),
+        _part("load", [575, 536, 713, 732], 16500, [120, 190, 242]),
+    ]
+    labels = [dict(kind="text", text="Bucket", start_sample=200000, box=[380, 594, 520, 646])]
+    beats = [
+        dict(
+            id="a",
+            drawing="A circle with a central axle",
+            position="center",
+            phrase="A rope goes over the wheel.",
+        ),
+        dict(
+            id="b",
+            drawing="A rope gripped by a hand",
+            position="right",
+            phrase="Grip the right end.",
+        ),
+        dict(id="c", drawing="A downward arrow", position="right", phrase="Pull down."),
+        dict(
+            id="d",
+            drawing="An upward arrow over a bucket",
+            position="left",
+            phrase="The bucket rises.",
+            labels=[dict(text="Bucket")],
+        ),
+    ]
+    result = local_assignment(parts, {"beats": beats}, {}, (1536, 864), labels)
+    assert result == {"wheel": "a", "hand": "b", "pull": "c", "lift": "d", "load": "d"}

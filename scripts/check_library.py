@@ -114,20 +114,32 @@ def check(gateway, worker):
         )
         expect(403, gateway.call, "restore", **recovered)
         expect(409, worker.call, "restore", **recovered)
+        # A measured timeline and even a complete preview are insufficient
+        # evidence for re-running a paid job or publishing the final movie.
+        worker.call("start", **lease, **start)
+        early = worker.upload(b"early", "video/mp2t")
+        worker.call("segment", **lease, index=0, duration=18, file=early)
+        movie = worker.upload(b"movie", "video/mp4")
+        expect(409, worker.call, "finish", **lease, file=movie)
         worker.call("fail", **lease, error="generation_failed")
+        partial = gateway.call("status", owner=owner, id=paid)
+        assert not partial["canResume"] and not partial["assetsReady"]
+        expect(409, worker.call, "restore", **{**recovered, "title": "Changed"})
         expect(409, worker.call, "restore", **{**recovered, "sourceSha256": "mismatch"})
         expect(409, gateway.call, "resume", owner=owner, id=paid, key="new-request")
         worker.call("restore", **recovered)
         expect(409, worker.call, "restore", **recovered)
         restored = gateway.call("status", owner=owner, id=paid)
-        assert restored["canResume"] and restored["title"] == title
+        assert restored["canResume"] and restored["assetsReady"] and restored["title"] == title
         assert restored["status"] == "failed" and worker.call("claim", worker="idle") is None
         expect(404, gateway.call, "resume", owner=other, id=paid, key="restore")
         gateway.call("resume", owner=owner, id=paid, key="restore")
         retry, checkpoint = acquire(worker, paid)
         assert b"".join(worker.chunks(checkpoint)) == b"recovered assets"
         worker.call("fail", **retry, error="source_invalid")
-        assert not gateway.call("status", owner=owner, id=paid)["canResume"]
+        invalid = gateway.call("status", owner=owner, id=paid)
+        # The archive still exists, but verification explicitly forbids replay.
+        assert invalid["assetsReady"] and not invalid["canResume"]
         expect(409, gateway.call, "resume", owner=owner, id=paid, key="invalid")
         expect(409, worker.call, "restore", **recovered)
         print("Worker-only recovery and owner-approved resume passed.", flush=True)

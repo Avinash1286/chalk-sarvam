@@ -1,9 +1,10 @@
 """Whiteboard stroke and fill tracer for ImageSceneRenderer."""
 
+import math
+
 import cv2
 import numpy as np
 from scipy import ndimage
-from scipy.ndimage import distance_transform_edt
 from skimage.morphology import skeletonize
 
 from .component_ordering import (
@@ -144,7 +145,7 @@ class Animator:
     def build_connected_components(
         self, mask: np.ndarray, min_area: int = 1, is_text_override: bool = False
     ) -> list:
-        labeled, n_labels = ndimage.label(mask.astype(np.uint8))
+        labeled, n_labels = ndimage.label(mask)
         if n_labels == 0:
             return []
 
@@ -154,8 +155,8 @@ class Animator:
         for i, sl in enumerate(objects, 1):
             if sl is None:
                 continue
-            sub_local = (labeled[sl] == i) & mask[sl]
-            area = int(sub_local.sum())
+            sub_local = labeled[sl] == i
+            area = int(np.count_nonzero(sub_local))
             if area < min_area:
                 continue
             sub_mask = np.zeros(shape, dtype=bool)
@@ -172,15 +173,11 @@ class Animator:
         is_text_override: bool = False,
         force_fill: bool = False,
     ) -> dict | None:
-        # Axis reductions beat np.where here: bbox only needs row/col extents,
-        # not every pixel coordinate materialized.
-        rows = np.flatnonzero(mask.any(axis=1))
-        cols = np.flatnonzero(mask.any(axis=0))
-        top, bottom = int(rows[0]), int(rows[-1])
-        left, right = int(cols[0]), int(cols[-1])
+        left, top, width, height = cv2.boundingRect(mask.view(np.uint8))
+        bottom, right = top + height - 1, left + width - 1
 
         crop = mask[top : bottom + 1, left : right + 1]
-        crop_u8 = crop.astype(np.uint8)
+        crop_u8 = crop.view(np.uint8)
 
         if is_text_override:
             close_k = np.ones((3, 3), np.uint8)
@@ -198,9 +195,11 @@ class Animator:
         # measures toward an arbitrary array edge and reports a depth close
         # to the component's length instead of half its stroke width. Supply
         # an explicit background border so thickness is measured correctly.
-        padded_crop = np.pad(crop, 1, mode="constant", constant_values=False)
-        dt = distance_transform_edt(padded_crop)[1:-1, 1:-1]
-        max_depth = float(dt.max())
+        padded = cv2.copyMakeBorder(crop_u8, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        depth = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        # Squared pixel distances are integers. Restore the exact root after
+        # OpenCV's float32 pass so threshold decisions match the float64 EDT.
+        max_depth = math.sqrt(round(float(depth.max()) ** 2))
 
         cnts, _ = cv2.findContours(crop_u8, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
         perim = sum(cv2.arcLength(c, True) for c in cnts) if cnts else 0.0
@@ -300,21 +299,20 @@ class Animator:
             return timing
 
         # Lazy skeleton computation
+        skel_crop = skeleton[ct:cb, cl:cr] if skeleton is not None else None
         if skeleton is None and not comp["is_fill"]:
             crop = mask[top : bottom + 1, left : right + 1]
             try:
-                skel_crop = skeletonize(crop)
+                core = skeletonize(crop)
             except Exception:
-                skel_crop = np.zeros_like(crop)
-            if skel_crop.any():
-                skeleton = np.zeros((h, w), dtype=bool)
-                skeleton[top : bottom + 1, left : right + 1] = skel_crop
-                sy, sx = np.where(skeleton)
-                d = (sy - top) ** 2 + (sx - left) ** 2
+                core = np.zeros_like(crop)
+            if core.any():
+                skel_crop = np.zeros_like(mask_crop)
+                skel_crop[top - ct : bottom + 1 - ct, left - cl : right + 1 - cl] = core
+                sy, sx = np.where(core)
+                d = sy**2 + sx**2
                 b = int(np.argmin(d))
-                skel_start = (int(sy[b]), int(sx[b]))
-
-        skel_crop = skeleton[ct:cb, cl:cr] if skeleton is not None else None
+                skel_start = (int(sy[b]) + top, int(sx[b]) + left)
 
         if skel_crop is None or not skel_crop.any():
             return self._simple_timing(mask, skel_start, start, dur)
@@ -349,14 +347,16 @@ class Animator:
             return self._simple_timing(mask, skel_start, start, dur)
 
         max_sd = max(skel_dists_c[valid].max(), 1)
-        d2s_c, nearest_c = ndimage.distance_transform_edt(~skel_crop, return_indices=True)
-        max_d2s = max(d2s_c[mask_crop].max(), 1)
+        nearest_c = ndimage.distance_transform_edt(
+            ~skel_crop, return_distances=False, return_indices=True
+        )
 
         nys, nxs = nearest_c[0, ys_c, xs_c], nearest_c[1, ys_c, xs_c]
         if not np.all(valid[nys, nxs]):
             return self._simple_timing(mask, skel_start, start, dur)
+        d2s = np.sqrt((ys_c - nys) ** 2 + (xs_c - nxs) ** 2)
         prog = np.clip(
-            skel_dists_c[nys, nxs] / max_sd + (d2s_c[ys_c, xs_c] / max_d2s) * 0.02,
+            skel_dists_c[nys, nxs] / max_sd + (d2s / max(d2s.max(), 1)) * 0.02,
             0,
             1,
         )
@@ -430,7 +430,9 @@ class Animator:
 
         missing = skel_crop & ~assigned
         if missing.any():
-            _, near_assigned = ndimage.distance_transform_edt(~assigned, return_indices=True)
+            near_assigned = ndimage.distance_transform_edt(
+                ~assigned, return_distances=False, return_indices=True
+            )
             ys_m, xs_m = np.where(missing)
             skel_timing[ys_m, xs_m] = skel_timing[
                 near_assigned[0, ys_m, xs_m], near_assigned[1, ys_m, xs_m]
@@ -441,18 +443,20 @@ class Animator:
         if len(ys) == 0:
             return timing
 
-        d2s, nearest = ndimage.distance_transform_edt(~skel_crop, return_indices=True)
+        spread = min(dur * 0.025, self.fade_duration * 0.5)
+        nearest = ndimage.distance_transform_edt(
+            ~skel_crop, return_distances=False, return_indices=True
+        )
         base = skel_timing[nearest[0, ys, xs], nearest[1, ys, xs]]
         if not np.isfinite(base).all():
             return None
 
-        max_d2s = max(float(d2s[ys, xs].max()), 1.0)
-        spread = min(dur * 0.025, self.fade_duration * 0.5)
-        timing[ys, xs] = np.clip(
-            base + (d2s[ys, xs] / max_d2s) * spread,
-            start,
-            start + dur,
-        )
+        # A zero fade needs only the nearest skeleton index. With a fade,
+        # evaluate distances only for the actual ink pixels.
+        if spread:
+            d2s = np.sqrt((ys - nearest[0, ys, xs]) ** 2 + (xs - nearest[1, ys, xs]) ** 2)
+            base = base + (d2s / max(float(d2s.max()), 1.0)) * spread
+        timing[ys, xs] = np.clip(base, start, start + dur)
         return timing
 
     def trace_component_group(self, comp: dict, start: float, dur: float) -> np.ndarray:

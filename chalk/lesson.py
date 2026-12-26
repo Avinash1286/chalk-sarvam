@@ -63,10 +63,10 @@ class LessonRequest(Contract):
 
 class Arc(Contract):
     learner_level: str = Field(min_length=1, max_length=100)
-    aha_sentence: str = Field(min_length=1, max_length=180)
-    core_misconception: str = Field(max_length=180)
-    running_example: str = Field(min_length=1, max_length=180)
-    analogy_map: str = Field(max_length=240)
+    aha_sentence: str = Field(min_length=1, max_length=600)
+    core_misconception: str = Field(max_length=600)
+    running_example: str = Field(min_length=1, max_length=600)
+    analogy_map: str = Field(max_length=600)
 
 
 class Heading(Contract):
@@ -77,10 +77,11 @@ class Heading(Contract):
 class Scene(Contract):
     id: str = Field(pattern=r"^s[0-9]{2}$")
     title: str = Field(min_length=1, max_length=75)
-    micro_idea: str = Field(min_length=3, max_length=400)
-    opens_on: str = Field(max_length=300)
-    handoff_question: str = Field(max_length=160)
-    visual_topology: str = Field(min_length=3, max_length=300)
+    micro_idea: str = Field(min_length=3, max_length=600)
+    opens_on: str = Field(max_length=600)
+    handoff_question: str = Field(max_length=600)
+    # Connected diagrams can require several sentences. Keep the complete layout.
+    visual_topology: str = Field(min_length=3, max_length=1200)
     story_role: Role
     target_words: int = Field(ge=10, le=600)
     claims_risk: Literal["low", "high"]
@@ -89,7 +90,7 @@ class Scene(Contract):
 class LessonPlan(Contract):
     title: str = Field(min_length=1, max_length=100)
     lesson_arc: Arc
-    hook_object: str = Field(min_length=3, max_length=300)
+    hook_object: str = Field(min_length=3, max_length=600)
     visual_conventions: list[Annotated[str, StringConstraints(min_length=5, max_length=800)]] = (
         Field(min_length=1, max_length=10)
     )

@@ -26,6 +26,7 @@ export function applyDetail(jobs: VideoJob[], job: VideoJob): VideoJob[] {
     if (previous.published_seconds > job.published_seconds) return jobs;
     if (
       previous.status === job.status &&
+      previous.assets_ready === job.assets_ready &&
       previous.published_seconds === job.published_seconds
     )
       return jobs;
@@ -64,6 +65,7 @@ export interface FirstBatch {
   seconds: number;
   attempt: number;
   retained: boolean;
+  latest?: { seconds: number; time: number };
 }
 
 export function observePublication(
@@ -84,6 +86,11 @@ export function observePublication(
   }
   if (first.retained && seconds > first.seconds) {
     return { attempt, seconds, time: now, retained: false };
+  }
+  // Record when Studio actually observed new segments. A later HLS playlist
+  // refresh must not be mistaken for slower encoding.
+  if (attempt === 1 && seconds > (first.latest?.seconds ?? first.seconds)) {
+    return { ...first, latest: { seconds, time: now } };
   }
   return first;
 }
@@ -106,7 +113,7 @@ export function openingBuffered(
 
   // A growing EVENT's video.duration is only its current prefix. Forecast
   // remaining work from measured narration and observed publication speed.
-  // Reserve ten seconds for playlist refresh and variable scene setup costs.
+  // Retain a larger reserve for uncertain or slow generation.
   const tolerance = 0.05;
   const gained = job.published_seconds - first.seconds;
   // Measure two distinct publication points on this worker before letting
@@ -119,7 +126,21 @@ export function openingBuffered(
     (job.total_seconds ?? 0) - job.published_seconds,
   );
   const reserve = Math.max(0, cost - 1) * remaining;
-  const lead = Math.min(10 + reserve, job.total_seconds ?? Infinity);
+  // Two real three-second fragments cover a playlist refresh plus one
+  // additional fragment only when all paid inputs are durable and the
+  // current encoder is measurably ahead of playback. Hold longer if stale.
+  const latest = first.latest;
+  const fast =
+    !nativeHls &&
+    job.assets_ready &&
+    job.attempt === 1 &&
+    latest &&
+    latest.seconds === job.published_seconds &&
+    latest.time > first.time &&
+    now - latest.time <= 3000 &&
+    gained >= 3 &&
+    (latest.time - first.time) / 1000 <= gained * 0.9;
+  const lead = Math.min(fast ? 6 : 10 + reserve, job.total_seconds ?? Infinity);
   if (job.published_seconds + tolerance < lead) return false;
   for (let i = 0; i < video.buffered.length; i++) {
     if (

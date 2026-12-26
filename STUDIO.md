@@ -48,7 +48,7 @@ For UI development run `npm run dev` and visit the loopback address printed by V
 - Automatic playback starts on the submitting tab once the measured buffer is sufficient. If the browser restricts sound, use the player prompt. Returning to an existing chat leaves playback under your control.
 - The gallery displays the first board of each finished lesson. For older videos without posters it loads a frame from the saved movie when the card enters the viewport. Hover for a silent preview, open a card to watch, or download the MP4 in its chat.
 - Deleting a chat revokes media access and schedules removal of its stored files. The server retains a cancellation record to prevent duplicate paid submissions. Worker-local receipts and working files in `runs/` have a separate lifecycle. A request already accepted by a provider may still cost money.
-- **Check submission** repeats the original idempotency key after a lost response. A failed render with reusable inputs can be resumed. Completed boards, timing and audio are checkpointed in Convex before rendering so an interrupted encode can also resume on a replacement worker. A failed provider operation requires checking the receipts before requesting more paid work.
+- **Check submission** repeats the original idempotency key after a lost response. A failed render with reusable inputs can be resumed. The first scene can stream before later illustrations are finished. After all inputs are saved in Convex, a replacement worker can resume an interrupted encode. A preview alone cannot qualify a generation for resume. A failed provider operation requires checking the receipts before requesting more paid work.
 
 ## Recover an interrupted lesson
 
@@ -74,3 +74,11 @@ The Chrome check starts a temporary local gateway and a test worker. Installed C
 To retest previously recorded live topics without spending, use `npm run test:chrome -- --saved`. This requires both lessons in the linked library and disables new generation on the gateway and worker.
 
 For an explicitly funded test, `npm run test:chrome -- --live` checks two specific topics through the real worker. It opens matching completed lessons, resumes eligible failed renders and submits only missing topics. This uses the primary CLI library and assumes its default settings. Each invocation can incur new charges. The private report and screenshots are saved under `outputs/studio-live/`. The report labels fresh submissions, saved playback and resumed renders separately. Each timer starts at the corresponding click. The playing event and audio decode counters measure browser behavior. They cannot verify speaker volume or instructional quality.
+
+To benchmark new generations even when the same topics are already in the library, run a **paid** check on an isolated queue with the primary account set to high image quality and normal pace.
+
+~~~powershell
+npm run test:chrome -- --fresh --seconds 30 --topic "Why the sky is blue" --topic "How does a fixed pulley lift a bucket?"
+~~~
+
+The runner creates one new job per topic in sequence and stops at the first test error. It uses installed Chrome in headless mode with audio enabled. It saves a timestamped private report and screenshots in the ignored outputs/studio-fresh/ directory. The click starts the clock. The report distinguishes the first poll observing publication, the first TS response, playback, completion observed by Studio and playback end. A successful run can miss the 30-second goal. Check under30s, waitsMs, resets, dropped frames and runningObservedAfterPlay for every lesson. Never use a saved playback or a resume to estimate fresh startup.

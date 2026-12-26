@@ -5,15 +5,24 @@ import { chromium } from "playwright";
 import { observeMedia } from "./media-events.mjs";
 
 const savedOnly = process.env.CHECK_MODE === "saved";
-const live = savedOnly || process.env.CHECK_MODE === "live";
+const fresh = process.env.CHECK_MODE === "fresh";
+const live = savedOnly || fresh || process.env.CHECK_MODE === "live";
 const base = process.env.CHECK_ORIGIN;
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
-const mode = live ? "live" : "offline";
-const topics = live
-  ? ["Why the sky is blue", "How does a fixed pulley lift a bucket?"]
-  : ["What is one quarter?", "How do I find the area of a rectangle?"];
-const dir = "outputs/studio-" + mode;
+const mode = fresh ? "fresh" : live ? "live" : "offline";
+const seconds = fresh ? Number(process.env.CHECK_SECONDS) : 30;
+const topics = fresh
+  ? JSON.parse(process.env.CHECK_TOPICS)
+  : live
+    ? ["Why the sky is blue", "How does a fixed pulley lift a bucket?"]
+    : ["What is one quarter?", "How do I find the area of a rectangle?"];
+assert.ok(Array.isArray(topics) && topics.length && seconds > 0);
+const dir =
+  "outputs/studio-" +
+  mode +
+  (fresh ? "/" + new Date().toISOString().replaceAll(":", "-") : "");
 await mkdir(dir, { recursive: true });
+if (fresh) console.log("Private benchmark report: " + dir + "/report.json");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
@@ -30,6 +39,7 @@ const screenshot = (name) =>
   page.screenshot({ animations: "disabled", path: dir + "/" + name + ".png" });
 const report = {
   mode,
+  targetSeconds: seconds,
   browser: browser.version(),
   lessons: [],
   errors: [],
@@ -62,6 +72,14 @@ async function setup() {
   await page.goto(base);
   step = "login";
   await signIn("Student");
+  if (fresh) {
+    // A linked account can have non-default settings. Check before spending any credits.
+    const settings = await page.request.get(base + "/v1/settings");
+    assert.equal(settings.status(), 200);
+    const { quality, pace } = await settings.json();
+    assert.equal(quality, "high");
+    assert.equal(pace, "normal");
+  }
   await screenshot("home");
   await button("Collapse sidebar").click();
   await page.locator('button[title="Expand sidebar"]').click();
@@ -93,16 +111,43 @@ async function setup() {
     await page.getByText("Pruna · Standard").waitFor();
   }
 }
+async function waitForPlayback(phase, timeout) {
+  const outcome = await page.waitForFunction(
+    (phase) => {
+      const stats = window.chalkBenchmark;
+      const hasButton = (label) =>
+        [...document.querySelectorAll("button")].some(
+          (el) => el.textContent.trim() === label,
+        );
+      if (
+        stats.error ||
+        hasButton("Retry playback") ||
+        [...document.querySelectorAll('[role="alert"]')].some((el) =>
+          el.textContent.includes("Generation stopped"),
+        )
+      )
+        return "failed";
+      if (phase === "start")
+        return (stats.playing || hasButton("Play with sound")) && "ok";
+      if (phase === "progress") return stats.position >= 4 && "ok";
+      return stats.ended && "ok";
+    },
+    phase,
+    { timeout },
+  );
+  assert.equal(await outcome.jsonValue(), "ok");
+}
 async function lesson(index) {
   step = "compose-" + index;
-  const list = page.waitForResponse((r) => r.url() === base + "/v1/jobs");
   await page.reload();
   await page.locator("textarea").waitFor();
-  const listed = await list;
+  // A refresh from the previous page can still be in flight. A dedicated
+  // snapshot after reload cannot lose its body during navigation.
+  const listed = await page.request.get(base + "/v1/jobs");
   assert.equal(listed.status(), 200);
   let batch = await listed.json();
   let saved;
-  if (live) {
+  if (live && !fresh) {
     for (;;) {
       saved = batch.items.find((row) => row.details?.topic === topics[index]);
       if (saved || !batch.cursor) break;
@@ -116,112 +161,181 @@ async function lesson(index) {
   }
   const replay = saved?.status === "complete";
   const recovery = !!saved && !replay;
-  const existing = page
-    .locator('button[title="' + topics[index] + '"][aria-label*="Status:"]')
-    .first();
-  await page.getByLabel("Target length").selectOption("30");
+  const existing = saved
+    ? page
+        .locator('button[title="' + topics[index] + '"][aria-label*="Status:"]')
+        .first()
+    : null;
+  await page.getByLabel("Target length").selectOption(String(seconds));
   if (recovery) {
     assert.ok(saved.canResume);
     await existing.click();
     await button("Resume").waitFor();
   } else if (!replay) {
-    if (live && index === 0) await button("Why the sky is blue").click();
+    if (live && !fresh && index === 0)
+      await button("Why the sky is blue").click();
     else await page.locator("textarea").fill(topics[index]);
   }
   const run = { mode: replay ? "saved" : recovery ? "resumed" : "fresh" };
   report.lessons.push(run);
-  let id;
-  let start;
+  let id = saved?.id;
+  const times = {};
+  let lastRunning = 0;
+  let lastRevision = -1;
   const observe = async (r) => {
     const path = new URL(r.url()).pathname;
-    if (!r.ok()) return;
-    const elapsed = Date.now() - start;
-    if (path.endsWith(".m3u8")) run.playlistMs ??= elapsed;
-    if (path.endsWith(".ts")) run.firstSegmentMs ??= elapsed;
-    if (/^\/v1\/jobs\/[\w-]+$/.test(path) && r.request().method() === "GET") {
-      const row = await r.json().catch(() => null);
-      if (!row) return;
-      if (row.status === "complete") run.completeMs ??= elapsed;
-      if (row.status === "failed") run.failure = row.error;
-      if (row.totalSeconds) run.seconds = row.totalSeconds;
-      run.segments = row.segments.length;
+    const now = Date.now();
+    if (!r.ok() || !id || r.request().method() !== "GET") return;
+    const job = "/v1/jobs/" + id;
+    if (path === job + "/index.m3u8") times.playlist ??= now;
+    if (path.startsWith(job + "/segments/") && path.endsWith(".ts"))
+      times.firstSegment ??= now;
+    // Both the detail poll and the less frequent library refresh can update the player.
+    if (path !== job && path !== "/v1/jobs") return;
+    const data = await r.json().catch(() => null);
+    const row =
+      path === job ? data : data?.items.find((item) => item.id === id);
+    if (!row || row.updatedAt < lastRevision) return;
+    lastRevision = row.updatedAt;
+    run.status = row.status;
+    run.attempt = row.attempt;
+    if (row.status === "running") {
+      times.running ??= now;
+      lastRunning = Math.max(lastRunning, r.request().timing().startTime);
     }
+    if (row.status === "complete") times.complete ??= now;
+    if (row.status === "failed") {
+      times.failed ??= now;
+      run.failure = row.error;
+      run.canResume = row.canResume;
+    }
+    if (row.totalSeconds) run.seconds = row.totalSeconds;
+    run.segments = row.segments.length;
+    if (run.segments) times.firstSegmentPublished ??= now;
+  };
+  // Capture the actual click, excluding Playwright's actionability checks.
+  await page.evaluate(() => {
+    document.addEventListener(
+      "click",
+      () => {
+        window.chalkStart = Date.now();
+      },
+      { capture: true, once: true },
+    );
+  });
+  const snapshot = async () => {
+    const sample = await page.evaluate(() => ({
+      ...window.chalkBenchmark,
+      start: window.chalkStart,
+      now: Date.now(),
+    }));
+    const { start, now, playing, ended, audioSeen, waitingSince, ...stats } =
+      sample;
+    if (!start) return;
+    if (playing) {
+      times.playing = playing;
+      // Completion observed later is insufficient. Require a new running poll after playback.
+      run.runningObservedAfterPlay = lastRunning > playing;
+    }
+    if (ended) times.ended = ended;
+    if (audioSeen) times.firstAudioDecoded = audioSeen;
+    run.elapsedMs = now - start;
+    for (const [name, at] of Object.entries(times))
+      run[name + "Ms"] = at - start;
+    Object.assign(run, stats);
+    run.openWaitMs = waitingSince ? now - waitingSince : 0;
+    run.stallsOver250ms = [...stats.waitsMs, run.openWaitMs].filter(
+      (ms) => ms > 250,
+    ).length;
+    if (!replay)
+      run.under30s = !!(
+        playing &&
+        !run.manual &&
+        !run.muted &&
+        run.audioDecoded &&
+        run.firstSegmentMs <= run.playingMs &&
+        run.playingMs < 30000
+      );
+    await write();
   };
   page.on("response", observe);
-  step = "submit-" + index;
-  if (replay) {
-    start = Date.now();
-    await existing.click();
-    await page.locator("video").evaluate((v) => v.play());
-    id = saved.id;
-    run.seconds = saved.totalSeconds;
-    run.segments = saved.segments.length;
-  } else {
-    const submit = page.waitForResponse((r) =>
-      recovery
-        ? r.url().endsWith("/resume")
-        : r.url() === base + "/v1/jobs/generate",
-    );
-    start = Date.now();
-    await button(recovery ? "Resume" : "Generate video").click();
-    const accepted = await submit;
-    run.acceptedMs = Date.now() - start;
-    assert.equal(accepted.status(), 202);
-    if (!recovery) {
-      const body = accepted.request().postDataJSON();
-      assert.equal(body.seconds, 30);
-      assert.equal(body.topic, topics[index]);
-      assert.equal(body.quality, live ? "high" : "medium");
-      assert.equal(body.pace, live ? "normal" : "slow");
+  try {
+    step = "submit-" + index;
+    if (replay) {
+      await existing.click();
+      await page.locator("video").evaluate((v) => v.play());
+      run.seconds = saved.totalSeconds;
+      run.segments = saved.segments.length;
+    } else {
+      const [accepted] = await Promise.all([
+        page.waitForResponse((r) => {
+          if (
+            r.url() !==
+            base +
+              (recovery ? "/v1/jobs/" + id + "/resume" : "/v1/jobs/generate")
+          )
+            return false;
+          times.accepted = Date.now();
+          return true;
+        }),
+        button(recovery ? "Resume" : "Generate video").click(),
+      ]);
+      run.submissionStatus = accepted.status();
+      assert.equal(run.submissionStatus, 202);
+      const submission = await accepted.json();
+      id = submission.id;
+      assert.match(id, /^[a-zA-Z0-9_-]+$/);
+      if (fresh) {
+        run.jobId = id;
+        assert.equal(submission.status, "queued");
+        assert.ok(
+          !batch.items.some((row) => row.id === id),
+          "Unexpected job reuse",
+        );
+      }
+      if (!recovery) {
+        const body = accepted.request().postDataJSON();
+        assert.equal(body.seconds, seconds);
+        assert.equal(body.topic, topics[index]);
+        assert.equal(body.quality, live ? "high" : "medium");
+        assert.equal(body.pace, live ? "normal" : "slow");
+        run.quality = body.quality;
+        run.pace = body.pace;
+      }
+      await snapshot();
+      await page
+        .getByLabel("Video progress")
+        .or(page.getByRole("alert"))
+        .first()
+        .waitFor();
+      await screenshot("generating-" + index);
     }
-    id = (await accepted.json()).id;
-    assert.match(id, /^[a-zA-Z0-9_-]+$/);
-    await page.getByLabel("Video progress").waitFor();
-    await screenshot("generating-" + index);
+    step = "play-" + index;
+    await waitForPlayback("start", 300000);
+    if (await button("Play with sound").isVisible()) {
+      run.manual = true;
+      await button("Play with sound").click();
+    }
+    await snapshot();
+    await waitForPlayback("progress", 30000);
+    await screenshot("playing-" + index);
+    await waitForPlayback("end", Math.max(100000, seconds * 2000 + 30000));
+    await page.getByRole("link", { name: "Download MP4" }).waitFor();
+    await screenshot("finished-" + index);
+  } finally {
+    page.off("response", observe);
+    await snapshot().catch(() => {});
   }
-  step = "play-" + index;
-  await page.waitForFunction(
-    () =>
-      window.chalkBenchmark.playing ||
-      document.body.innerText.includes("Generation stopped") ||
-      document.body.innerText.includes("Retry playback") ||
-      document.body.innerText.includes("Play with sound"),
-    undefined,
-    { timeout: 300000 },
-  );
-  await write();
-  if (await button("Play with sound").isVisible()) {
-    run.manual = true;
-    await button("Play with sound").click();
-  }
-  assert.equal(await page.getByText("Generation stopped").count(), 0);
-  assert.equal(await button("Retry playback").count(), 0);
-  await page.waitForFunction(
-    () => document.querySelector("video")?.currentTime >= 4,
-    undefined,
-    { timeout: 30000 },
-  );
-  await screenshot("playing-" + index);
-  await page.waitForFunction(() => window.chalkBenchmark.ended, undefined, {
-    timeout: 100000,
-  });
-  await page.getByRole("link", { name: "Download MP4" }).waitFor();
-  await screenshot("finished-" + index);
-  const stats = await page.evaluate(() => window.chalkBenchmark);
-  run.playingMs = stats.playing - start;
-  run.endedMs = stats.ended - start;
-  delete stats.playing;
-  delete stats.ended;
-  Object.assign(run, stats);
-  page.off("response", observe);
-  await write();
-  console.log(JSON.stringify(run));
+  console.log(JSON.stringify({ ...run, jobId: undefined }));
   assert.equal(run.maxPlayers, 1);
   assert.equal(run.audioDecoded, true);
   assert.equal(run.muted, false);
   assert.equal(run.resets, 0);
+  assert.ok(run.startSeconds < 0.5 && run.endedMs > run.playingMs);
+  assert.ok(run.frames > 0 && !run.error);
   assert.ok(
-    run.frames > 0 && (replay || (run.firstSegmentMs && run.completeMs)),
+    replay ||
+      (run.playlistMs && run.firstSegmentMs <= run.playingMs && run.completeMs),
   );
   assert.ok(Math.abs(run.position - run.seconds) < 0.1);
   step = "download-" + index;
@@ -237,6 +351,7 @@ async function lesson(index) {
   assert.equal(range.status(), 206);
   assert.ok(file.subarray(0, 512).equals(await range.body()));
   run.downloadBytes = file.length;
+  await write();
   return { id, url };
 }
 async function gallery(items) {
@@ -339,8 +454,8 @@ async function gallery(items) {
 try {
   await setup();
   const items = [];
-  for (let i = 0; i < 2; i++) items.push(await lesson(i));
-  await gallery(items);
+  for (let i = 0; i < topics.length; i++) items.push(await lesson(i));
+  if (!fresh) await gallery(items);
   assert.deepEqual(report.errors, []);
   report.passed = true;
 } catch (e) {

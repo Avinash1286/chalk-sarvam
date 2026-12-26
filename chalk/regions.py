@@ -20,7 +20,7 @@ class Board:
 
 def _move_heading(rgb, title):
     """Translate only the actual glyphs, preserving the source board on disk."""
-    dark = title & (rgb.max(axis=2) < 160)
+    dark = title & cv2.inRange(rgb, (0, 0, 0), (159, 159, 159)).astype(bool)
     cols = np.flatnonzero(dark.any(axis=0))
     if not len(cols):
         return 0
@@ -30,11 +30,13 @@ def _move_heading(rgb, title):
     y, x = np.nonzero(title)
     dest = x + dx
     if dest.min() < 0 or dest.max() >= rgb.shape[1]:
-        raise RunError("Centered title would clip the painted edge.")
+        return 0
     # Descenders can brush the first row of an illustration. Keep the measured
     # horizontal center and try the nearest clear baseline in the header band.
     # With no clear space, leave the lettering in place. Never overwrite artwork.
-    occupied = (rgb.min(axis=2) < 235) & ~title
+    # Keep pale shapes as obstacles. Isolated near-white paper noise and
+    # compression specks (within seven levels of white) are not artwork.
+    occupied = (cv2.inRange(rgb, (248, 248, 248), (255, 255, 255)) == 0) & ~title
     top, bottom = int(y.min()), int(y.max())
     for distance in range(1 + min(rgb.shape[0] // 20, (bottom - top + 1) // 3)):
         for dy in (0,) if not distance else (-distance, distance):
@@ -48,7 +50,7 @@ def _move_heading(rgb, title):
             title[y + dy, dest] = True
             rgb[y + dy, dest] = letters
             return dx
-    raise RunError("Centered title would cover a drawing.")
+    return 0
 
 
 def _islands(mask):
@@ -60,14 +62,14 @@ def _islands(mask):
         yield x, y, ids[y : y + h, x : x + w] == i
 
 
-def _bridges(mask):
+def _bridges(mask, *, vertical=False):
     """Cut a long narrow horizontal stroke where it joins a much wider shape."""
     h, w = mask.shape
     if w < 1.25 * h or h < 60:
         return []
     depth = h - mask.argmax(axis=0) - mask[::-1].argmax(axis=0)
     depth[~mask.any(axis=0)] = 0
-    slender = (depth > 0) & (depth < h * 0.20)
+    slender = (depth > 0) & (depth < h * (0.10 if vertical else 0.20))
     cuts = []
     for left, right in np.flatnonzero(np.diff(np.r_[False, slender, False])).reshape(-1, 2):
         if right - left < max(48, w * 0.18) or np.median(depth[left:right]) < 3:
@@ -76,7 +78,9 @@ def _bridges(mask):
             cuts.append(int(left))
         if right < w * 0.93 and max(depth[right:]) > h * 0.24:
             cuts.append(int(right))
-    return cuts
+    # A vertical connector belongs to the structure above it. Give the
+    # attached object a new cue without creating a free-floating line.
+    return cuts[-1:] if vertical else cuts
 
 
 def _insets(rgb, mask):
@@ -125,11 +129,18 @@ def _graphics(rgb, ink):
             if part.sum() >= 80:
                 component[part] = False
                 yield x, y, part
+        # The same thin bridge can run down the board (a tether, wire
+        # or stem). Partition in native coordinates, never rotate the ink.
+        vertical = h > w
         left = 0
-        for right in [*_bridges(component), w]:
-            part = component[:, left:right]
+        axis = component.T if vertical else component
+        for right in [*_bridges(axis, vertical=vertical), axis.shape[1]]:
+            part = axis[:, left:right]
             if part.sum() >= 24:
-                yield x + left, y, part
+                if vertical:
+                    yield x, y + left, part.T
+                else:
+                    yield x + left, y, part
             left = right
 
 
@@ -182,7 +193,7 @@ def measure(image: Image.Image, track: dict) -> Board:
             )
         )
     # Neutral edge noise and anti-aliasing are not independent teaching objects.
-    ink = (rgb.min(axis=2) < 230) & (owner == 0)
+    ink = (cv2.inRange(rgb, (230, 230, 230), (255, 255, 255)) == 0) & (owner == 0)
     for j, (x, y, mask) in enumerate(_graphics(rgb, ink)):
         h, w = mask.shape
         owner[y : y + h, x : x + w][mask] = len(parts) + 1

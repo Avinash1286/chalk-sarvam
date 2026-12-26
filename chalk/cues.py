@@ -2,9 +2,8 @@
 
 from collections import defaultdict
 
-import numpy as np
-
 from .encode import FPS, SAMPLE_RATE
+from .grounding import nearby
 from .regions import Board
 from .run import RunError
 
@@ -12,18 +11,6 @@ from .run import RunError
 def frame(sample: int) -> int:
     """First frame whose presentation timestamp is at or after a sample."""
     return (sample * FPS + SAMPLE_RATE - 1) // SAMPLE_RATE
-
-
-def _nearby(text, graphics):
-    left, t, r, b = text["box"]
-
-    def distance(g):
-        x, y, u, v = g["box"]
-        dx, dy = max(x - r, left - u, 0), max(y - b, t - v, 0)
-        centers = np.hypot(x + u - left - r, y + v - t - b) * 0.5
-        return np.hypot(dx, dy) + 0.35 * centers - 50 * int(dx == 0 or dy == 0)
-
-    return min(graphics, key=distance)["id"]
 
 
 def _at_word(track, cue, word):
@@ -62,7 +49,7 @@ def schedule(board: Board, track: dict, start: int, assignment: dict, anchors: d
         if p["kind"] == "text":
             when = p["start_sample"]
             if when is None:
-                when = cues[assignment[_nearby(p, graphics)]]["start_sample"]
+                when = cues[assignment[nearby(p, graphics)]]["start_sample"]
             rid = p["id"]
             begin = local(when)
             events.append(dict(region_id=rid, action="show", start_frame=begin, end_frame=begin))

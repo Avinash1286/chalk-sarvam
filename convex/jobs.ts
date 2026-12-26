@@ -75,7 +75,7 @@ export const restore = internalMutation({
       job.status !== "failed" ||
       (job.error !== "generation_failed" && job.error !== "storage_failed") ||
       job.checkpoint ||
-      job.totalSeconds !== undefined ||
+      (job.title !== undefined && job.title !== title) ||
       (await findFile(ctx, job._id, SOURCE))?.sha256 !== sourceSha256 ||
       (await findFile(ctx, job._id, CHECKPOINT))
     )
@@ -90,7 +90,7 @@ function canResume(job: Doc<"jobs">) {
   return (
     job.status === "failed" &&
     job.error !== "source_invalid" &&
-    (job.kind === "render" || !!job.checkpoint || job.totalSeconds !== undefined)
+    (job.kind === "render" || !!job.checkpoint)
   );
 }
 
@@ -163,6 +163,7 @@ function summary(job: Doc<"jobs">) {
     title: job.title ?? null,
     hasPoster: job.hasPoster ?? false,
     canResume: canResume(job),
+    assetsReady: job.kind === "render" || !!job.checkpoint,
     sceneEnds: job.sceneEnds ?? [],
     segments: job.segments,
     totalSeconds: job.totalSeconds ?? null,
@@ -387,6 +388,7 @@ export const finish = internalMutation({
     const job = await active(ctx, args);
     if (
       !job.segments.length ||
+      (job.kind === "generate" && !job.checkpoint) ||
       job.totalSeconds === undefined ||
       Math.abs(duration(job) - job.totalSeconds) > EPSILON
     )

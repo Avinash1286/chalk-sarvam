@@ -60,6 +60,13 @@ def _scheduled_components(animator: Animator, mask: np.ndarray, threshold: int) 
     ) or animator.build_connected_components(mask, min_area=1)
 
 
+def _bounds(component: dict) -> tuple[slice, slice]:
+    return (
+        slice(component["top"], component["bottom"] + 1),
+        slice(component["left"], component["right"] + 1),
+    )
+
+
 def _trace_component_two_phase(
     animator: Animator,
     component: dict,
@@ -77,10 +84,7 @@ def _trace_component_two_phase(
     strokes and unoutlined shapes fall back cleanly to standard Animator tracing.
     """
     comp_mask = component["mask"]
-    sl = (
-        slice(component["top"], component["bottom"] + 1),
-        slice(component["left"], component["right"] + 1),
-    )
+    sl = _bounds(component)
     cm = comp_mask[sl]
     total_pixels = int(cm.sum())
     if total_pixels < 96 or duration <= 1e-6:
@@ -130,8 +134,9 @@ def _trace_component_two_phase(
         main_ink, outline_dur, start=component_start
     ):
         traced = animator.trace_component(part, p_start, p_dur)
-        pm = part["mask"]
-        crop_timing[pm] = np.clip(traced[pm], component_start, fill_start)
+        area = _bounds(part)
+        pm = part["mask"][area]
+        crop_timing[area][pm] = np.clip(traced[area][pm], component_start, fill_start)
     assigned_ink = ink_crop & np.isfinite(crop_timing)
     missing_ink = ink_crop & ~assigned_ink
     if missing_ink.any():
@@ -154,7 +159,8 @@ def _trace_component_two_phase(
     for sub, p_start, p_dur in animator.schedule_components_fitted(
         main_fills, fill_dur, start=fill_start
     ):
-        sm = sub["mask"]
+        area = _bounds(sub)
+        sm = sub["mask"][area]
         sw = max(sub["right"] - sub["left"] + 1, 1)
         sh = max(sub["bottom"] - sub["top"] + 1, 1)
         aspect = max(sw, sh) / max(min(sw, sh), 1)
@@ -167,12 +173,14 @@ def _trace_component_two_phase(
         )
         if is_thin_colored_stroke or animator.is_marker_stroke(sub):
             stroke_sub = dict(sub, is_fill=False)
-            traced = animator.trace_stroke(stroke_sub, p_start, p_dur)
+            traced = animator.trace_stroke(stroke_sub, p_start, p_dur)[area]
         elif sub["area"] >= 18000:
-            traced = animator.mixed_fill_timing(sub, sm, p_start, p_dur)
+            # Brush seeds depend on absolute positions. Only legacy sweeps
+            # use relative coordinates and can run on the tight crop.
+            traced = animator.mixed_fill_timing(sub, sub["mask"], p_start, p_dur)[area]
         else:
             traced = animator.fill_legacy_sweep_timing(sm, p_start, p_dur)
-        crop_timing[sm] = np.clip(traced[sm], fill_start, comp_end)
+        crop_timing[area][sm] = np.clip(traced[sm], fill_start, comp_end)
 
     # Snap any tiny <20px antialias slivers inside fill_crop to their nearest fill pixel.
     assigned_fill = fill_crop & np.isfinite(crop_timing)
@@ -280,8 +288,9 @@ def _trace_progress(
             duration,
             order_ltr=order_ltr,
         )
-        component_mask = component["mask"]
-        progress[component_mask] = traced[component_mask]
+        area = _bounds(component)
+        component_mask = component["mask"][area]
+        progress[area][component_mask] = traced[area][component_mask]
     # Snap any tiny <16px antialias specks to their nearest scheduled ink pixel
     # so invisible edge specks never steal start/end timeline budget.
     assigned = local & np.isfinite(progress)

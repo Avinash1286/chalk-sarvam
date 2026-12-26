@@ -137,7 +137,48 @@ def word_anchors(parts, assignment, track, palette):
     return anchors
 
 
-def local_assignment(parts, director, palette, size):
+def nearby(text, graphics):
+    left, t, r, b = text["box"]
+
+    def distance(g):
+        x, y, u, v = g["box"]
+        dx, dy = max(x - r, left - u, 0), max(y - b, t - v, 0)
+        centers = np.hypot(x + u - left - r, y + v - t - b) * 0.5
+        return np.hypot(dx, dy) + 0.35 * centers - 50 * int(dx == 0 or dy == 0)
+
+    return min(graphics, key=distance)["id"]
+
+
+def _label_targets(labels, parts, beats, width):
+    # Only anchor a nearby, unambiguous object when the label's actual
+    # spoken name is present. A generic caption may describe a whole board.
+    def close(label, part):
+        x, y, r, b = label["box"]
+        a, c, u, v = part["box"]
+        # Require separation on one axis and overlap on the other.
+        gap_x, gap_y = max(a - r, x - u), max(c - b, y - v)
+        return min(gap_x, gap_y) <= 0 <= max(gap_x, gap_y) <= width * 0.08
+
+    targets = defaultdict(set)
+    for label in labels:
+        if label.get("title") or label["kind"] != "text" or label["start_sample"] is None:
+            continue
+        name = label["text"].casefold()
+        spoken = [
+            i
+            for i, beat in enumerate(beats)
+            if any(name == entry["text"].casefold() for entry in beat.get("labels", []))
+            and re.search(r"\b" + re.escape(name) + r"\b", beat["phrase"], re.I)
+        ]
+        if len(spoken) != 1:
+            continue
+        neighbors = [p for p in parts if close(label, p)]
+        if neighbors:
+            targets[nearby(label, neighbors)].add(spoken[0])
+    return {k: next(iter(v)) for k, v in targets.items() if len(v) == 1}
+
+
+def local_assignment(parts, director, palette, size, labels=()):
     """Match color, shape, placement and spoken nouns. Prefer a distinct anchor per beat."""
     width, height = size
     beats = director["beats"]
@@ -145,6 +186,13 @@ def local_assignment(parts, director, palette, size):
     groups = _groups(parts, hosts, width, height)
     if not groups or not beats:
         raise RunError("Each scene needs at least one drawing and one spoken phrase.")
+    targets = _label_targets(labels, parts, beats, width)
+    # A centered diagram may occupy just the middle third of the canvas.
+    # Resolve "left" and "right" within the illustration's actual span.
+    boxes = [p["box"] for p in parts if p["box"][2] - p["box"][0] < width * 0.98]
+    left = min((x for x, *_ in boxes), default=0)
+    right = max((r for _, _, r, _ in boxes), default=width)
+    compact = width * 0.2 <= right - left < width * 0.7 and left < width / 2 < right
     scores = np.zeros((len(groups), len(beats)))
     for i, group in enumerate(groups):
         part = max(group, key=lambda p: p["pixels"])
@@ -152,6 +200,9 @@ def local_assignment(parts, director, palette, size):
         shape = _shape(part, width, height)
         x, y, r, b = part["box"]
         norms = ((x + r) / (2 * width), (y + b) / (2 * height))
+        horizontal = norms[0]
+        if compact and left <= x < r <= right:
+            horizontal = ((x + r) / 2 - left) / (right - left)
         aliases = _aliases(colors, palette)
         introduced = set()
         for j, beat in enumerate(beats):
@@ -164,7 +215,9 @@ def local_assignment(parts, director, palette, size):
                 score -= 1.2  # A recap should rarely own the first sight of an object.
             introduced.update(terms)
             if position is not None:
-                score += 1.6 - 4 * abs(norms[0] - position)
+                score += 1.6 - 4 * abs(horizontal - position)
+            if targets.get(part["id"]) == j and len(group) == 1:
+                score += 3.5
             conflicting = drawing & {
                 "red",
                 "blue",
@@ -189,6 +242,14 @@ def local_assignment(parts, director, palette, size):
                 score += 1.5 * bool(drawing & {"large", "broad", "whole", "big", "main"})
                 if part["pixels"] > width * height * 0.05:
                     score += 2.0 * (j == 0)
+            if "arrow" in drawing and shape in {"round", "body"}:
+                # Separate a small directional mark from the much wider object
+                # immediately above or below it, even on a compact diagram.
+                thin = (
+                    min(r - x, b - y) < max(r - x, b - y) * 0.65
+                    and max(r - x, b - y) < width * 0.25
+                )
+                score += 1.3 if thin else -1.0
             if "line" in drawing and shape != "line":
                 score -= 1.2
             if "arrow" in drawing and shape == "line" and colors & drawing:
@@ -229,10 +290,15 @@ def local_assignment(parts, director, palette, size):
             if not peers:
                 mapped[child] = mapped[base]
     # Edge fragments of the same saturated object stay together.
+    # A separate arrow next to an outline is not a fragment of that outline.
     for part in parts:
         if part["pixels"] > 4000:
             continue
         x, y, r, b = part["box"]
+        if min(r - x, b - y) < max(r - x, b - y) * 0.65 and "arrow" in _tokens(
+            beats[mapped[part["id"]]]["drawing"]
+        ):
+            continue
         for other in parts:
             if other["pixels"] <= part["pixels"] or other["pixels"] > 4000:
                 continue

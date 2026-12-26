@@ -55,6 +55,11 @@ symbols in place of real objects, watermarks or decorative panels.
 
 In visual_conventions, define what makes each recurring object recognizable,
 its essential parts, relative orientation, consistent colors and their meanings.
+Preserve each structure's connections across views. Track its endpoints and
+changes in position. Use arrows that contrast with the white board. Check the
+start, end and meaning of each arrow against the explanation. An arrow can
+only represent an action, path or relationship relevant to the subject.
+Specify any idealizations needed for the claim.
 Use the structure of a good textbook diagram without unnecessary detail. When
 a concept is abstract, show an operation or worked example the learner can
 follow, not a row of icons. Do not make metaphors look like physical mechanisms.
@@ -71,6 +76,10 @@ Match the exact scene count. Use the per-scene word guide in order. A hook
 should teach as well as engage. Use claims_risk high for claims needing
 special scrutiny, including exact quantities, exceptions or contested facts.
 Keep uncertainty explicit. Do not invent measurements, citations or results.
+Use different subject-specific titles, each naming the thing being explained.
+Write the roles only in story_role. Establish left and right sides for connected
+objects in visual_conventions. Keep these sides fixed between boards, even
+when an arrow changes. Leave out unrelated analogies and generic baselines.
 """
 
 
@@ -138,6 +147,47 @@ def visual_key(topic: str) -> dict[str, str]:
             "receptors": "dark green",
         }
     return {}
+
+
+def diagram_guidance(topic: str, *, spoken: bool = False) -> str:
+    """Share a physical reference frame across planning, speech and illustration."""
+    text = topic.casefold()
+    if re.search(r"\bfixed[- ]pulleys?\b", text) and not re.search(
+        r"\b(movable|compound|block and tackle|free[- ]body|friction|accelerat\w*)\b", text
+    ):
+        if spoken:
+            return (
+                "For an ideal fixed pulley the rope has the same tension on both sides. "
+                "Pull down to lift the load. At constant speed the effort equals the weight. "
+                "Explain why changing direction is useful even without a force advantage."
+            )
+        return (
+            "Use one ideal fixed pulley attached overhead. One continuous rope goes over "
+            "the wheel. Keep the hanging load on the LEFT and the hand gripping the free "
+            "end on the RIGHT on every board. Two opposing action arrows only. "
+            "LEFT beside the load, a blue UP arrow from the rope attachment towards the "
+            "wheel shows tension lifting the load. RIGHT beside the hand, an orange DOWN "
+            "arrow points towards the floor showing the hand pulling the rope. "
+            "Compare these two actions only. Omit gravity and weight vectors."
+        )
+    if re.search(
+        r"\b(rayleigh scattering|blue sky|sky (?:is |look[s]? |appear[s]? )?blue)\b", text
+    ):
+        if spoken:
+            return (
+                "White sunlight contains many colors. Air molecules scatter the shorter "
+                "blue wavelengths more strongly than the longer red ones. The scattered "
+                "blue light reaches your eyes even when you look away from the sun."
+            )
+        return (
+            "Explain daylight in a clear atmosphere. Air molecules scatter short blue "
+            "wavelengths more strongly than long red wavelengths. Both can scatter. "
+            "Every arrow represents light traveling in a straight line between interactions. "
+            "Use a local side view with the sun at upper left and air molecules above "
+            "an observer on the right. A scattered blue ray enters the observer's eye "
+            "from the sky away from the sun. This is why the sky looks blue."
+        )
+    return ""
 
 
 def subject_rules(topic: str) -> list[str]:

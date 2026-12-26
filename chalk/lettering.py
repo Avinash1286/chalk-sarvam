@@ -6,7 +6,9 @@ from threading import Lock
 
 import cv2
 import numpy as np
-from rapidocr_onnxruntime import RapidOCR
+from rapidocr_onnxruntime.ch_ppocr_rec import TextRecognizer
+from rapidocr_onnxruntime.main import DEFAULT_CFG_PATH
+from rapidocr_onnxruntime.utils import read_yaml, update_model_path
 
 from .animation import source_content
 
@@ -15,8 +17,11 @@ _model_lock = Lock()
 
 @cache
 def _reader():
-    # Regions are already upright, grouped and isolated. Only run the recognizer.
-    return RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1).text_rec
+    # Crops are upright and isolated. Skip loading the unused detection and
+    # rotation models while retaining the pinned package's recognition settings.
+    config = update_model_path(read_yaml(DEFAULT_CFG_PATH))["Rec"]
+    config.update(intra_op_num_threads=1, inter_op_num_threads=1)
+    return TextRecognizer(config)
 
 
 def _recognize(crops: list[np.ndarray]) -> list[tuple[str, float]]:
@@ -50,6 +55,7 @@ def _candidates(rgb: np.ndarray) -> tuple[np.ndarray, list[list[int]], np.ndarra
             i = parents[i]
         return i
 
+    dots = {}
     for k, (x, y, w, h, i) in enumerate(glyphs):
         for j in range(k + 1, len(glyphs)):
             u, v, _, b, other = glyphs[j]
@@ -59,9 +65,17 @@ def _candidates(rgb: np.ndarray) -> tuple[np.ndarray, list[list[int]], np.ndarra
             tall, short = max(h, b), min(h, b)
             overlap = min(y + h, v + b) - max(y, v)
             row = overlap >= short * 0.35 and gap <= tall * 0.85 and short >= tall * 0.34
-            dot = gap <= 0 and -overlap <= tall * 0.45 and short <= tall * 0.5
-            if row or dot:
+            if row:
                 parents[root(other)] = root(i)
+            elif gap <= 0 and -overlap <= tall * 0.45 and short <= tall * 0.5:
+                # Attach a dot to just one stem. Prefer the stem below (i/j)
+                # but keep punctuation dots beneath a question or exclamation mark.
+                mark, stem, above = (i, other, y < v) if h < b else (other, i, v < y)
+                candidate = (not above, -overlap, stem)
+                dots[mark] = min(candidate, dots.get(mark, candidate))
+
+    for mark, (_, _, stem) in dots.items():
+        parents[root(mark)] = root(stem)
 
     groups: dict[int, list[int]] = {}
     for i in parents:
@@ -105,6 +119,97 @@ def _match(text: str, expected: list[str]) -> str | None:
     return None
 
 
+def _separate_labels(
+    text: str, mask: np.ndarray, names: dict[str, str]
+) -> list[tuple[str, np.ndarray]] | None:
+    """Split a shared row only when the transcription and a painted gap agree."""
+    words = text.split()
+    for i in range(1, len(words)):
+        left = _normal(" ".join(words[:i]))
+        right = _normal(" ".join(words[i:]))
+        if left not in names or right not in names:
+            continue
+        cols = np.flatnonzero(mask.any(axis=0))
+        if cols.size < 2:
+            break
+        gaps = np.diff(cols) - 1
+        index = gaps.argmax()
+        cut = (cols[index] + cols[index + 1]) // 2
+        height = cv2.boundingRect(mask.view(np.uint8))[3]
+        fraction = (cut - cols[0]) / (cols[-1] - cols[0])
+        expected_fraction = len(left) / (len(left) + len(right))
+        if gaps[index] < height * 0.2 or abs(fraction - expected_fraction) > 0.16:
+            continue
+        second = mask.copy()
+        mask[:, cut:] = False
+        second[:, :cut] = False
+        return [(names[left], mask), (names[right], second)]
+    return None
+
+
+def _join_wrapped(
+    rows: list[tuple[str, np.ndarray]], names: dict[str, str], heading: str | None
+) -> list[tuple[str, np.ndarray]]:
+    """Join nearby rows into a single cue only for an exact planned phrase."""
+    joined = []
+    used = set()
+    for i, (text, mask) in enumerate(rows):
+        if i in used:
+            continue
+        first = _normal(text)
+        if text != heading and first not in names and any(key.startswith(first) for key in names):
+            x, y, w, h = cv2.boundingRect(mask.view(np.uint8))
+            for j in range(i + 1, len(rows)):
+                if j in used:
+                    continue
+                tail, other = rows[j]
+                second = _normal(tail)
+                phrase = names.get(first + second)
+                if not phrase or tail == heading or second in names:
+                    continue
+                u, v, a, b = cv2.boundingRect(other.view(np.uint8))
+                overlap = min(x + w, u + a) - max(x, u)
+                if overlap >= 0.5 * min(w, a) and -0.2 * h <= v - y - h <= 0.65 * max(h, b):
+                    mask |= other
+                    text = phrase
+                    used.add(j)
+                    break
+        joined.append((text, mask))
+    return joined
+
+
+def _heading_fragments(detections, heading, height):
+    """Match the complete title before a fuzzy suffix can claim its cue."""
+    if not heading:
+        return set()
+    target = _normal(heading)
+    band = []
+    for index, ((text, _), (y, x, _, mask)) in enumerate(detections):
+        if y >= height * 0.27 or not text.strip():
+            continue
+        _, _, w, h = cv2.boundingRect(mask.view(np.uint8))
+        band.append((x, y, w, h, index, _normal(text)))
+    band.sort()
+    for start, (x, y, w, h, index, text) in enumerate(band):
+        if not target.startswith(text):
+            continue
+        members = {index}
+        edge = x + w
+        for u, v, a, b, j, word in band[start + 1 :]:
+            if u - edge > max(h, b):
+                break
+            if min(y + h, v + b) - max(y, v) < 0.6 * min(h, b):
+                continue
+            text += word
+            members.add(j)
+            if text == target:
+                return members
+            if not target.startswith(text):
+                break
+            edge = u + a
+    return set()
+
+
 def locate_text(
     rgb: np.ndarray, heading: str | None, labels: list[str]
 ) -> list[tuple[str, np.ndarray]]:
@@ -140,20 +245,37 @@ def locate_text(
         return []
 
     result = []
+    names = {_normal(label): label for label in labels}
     claimed = np.zeros((height, width), bool)
-    for (text, score), (y, _x, area, local) in sorted(
-        zip(_recognize(crops), lines, strict=True), key=lambda pair: pair[1][:2]
-    ):
+    detected = sorted(zip(_recognize(crops), lines, strict=True), key=lambda pair: pair[1][:2])
+    fragments = _heading_fragments(detected, heading, height)
+    if fragments:
+        for i in fragments:
+            _, _, area, local = detected[i][1]
+            claimed[area] |= local
+        result.append((heading, claimed.copy()))
+    for i, ((text, score), (y, _x, area, local)) in enumerate(detected):
+        if i in fragments:
+            continue
         text = text.strip()
         if not text:
             continue
-        title = heading and y < height * 0.27 and _match(text, [heading])
-        match = title or _match(text, labels)
-        if not match and (score < 0.85 or len(_normal(text)) < 2):
-            continue
+        title = not fragments and heading and y < height * 0.27 and _match(text, [heading])
+        exact = title or names.get(_normal(text))
+        if not exact and (score < 0.85 or len(_normal(text)) < 2):
+            exact = _match(text, labels)
+            if not exact:
+                continue
         mask = np.zeros_like(claimed)
         mask[area] = local & ~claimed[area]
         claimed[area] |= local
-        if mask.any():
-            result.append((match or text, mask))
+        if not mask.any():
+            continue
+        pair = None if exact else _separate_labels(text, mask, names)
+        result.extend(pair or [(exact or text, mask)])
+    if names:
+        result = [
+            (text if text == heading else _match(text, labels) or text, mask)
+            for text, mask in _join_wrapped(result, names, heading)
+        ]
     return sorted(result, key=lambda item: item[0] != heading)

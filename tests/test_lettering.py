@@ -4,7 +4,6 @@ import pytest
 
 from chalk import lettering
 from chalk.animation import source_content
-from chalk.run import RunError
 
 
 def _white():
@@ -62,6 +61,45 @@ def test_blank_or_colored_art_has_no_lettering(monkeypatch):
     assert lettering.locate_text(rgb, None, ["Unknown"]) == []
 
 
+def test_dot_below_first_line_does_not_fuse_wrapped_rows():
+    top = _letters("scattered", (120, 210), 1.2, 3)
+    bottom = _letters("blue light", (118, 244), 1.2, 3)
+    board = np.minimum(top, bottom)
+    phrase = "scattered blue light"
+    [(name, mask)] = lettering.locate_text(board, None, [phrase])
+    assert name == phrase
+    np.testing.assert_array_equal(mask, source_content(board))
+
+
+def test_punctuation_below_heading_remains_part_of_title():
+    board = _letters("Why Blue?", (100, 90), 1.7, 4)
+    [(name, mask)] = lettering.locate_text(board, "Why Blue?", [])
+    assert name == "Why Blue?"
+    np.testing.assert_array_equal(mask, source_content(board))
+
+
+def test_two_planned_labels_in_one_row_have_independent_native_masks():
+    effort = _letters("effort", (120, 210), 1.2, 3)
+    rise = _letters("rise", (243, 210), 1.2, 3)
+    board = np.minimum(effort, rise)
+    assert len(lettering._candidates(board)[1]) == 1
+    labels = dict(lettering.locate_text(board, None, ["effort", "rise"]))
+    assert labels.keys() == {"effort", "rise"}
+    np.testing.assert_array_equal(labels["effort"], source_content(effort))
+    np.testing.assert_array_equal(labels["rise"], source_content(rise))
+    [(name, both)] = lettering.locate_text(board, None, ["effort rise"])
+    assert name == "effort rise"
+    np.testing.assert_array_equal(both, source_content(board))
+
+
+def test_separate_objects_are_not_joined_into_a_missing_label():
+    first = _letters("scattered", (120, 210), 1.2, 3)
+    second = _letters("blue light", (540, 248), 1.2, 3)
+    board = np.minimum(first, second)
+    labels = dict(lettering.locate_text(board, None, ["scattered blue light"]))
+    assert labels.keys() == {"scattered", "blue light"}
+
+
 def test_centered_descender_clears_drawing_without_overpainting():
     from chalk.regions import _move_heading
 
@@ -77,16 +115,42 @@ def test_centered_descender_clears_drawing_without_overpainting():
     assert (board[30:, 100:] == art).all()
 
 
-def test_no_heading_space_preserves_every_pixel():
+@pytest.mark.parametrize("art", [[120, 180, 240], [246, 250, 253]])
+def test_no_heading_space_preserves_every_pixel(art):
     from chalk.regions import _move_heading
 
     board = np.full((100, 200, 3), 255, np.uint8)
     title = np.zeros((100, 200), bool)
     title[10:31, 60:100] = True
     board[title] = 0
-    board[:, 100:] = [120, 180, 240]
+    board[:, 100:] = art
     original = board.copy()
-    with pytest.raises(RunError, match="cover a drawing"):
-        _move_heading(board, title)
-    assert np.array_equal(board, original)
-    assert title[10:31, 60:100].all()
+    original_title = title.copy()
+    assert _move_heading(board, title) == 0
+    np.testing.assert_array_equal(board, original)
+    np.testing.assert_array_equal(title, original_title)
+
+
+def test_centering_would_clip_faint_letter_edge():
+    from chalk.regions import _move_heading
+
+    board = np.full((100, 200, 3), 255, np.uint8)
+    title = np.zeros((100, 200), bool)
+    title[10:31, :200] = True
+    board[title] = 0
+    board[10:31, 197:] = 205
+    original = board.copy()
+    original_title = title.copy()
+    assert _move_heading(board, title) == 0
+    np.testing.assert_array_equal(board, original)
+    np.testing.assert_array_equal(title, original_title)
+
+
+def test_title_suffix_cannot_steal_the_entire_heading_cue():
+    def detection(text, x, y, width):
+        return (text, 0.98), (y, x, None, np.ones((80, width), bool))
+
+    lines = [detection("and Scattered Rays", 520, 33, 680), detection("Sun", 355, 35, 138)]
+    assert lettering._heading_fragments(lines, "Sun and Scattered Rays", 864) == {0, 1}
+    lines[1] = detection("Sun", 355, 130, 138)
+    assert not lettering._heading_fragments(lines, "Sun and Scattered Rays", 864)

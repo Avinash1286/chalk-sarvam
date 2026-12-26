@@ -93,7 +93,7 @@ def contour_timing(boundary, full_mask, start, dur):
     thin[yv[fo], xv[fo]] = True
     rem = boundary & ~thin
     if rem.any() and thin.any():
-        _, near = ndimage.distance_transform_edt(~thin, return_indices=True)
+        near = ndimage.distance_transform_edt(~thin, return_distances=False, return_indices=True)
         ys, xs = np.where(rem)
         timing[ys, xs] = timing[near[0, ys, xs], near[1, ys, xs]]
 

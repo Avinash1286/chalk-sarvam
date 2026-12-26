@@ -5,6 +5,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 from PIL import Image
+from scipy import ndimage
 
 from chalk.animation import (
     ImageSceneError,
@@ -14,6 +15,7 @@ from chalk.animation import (
     precompute_traces,
     source_content,
 )
+from chalk.animation.engine import Animator
 
 
 @pytest.fixture
@@ -81,6 +83,32 @@ def test_marker_precedes_fill_and_graphic_reveal_is_incremental(canvas):
     assert np.unique(renderer.timing[outline]).size > 4
     assert np.unique(renderer.timing[fill]).size > 4
     assert np.unique(renderer.timing[renderer.masks["branch"]]).size > 4
+
+
+def test_fast_component_depth_matches_padded_euclidean_reference():
+    mask = np.zeros((200, 480), bool)
+    mask[:24, :100] = True
+    y, x = np.ogrid[:200, :480]
+    mask |= (x - 109) ** 2 + (y - 118) ** 2 <= 55**2
+    mask[38:, 400:425] = True
+    parts = Animator().build_connected_components(mask)
+    assert len(parts) == 3
+    for part in parts:
+        reference = ndimage.distance_transform_edt(np.pad(part["mask"], 1))
+        assert part["max_depth"] == float(reference.max())
+    # A 24-pixel line touches the fill threshold exactly.
+    assert parts[0]["max_depth"] == 12 and not parts[0]["is_fill"]
+
+
+def test_small_fill_and_stroke_timing_ignore_outer_margins():
+    rgb = np.full((80, 120, 3), 255, np.uint8)
+    rgb[5:76, 8:111] = (15, 12, 10)
+    rgb[10:70, 14:57] = (165, 210, 245)
+    rgb[10:70, 62:105] = (212, 244, 178)
+    padded = np.pad(rgb, ((85, 115), (135, 155), (0, 0)), constant_values=255)
+    original = image_scene._trace_progress("shape", source_content(rgb), rgb, False, None)
+    shifted = image_scene._trace_progress("shape", source_content(padded), padded, False, None)
+    np.testing.assert_array_equal(original, shifted)
 
 
 def test_borrowed_sequential_frames_match_random_access_and_hold_tail(canvas):

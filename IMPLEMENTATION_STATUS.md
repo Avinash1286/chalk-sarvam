@@ -130,9 +130,43 @@ The two real lessons used four Pruna drawings, 869 Bulbul input characters, 58.8
 
 254 Python tests, nine player tests, the TypeScript build and local Convex library and worker replacement checks passed. See [Studio setup and recovery](STUDIO.md) for reproduction.
 
+## Stage 6
+
+- [x] Run narration and board direction concurrently from one approved script. Submit each illustration as its own direction finishes. Start recognition from each recorded clip.
+- [x] Freeze a continuous narration clock before illustration completion. Check every scene manifest and audio interval before rendering it. In the integration test the last board cannot finish until the first segment has been published.
+- [x] Save the full bundle to Convex as soon as the assets are ready. Require it for generation completion and recovery. Fence replacement workers and verify retained bytes.
+- [x] Warm the text recognizer, preserve paint when a title cannot move safely, and trace within smaller masks. Handle adjacent and wrapped labels. Separate vertically connected shapes and map compact drawings relative to their measured span.
+- [x] Replace a fixed startup reserve with an earlier start for measured fast, checkpointed first attempts. Retain the longer reserve for uncertain throughput and resumes.
+- [x] Add explicitly paid, always-fresh [Chrome tests](STUDIO.md#privacy-and-checks) with per-lesson reports. Keep private inputs, recordings, URLs, screenshots and receipts outside Git.
+
+### Fresh generation in Chrome
+
+Measured on 26 December 2026 in installed Chrome 159.0.8154.112, headless on Windows with a warm local Core i5-10210U worker, FastAPI and local Convex. Times start at the Generate click. HLS measures the first successful segment response. Start measures the first unmuted playing event with decoded audio. MP4 measures the first complete state observed by Studio. End includes playback.
+
+| Latest fresh topic | Requested / actual seconds | HLS (s) | Start (s) | MP4 (s) | End (s) | Frames dropped | Script corrections |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed pulley | 30 / 25.50 | 16.092 | 19.011 | 25.130 | 44.596 | 2 / 638 | 0 |
+| Blue sky | 30 / 24.06 | 20.956 | 23.943 | 29.908 | 48.126 | 0 / 602 | 1 |
+| Neuron communication | 60 / 63.32 | 24.645 | 27.633 | 48.186 | 91.069 | 5 / 1,583 | 0 |
+
+All three started during generation, used one player, reached the end without a recorded wait or reset, and passed the download and HTTP 206 byte checks. The neuron plan took 2.99 seconds and the script 1.31 seconds. From the start of planning the first board arrived at 18.92 seconds and the last at 23.78 seconds. The opening took 3.26 seconds to prepare while the last image was pending.
+
+**All attempts.** Thirteen fresh submissions produced twelve full movies. The initial sky and pulley trials started at 33.022 and 26.911 seconds. One later sky request stopped before media generation because a 311-character layout exceeded the former 300-character application field. The saved response validated offline after widening that field. The worker did not resubmit the request.
+
+The subsequent ten fresh submissions across three topics started in 19.011–29.064 seconds, with a 21.983-second median. These runs included ongoing prompt and region improvements. No completed lesson stalled or reset. Five scripts needed one correction each. The 26 boards used 26 image submissions and no direction corrections. No completed lesson needed a second worker attempt.
+
+**Quality and limits.** All 26 final staged frames matched their resized sources. The latest seven scenes had zero unlocated planned labels and heading offsets within one output pixel. Each board used Pruna quality with prompt enhancement and a 1536 × 864 source. Output remained 1080p at 25 fps with 24 kHz speech. Sampled frames exposed a two-line label and two adjacent labels that needed different timing. Offline OCR checks then located all 28 expected headings and labels on 15 saved boards. A separate split title was subsequently joined before centering. Both final pulley boards show the lift arrow pointing up and the hand-side arrow down.
+
+Actual duration follows speech and can differ from the requested length. Chrome verifies decoding, not loudspeaker output. Pixel comparisons do not verify scientific meaning. Review the artwork and narration before classroom use. For example, a sky illustration included a mirror while the narration was rejecting the reflection misconception. Connected objects can still appear together on one cue.
+
+**Offline comparison.** An isolated tracer check on seven earlier boards reduced summed preparation from 38.00 to 26.34 seconds in one pass with warm OCR and empty render caches. The original staged pixels and timing hashes matched for those seven. This excludes generation, encoding, delivery and playback. It predates the subsequent intentional changes to grouping and cue ownership.
+
+**Provider usage.** The benchmark including the rejected plan used 56 Sarvam 105B requests (48,353 input and 15,394 output tokens), 5,279 Bulbul v4 Flash characters, about 408 seconds of Saaras audio with per-clip rounding up, and 26 Pruna boards. Applying [Sarvam list prices](https://docs.sarvam.ai/api/getting-started/pricing) to all input tokens as uncached gives approximately INR 14.76. At the [Pruna 2 MP quality tier](https://docs.pruna.ai/en/stable/docs_pruna_endpoints/performance_models/p-image-2.html) the boards cost an estimated USD 0.364. The combined estimate is USD 0.55 using INR 80 per USD, before taxes or credits. No billing statement was inspected.
+
+**Local verification.** 279 Python tests, ten Studio player tests, Ruff checks, TypeScript and the Vite production build passed. The isolated Convex checks covered ownership, checkpoint recovery, lease replacement, retained segments and deletion. Two separate fixture lessons played through installed Chrome with no recorded waits. These offline tests also covered the gallery, mobile layout, download, session isolation and deletion. Fixture timings are excluded from the fresh results.
+
 ## Next milestones
 
-- [ ] Retest from new prompts through playback in one uninterrupted run with separate spending approval.
 - [ ] Add hosted account sign-in and a multi-process session store.
 - [ ] Define worker receipt retention and clean up abandoned uploads.
 - [ ] Publish a hosted demo and release notes.

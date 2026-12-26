@@ -6,9 +6,11 @@ import pytest
 from chalk.brief import neuron_pair, visual_key, wrong_synapse_path
 from chalk.direction import direct
 from chalk.lesson import LessonPlan, LessonRequest
+from chalk.paid import exchange
 from chalk.planning import director_inputs
 from chalk.run import RunError
-from chalk.voiceover import _without_echo, write_script
+from chalk.sarvam import ENDPOINT
+from chalk.voiceover import _request, _without_echo, write_script
 
 KEY = "test-only-speech-header"
 
@@ -59,6 +61,71 @@ def test_bad_repair_does_not_replace_speakable_script(tmp_path, jobs):
     responses = iter([valid, {"s01": ["spoken_words", "44"]}])
     with httpx.Client(transport=httpx.MockTransport(lambda _: answer(next(responses)))) as client:
         assert write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path) == valid
+
+
+@pytest.fixture
+def short_draft(jobs):
+    # 34 words per 40-word scene, at the lower end of the natural voice pace.
+    phrases = [
+        "A stone keeps falling as it travels sideways above the ground.",
+        "Earth curves away beneath the stone while it falls toward Earth.",
+        "What if that curve perfectly matches how far the stone has fallen?",
+    ]
+    return {job["scene_plan"]["id"]: phrases for job in jobs}
+
+
+@pytest.mark.parametrize("echo", [False, True])
+def test_speakable_draft_uses_one_request_even_on_resume(tmp_path, jobs, short_draft, echo):
+    arc = jobs[0]["lesson_plan"]["lesson_arc"]
+    expected = short_draft
+    if echo:
+        expected = {scene: [*lines, "That's an orbit."] for scene, lines in short_draft.items()}
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        prompt = json.loads(request.content)["messages"][1]["content"]
+        assert arc["running_example"] in prompt and arc["aha_sentence"] in prompt
+        assert "4 phrases averaging 10 words" in prompt
+        if echo:
+            return answer({scene: [*lines, lines[0]] for scene, lines in expected.items()})
+        return answer(expected)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        for _ in range(2):
+            assert write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path) == expected
+    assert len(calls) == 1
+    assert not (tmp_path / "script-correction").exists()
+
+
+def test_pre_upgrade_voiceover_keeps_its_selected_correction(tmp_path, jobs, short_draft):
+    corrected = {
+        scene: [*lines, "Now the stone stays in orbit."] for scene, lines in short_draft.items()
+    }
+    repair = (
+        "The previous draft had 102 words. Rewrite for 120 spoken words. "
+        "Use concise, concrete language. Explain the topic directly, without an analogy."
+    )
+    responses = iter([short_draft, corrected])
+    with httpx.Client(transport=httpx.MockTransport(lambda _: answer(next(responses)))) as client:
+        for folder, note in (("script", None), ("script-correction", repair)):
+            exchange(
+                tmp_path / folder,
+                client=client,
+                key=KEY,
+                url=ENDPOINT,
+                body=_request(jobs, note, legacy=True),
+            )
+        assert write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path) == corrected
+
+
+def test_missing_script_record_cannot_trigger_new_paid_request(tmp_path, jobs):
+    (tmp_path / "lesson-script.json").write_text("{}")
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: pytest.fail("resubmitted"))
+    ) as client:
+        with pytest.raises(RunError, match="receipt missing"):
+            write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path)
 
 
 def test_unusable_script_never_reaches_tts(tmp_path, jobs):

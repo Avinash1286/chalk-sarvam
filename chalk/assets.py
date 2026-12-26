@@ -2,7 +2,8 @@
 
 import json
 import os
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -21,9 +22,9 @@ from .voiceover import write_script
 
 
 @contextmanager
-def _exclusive(directory: Path):
+def _exclusive(directory: Path, name: str = ".assets.lock"):
     """Use a kernel lock so process exit frees the run, even after a crash."""
-    with (directory / ".assets.lock").open("a+b") as handle:
+    with (directory / name).open("a+b") as handle:
         try:
             if os.name == "nt":
                 import msvcrt
@@ -68,8 +69,7 @@ def _load(directory: Path) -> tuple[LessonRequest, list[dict]]:
         ) from None
 
 
-def _voice(client: httpx.Client, key: str, director: dict, settings: dict, directory: Path) -> dict:
-    script = director["script"]
+def _record(client: httpx.Client, key: str, script: str, settings: dict, directory: Path) -> bytes:
     audio = speech.narrate(
         client=client,
         key=key,
@@ -79,11 +79,21 @@ def _voice(client: httpx.Client, key: str, director: dict, settings: dict, direc
         directory=directory / "bulbul",
     )
     freeze(directory / "narration.wav", audio)
+    return audio
+
+
+def _listen(client: httpx.Client, key: str, audio: bytes, directory: Path) -> tuple[int, list]:
     observations = speech.transcribe(
         client=client, key=key, wav=audio, directory=directory / "saaras"
     )
     freeze(directory / "observations.json", _encode(observations))
-    frames = len(speech.read_pcm(audio)) // 2
+    return len(speech.read_pcm(audio)) // 2, observations
+
+
+def _timing(directory, director, script, recording):
+    if script != director["script"]:
+        raise RunError("The board and recording need the same spoken phrases.")
+    frames, observations = recording
     beats = director["beats"]
     try:
         track = align(script, observations, frames, [beat["phrase"] for beat in beats])
@@ -103,6 +113,11 @@ def _voice(client: httpx.Client, key: str, director: dict, settings: dict, direc
     return track
 
 
+# A scene becomes readable only after its immutable manifest is committed.
+# The consumer gets a complete sample clock, never an estimated duration.
+type Opening = Callable[[dict, dict[str, Future[dict]]], None]
+
+
 def _schedule(
     directory: Path,
     jobs: list[dict],
@@ -111,34 +126,55 @@ def _schedule(
     sarvam_key: str,
     pruna_key: str,
     workers: int,
-) -> None:
-    # A slow board must never occupy a director slot or block the next narration.
+    opening: Opening | None = None,
+) -> dict | None:
+    pending = {}
+    committed = {job["scene_plan"]["id"]: Future() for job in jobs}
+    scripts = {job["scene_plan"]["id"]: " ".join(job["phrases"]) for job in jobs}
+    recorded = set()
+    timeline = None
+    ready = {}
+    # The approved script fixes the exact speech before illustration direction.
+    # Use separate pools so a slow board cannot delay another voice or timing.
     with (
         ThreadPoolExecutor(workers, thread_name_prefix="director") as directors,
         ThreadPoolExecutor(workers, thread_name_prefix="voice") as voices,
         ThreadPoolExecutor(workers, thread_name_prefix="board") as boards,
     ):
-        pending = {}
-        for job in jobs:
-            scene = directory / job["scene_plan"]["id"]
-            scene.mkdir(exist_ok=True)
-            if (scene / "manifest.json").is_file():
-                continue
-            future = directors.submit(
-                direct, client=client, key=sarvam_key, job=job, directory=scene
-            )
-            pending[future] = (scene, "direction")
-
-        ready = {}
         try:
+            for job in jobs:
+                sid = job["scene_plan"]["id"]
+                scene = directory / sid
+                scene.mkdir(exist_ok=True)
+                marker = scene / "manifest.json"
+                if marker.is_file():
+                    committed[sid].set_result(json.loads(marker.read_bytes()))
+                    recorded.add(sid)
+                    continue
+                future = directors.submit(
+                    direct, client=client, key=sarvam_key, job=job, directory=scene
+                )
+                pending[future] = (scene, "direction")
+                audio = voices.submit(_record, client, sarvam_key, scripts[sid], settings, scene)
+                pending[audio] = (scene, "narration")
             while pending:
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
                 for future in done:
                     scene, kind = pending.pop(future)
+                    sid = scene.name
                     result = future.result()
+                    parts = ready.setdefault(sid, {})
+                    if kind == "narration":
+                        recorded.add(sid)
+                        timing = voices.submit(_listen, client, sarvam_key, result, scene)
+                        pending[timing] = (scene, "transcription")
+                        if opening and len(recorded) == len(jobs):
+                            timeline = _timeline(directory, jobs)
+                            opening(timeline, committed)
+                        continue
                     if kind == "direction":
                         director, prompt = result
-                        audio = voices.submit(_voice, client, sarvam_key, director, settings, scene)
+                        parts["direction"] = director
                         image = boards.submit(
                             pruna.generate,
                             client=client,
@@ -147,18 +183,29 @@ def _schedule(
                             quality=settings["quality"],
                             directory=scene / "image",
                         )
-                        pending[audio] = (scene, "narration")
                         pending[image] = (scene, "board")
-                        continue
-                    pair = ready.setdefault(scene, {})
-                    pair[kind] = result if kind == "narration" else True
-                    if len(pair) == 2:
-                        _commit_scene(scene, pair["narration"])
+                    elif kind == "transcription":
+                        parts["transcription"] = result
+                    else:
+                        parts["board"] = True
+                    if "direction" in parts and "transcription" in parts:
+                        parts["track"] = _timing(
+                            scene, parts["direction"], scripts[sid], parts.pop("transcription")
+                        )
+                    if "track" in parts and "board" in parts:
+                        _commit_scene(scene, parts["track"])
+                        committed[sid].set_result(
+                            json.loads((scene / "manifest.json").read_bytes())
+                        )
         except RunError as exc:
             raise RunError(f"{scene.name} {kind}. {exc}") from None
         finally:
             for queued in pending:
                 queued.cancel()
+            # Unblock a waiting encoder even if any paid task failed.
+            for slot in committed.values():
+                slot.cancel()
+    return timeline
 
 
 ARTIFACTS = (
@@ -186,25 +233,44 @@ def _commit_scene(scene: Path, track: dict) -> None:
     )
 
 
-def _assemble(directory: Path, jobs: list[dict], settings: dict) -> dict:
+def _timeline(directory: Path, jobs: list[dict]) -> dict:
     scenes = []
     pcm = bytearray()
     for job in jobs:
         scene = directory / job["scene_plan"]["id"]
-        manifest = json.loads((scene / "manifest.json").read_bytes())
         offset = len(pcm) // 2
         pcm.extend(speech.read_pcm((scene / "narration.wav").read_bytes()))
-        scenes.append({**manifest, "start_sample": offset, "end_sample": len(pcm) // 2})
+        scenes.append(
+            {
+                "id": scene.name,
+                "start_sample": offset,
+                "end_sample": len(pcm) // 2,
+                "duration_samples": len(pcm) // 2 - offset,
+            }
+        )
     wav = speech.write_wav(bytes(pcm))
     freeze(directory / "lesson.wav", wav)
-    manifest = {
-        "version": 1,
-        "settings": settings,
+    return {
         "sample_rate": SAMPLE_RATE,
         "duration_samples": len(pcm) // 2,
         "audio_sha256": digest(wav),
         "scenes": scenes,
     }
+
+
+def bind_scene(slot: dict, committed: dict) -> dict:
+    if slot["id"] != committed["id"] or slot["duration_samples"] != committed["duration_samples"]:
+        raise RunError("The scene does not match the narration clock.")
+    return {**committed, "start_sample": slot["start_sample"], "end_sample": slot["end_sample"]}
+
+
+def _assemble(directory: Path, jobs: list[dict], settings: dict, timeline=None) -> dict:
+    clock = timeline or _timeline(directory, jobs)
+    scenes = [
+        bind_scene(slot, json.loads((directory / slot["id"] / "manifest.json").read_bytes()))
+        for slot in clock["scenes"]
+    ]
+    manifest = {"version": 1, "settings": settings, **clock, "scenes": scenes}
     freeze(directory / "manifest.json", _encode(manifest))
     return manifest
 
@@ -238,6 +304,7 @@ def build(
     voice: str = speech.DEFAULT_VOICE,
     quality: str = "high",
     workers: int = 6,
+    opening: Opening | None = None,
 ) -> dict:
     """Continue one private lesson. Never create a replacement plan."""
     run = run_directory(root, run_id)
@@ -258,6 +325,7 @@ def build(
         directory.mkdir(mode=0o700, exist_ok=True)
         freeze(directory / "settings.json", _encode(settings))
         _verify_committed(directory, jobs)
+        timeline = None
         if not (directory / "manifest.json").exists():
             if any(directory.glob("s[0-9][0-9]")) and not (directory / "script").is_dir():
                 raise RunError("Missing narration record for a partial run. Check previous usage.")
@@ -266,7 +334,7 @@ def build(
             rate = speech.lesson_pace(voice, brief.pace, spoken, brief.target_words)
             freeze(directory / "speech-rate.json", _encode({"pace": rate, "spoken_words": spoken}))
             assignments = [{**job, "phrases": scripts[job["scene_plan"]["id"]]} for job in jobs]
-            _schedule(
+            timeline = _schedule(
                 directory,
                 assignments,
                 {**settings, "speech_rate": rate},
@@ -274,5 +342,6 @@ def build(
                 sarvam_key,
                 pruna_key,
                 min(workers, len(jobs)),
+                opening,
             )
-        return _assemble(directory, jobs, settings)
+        return _assemble(directory, jobs, settings, timeline)

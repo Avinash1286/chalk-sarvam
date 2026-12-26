@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .alignment import SAMPLE_RATE
 from .paid import STT, TTS, exchange
+from .planning import PACE_ADJUSTMENT
 from .run import RunError
 
 DEFAULT_VOICE = "aparna_en_edtech"
@@ -67,7 +68,8 @@ def lesson_pace(voice: str, pace: str, spoken: int, target: int) -> float:
     """Fit one natural delivery rate to the whole lesson before recording."""
     base = _PACE[pace] * _VOICE_PACE.get(voice, 1.0)
     # Bound the correction to keep an unusually long script intelligible.
-    return round(base * min(1.15, max(0.85, spoken / target)), 2)
+    adjustment = min(1 + PACE_ADJUSTMENT, max(1 - PACE_ADJUSTMENT, spoken / target))
+    return round(base * adjustment, 2)
 
 
 def narrate(

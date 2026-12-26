@@ -6,8 +6,9 @@ from pathlib import Path
 
 import httpx
 
-from .brief import SYNAPSE_RELEASE, neuron_pair, wrong_synapse_path
+from .brief import SYNAPSE_RELEASE, diagram_guidance, neuron_pair, wrong_synapse_path
 from .paid import exchange, freeze
+from .planning import PACE_ADJUSTMENT
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, read_completion
 
@@ -30,7 +31,7 @@ Introduce a technical term through its meaning. Read formulas in spoken English.
 Prioritize the subject notes over any mistakes in the outline."""
 
 
-def _request(jobs: list[dict], repair: str | None) -> dict:
+def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> dict:
     first = jobs[0]
     outline = {}
     for job in jobs:
@@ -38,10 +39,17 @@ def _request(jobs: list[dict], repair: str | None) -> dict:
         idea = scene["micro_idea"]
         if neuron_pair(first["topic"]) and wrong_synapse_path(idea):
             idea = SYNAPSE_RELEASE
-        outline[scene["id"]] = (
-            f"{scene['id']} needs {max(2, round(job['target_words'] / 9))} flowing phrases, "
-            f"around {job['target_words']} words altogether. Teach {idea}"
-        )
+        words = job["target_words"]
+        phrases = max(2, round(words / 9))
+        if legacy:
+            budget = f"{phrases} flowing phrases, around {words} words altogether."
+        else:
+            phrases = min(12, phrases)
+            budget = (
+                f"{phrases} phrases averaging {round(words / phrases)} words each, "
+                f"about {words} spoken words altogether."
+            )
+        outline[scene["id"]] = f"{scene['id']} needs {budget} Teach {idea}"
     schema = {
         "type": "object",
         "properties": {
@@ -56,13 +64,33 @@ def _request(jobs: list[dict], repair: str | None) -> dict:
         "additionalProperties": False,
         "required": list(outline),
     }
-    brief = [
-        f"Explain this learner question in natural speech: {first['topic']}",
-        "Develop each of these ideas into a connected explanation.",
-        *outline.values(),
-        "Science notes for accuracy only:",
-        *first["quality_contract"]["relevant_subject_rules"],
-    ]
+    brief = [f"Explain this learner question in natural speech: {first['topic']}"]
+    if not legacy:
+        arc = first["lesson_plan"]["lesson_arc"]
+        example = f"Follow this example: {arc['running_example']} Resolve it: {arc['aha_sentence']}"
+        if not neuron_pair(first["topic"]) or not wrong_synapse_path(example):
+            brief.append(example)
+        brief.append(
+            "Give each phrase one thing the learner can picture. Name it as it appears. "
+            "Carry the same objects and their names across scenes. Continue from the last "
+            "result without recapping. Make clear what acts on what and why. For forces, "
+            "distinguish the direction of a push or pull from the object's motion. "
+            "Let phrases form flowing sentences, using because, so or when to connect "
+            "causes to results. Include enough detail to explain why the result follows. "
+            "Treat each scene idea as its destination. Do not read it as the first line "
+            "and explain it a second time. Introduce each object when it becomes useful. "
+            "Finish with a direct answer to the question in the learner's own terms."
+        )
+        if reference := diagram_guidance(first["topic"], spoken=True):
+            brief.append("Use these facts. Leave out layout instructions. " + reference)
+    brief.extend(
+        [
+            "Develop each of these ideas into a connected explanation.",
+            *outline.values(),
+            "Science notes for accuracy only:",
+            *first["quality_contract"]["relevant_subject_rules"],
+        ]
+    )
     if neuron_pair(first["topic"]):
         brief.append(SYNAPSE_RELEASE)
         brief.append(
@@ -81,6 +109,15 @@ def _request(jobs: list[dict], repair: str | None) -> dict:
             "opened by the arriving impulse. Describe that cause before its effect. "
             "Leave all color and layout cues out of the narration."
         )
+        if not legacy:
+            brief.append(
+                "Open by asking how a message crosses the tiny gap between two brain cells. "
+                "Use literal anatomy throughout. Call the axon a long extension of the first "
+                "neuron, and the signal a change in voltage. Keep the close-up chronological: "
+                "calcium enters, the sac fuses, then the molecules spread. Introduce receptors "
+                "as those molecules arrive. Next show other inputs arriving on different "
+                "branches. Only then explain how the cell can fire its own signal."
+            )
     if repair:
         brief.append(repair)
     total = sum(job["target_words"] for job in jobs)
@@ -134,12 +171,22 @@ def write_script(
 ) -> dict[str, list[str]]:
     ids = {job["scene_plan"]["id"] for job in jobs}
     target = sum(job["target_words"] for job in jobs)
+    # A pre-upgrade request must still match its paid receipt byte for byte.
+    saved = directory / "script" / "request.json"
+    legacy = saved.is_file() and saved.read_bytes() == _encode(_request(jobs, None, legacy=True))
+    tolerance = 0.12 if legacy else PACE_ADJUSTMENT
     repair = None
     best = None
     distance = None
     for name in ("script", "script-correction"):
         turn = directory / name
-        raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=_request(jobs, repair))
+        if not turn.exists() and (
+            (directory / "lesson-script.json").exists()
+            or (directory / "script-correction").exists()
+        ):
+            raise RunError("Voiceover receipt missing. No new submission.")
+        body = _request(jobs, repair, legacy=legacy)
+        raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=body)
         try:
             data, meta = read_completion(raw, streaming=False)
         except ReplyError as exc:
@@ -170,18 +217,29 @@ def write_script(
                 "Include the term neurotransmitter. " + SYNAPSE_RELEASE
             )
             continue
-        count = len(speech.split())
+        # Budget only the text Bulbul will speak. Previously the duplicate
+        # closing line could trigger a paid rewrite before being removed.
+        draft = {scene_id: [p.strip() for p in lines] for scene_id, lines in data.items()}
+        if not legacy:
+            draft = {scene: _without_echo(lines) for scene, lines in draft.items()}
+        count = sum(len(p.split()) for lines in draft.values() for p in lines)
         if distance is None or abs(count - target) < distance:
             distance = abs(count - target)
-            best = {scene_id: [p.strip() for p in lines] for scene_id, lines in data.items()}
-        if distance <= target * 0.12:
+            best = draft
+        if distance <= target * tolerance:
             break
         repair = (
             f"The previous draft had {count} words. Rewrite for {target} spoken words. "
             "Use concise, concrete language. Explain the topic directly, without an analogy."
         )
+        if count < target and not legacy:
+            repair = (
+                f"Your {count}-word draft was too short. Expand it to {target} spoken words. "
+                "Add the missing cause or a concrete example in every scene. Use the full "
+                "phrase budgets. Explain why the example answers the learner's question."
+            )
     if best is None:
         raise RunError("Voiceover still incomplete after one correction. No media submitted.")
-    result = {scene: _without_echo(lines) for scene, lines in best.items()}
+    result = {scene: _without_echo(lines) for scene, lines in best.items()} if legacy else best
     freeze(directory / "lesson-script.json", _encode(result))
     return result

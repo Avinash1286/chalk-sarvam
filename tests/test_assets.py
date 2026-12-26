@@ -166,6 +166,16 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
     image.save(data, format="PNG")
     providers.png = data.getvalue()
     planned = False
+    published = threading.Event()
+    last_board = pruna.generate
+
+    def gated_board(**kwargs):
+        # Do not let the final board finish until a real TS prefix is published.
+        if kwargs["directory"].parent.name == "s03":
+            assert published.wait(30), "Opening stalled behind the final board."
+        return last_board(**kwargs)
+
+    monkeypatch.setattr(pruna, "generate", gated_board)
 
     def mock(request):
         nonlocal planned
@@ -194,6 +204,10 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
 
         def call(self, op, **body):
             assert body["lease"] == "ours"
+            if op == "segment":
+                published.set()
+            if op == "start":
+                assert ("checkpoint" in body) == ("start" in self.events)
             if op != "heartbeat":
                 self.events.append(op)
             return {"ok": True}
@@ -203,22 +217,20 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
     store = Store()
     job = dict(kind="generate", id="abc", lease="ours", source={})
     assert worker.process(store, job, settings)
-    assert store.events == ["start", "segment", "segment", "finish"]
-    assert [mime for data, mime in store.files] == [
-        "application/zip",
-        "video/mp2t",
-        "video/mp2t",
-        "video/mp4",
-        "image/jpeg",
-    ]
+    assert store.events[:2] == ["start", "segment"]
+    assert sorted(store.events[2:4]) == ["segment", "start"]
+    assert store.events[4:] == ["finish"]
+    assert store.files[0][1] == "video/mp2t"
+    assert [kind for _, kind in store.files[3:]] == ["video/mp4", "image/jpeg"]
+    (checkpoint,) = (data for data, kind in store.files if kind == "application/zip")
     assert Image.open(io.BytesIO(store.files[4][0])).size == (640, 360)
     assert store.files[3][0][4:8] == b"ftyp"
     counts = providers.calls.copy()
     # A replacement host needs only the committed bundle. All paid work stays off.
     replay = Store()
-    replay.chunks = lambda source: iter([store.files[0][0]])
+    replay.chunks = lambda source: iter([checkpoint])
     assert worker.process(replay, {**job, "checkpoint": True, "attempt": 2, "title": "Orbit"}, {})
-    assert replay.files == store.files[1:]
+    assert replay.files == [f for f in store.files if f[1] != "application/zip"]
     assert providers.calls == counts
     # A second attempt must stop at the immutable plan reservation.
     assert not worker.process(store, job, settings)
@@ -395,3 +407,38 @@ def test_overlong_direction_gets_clean_repair_then_private_review(planned):
         director, _ = direct(client=client, key=S_KEY, job=job, directory=directory)
     assert director["script"] == SCRIPT
     assert director["composition"] == DRAFT["composition"]
+
+
+def test_speech_does_not_wait_for_first_director(planned):
+    api = Providers()
+    speech_started = threading.Event()
+
+    def request(req):
+        if str(req.url) == TTS:
+            speech_started.set()
+        if str(req.url) == ENDPOINT and b"board_direction" in req.content:
+            assert speech_started.wait(5)
+        return api(req)
+
+    assets(planned, request, workers=1)
+    assert api.calls[TTS] == 3
+
+
+def test_unfinished_scene_waiters_are_released_on_failure(planned, monkeypatch):
+    slots = {}
+    recording_ready = threading.Event()
+
+    def open_preview(clock, committed):
+        slots.update(committed)
+        assert clock["duration_samples"] == SAMPLE_RATE * 6
+        recording_ready.set()
+
+    def fail_board(**kwargs):
+        assert recording_ready.wait(5)
+        raise RunError("No board.")
+
+    monkeypatch.setattr(pruna, "generate", fail_board)
+    with pytest.raises(RunError, match="No board"):
+        assets(planned, Providers(), opening=open_preview)
+    assert len(slots) == 3 and all(slot.cancelled() for slot in slots.values())
+    assert not (planned / "orbit/assets/manifest.json").exists()

@@ -6,6 +6,9 @@ from typing import get_args
 from .brief import subject_rules
 from .lesson import Heading, LessonPlan, LessonRequest, Role
 
+# Allow scripts the same natural pace range that the narrator can accommodate.
+PACE_ADJUSTMENT = 0.15
+
 
 def distribute_words(total: int, weights: list[int]) -> list[int]:
     """Scale model suggestions to the available narration, preserving even very small scenes."""

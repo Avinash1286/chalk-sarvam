@@ -106,6 +106,7 @@ export function ScenePlayer({
     tryStart();
   }, [
     job.preview_ready_to_play,
+    job.assets_ready,
     job.attempt,
     job.published_seconds,
     job.total_seconds,

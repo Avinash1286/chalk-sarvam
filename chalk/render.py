@@ -3,7 +3,8 @@
 import json
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +16,7 @@ from PIL import Image
 
 from . import speech, vision
 from .animation import ImageSceneError, ImageSceneRenderer, analysis_scope
-from .assets import ARTIFACTS, _exclusive
+from .assets import ARTIFACTS, _exclusive, bind_scene
 from .cues import frame, schedule
 from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
 from .grounding import apply_review, host_for, local_assignment, word_anchors
@@ -26,15 +27,29 @@ from .run import RunError, _encode, _save, run_directory
 from .stream_encode import SegmentHandler, encode_stream
 
 
+def _verify_scene(assets, scene, pcm):
+    base = assets / scene["id"]
+    for name in ARTIFACTS:
+        if digest((base / name).read_bytes()) != scene["sha256"][name]:
+            raise RunError(f"{scene['id']} has a changed asset. Restore the original.")
+    clip = pcm[2 * scene["start_sample"] : 2 * scene["end_sample"]]
+    if speech.read_pcm((base / "narration.wav").read_bytes()) != clip:
+        raise RunError("The scene voiceover does not match the assembled track.")
+
+
+def _audio(assets, lesson):
+    wav = (assets / "lesson.wav").read_bytes()
+    if digest(wav) != lesson["audio_sha256"]:
+        raise RunError("The assembled voiceover has changed.")
+    return speech.read_pcm(wav)
+
+
 def _inputs(assets):
     """Check each scene against its manifest and the continuous narration before rendering."""
     m = json.loads((assets / "manifest.json").read_bytes())
     if m["version"] != 1 or m["sample_rate"] != SAMPLE_RATE or not m["scenes"]:
         raise RunError("Expected a complete Stage 2 lesson.")
-    wav = (assets / "lesson.wav").read_bytes()
-    if digest(wav) != m["audio_sha256"]:
-        raise RunError("The assembled voiceover has changed.")
-    pcm = speech.read_pcm(wav)
+    pcm = _audio(assets, m)
     offset = 0
     for i, scene in enumerate(m["scenes"], 1):
         if (
@@ -44,14 +59,8 @@ def _inputs(assets):
             or scene["end_sample"] != offset + scene["duration_samples"]
         ):
             raise RunError("The scene order or audio timeline has changed.")
-        base = assets / scene["id"]
-        for name in ARTIFACTS:
-            if digest((base / name).read_bytes()) != scene["sha256"][name]:
-                raise RunError(f"{scene['id']} has a changed asset. Restore the original.")
-        end = scene["end_sample"]
-        if speech.read_pcm((base / "narration.wav").read_bytes()) != pcm[2 * offset : 2 * end]:
-            raise RunError("The scene voiceover does not match the assembled track.")
-        offset = end
+        _verify_scene(assets, scene, pcm)
+        offset = scene["end_sample"]
     if offset != m["duration_samples"] or len(pcm) != offset * 2:
         raise RunError("The duration does not match the narration.")
     return m
@@ -161,7 +170,9 @@ def _render_scene(assets, scene, work, cache, review, key, client):
         )
         mode = "cerebras"
     else:
-        assignment = local_assignment(graphics, director, palette, board.pixels.shape[1::-1])
+        assignment = local_assignment(
+            graphics, director, palette, board.pixels.shape[1::-1], board.parts
+        )
         mode = "local" if review is None else "reviewed"
     assignment = apply_review(assignment, review, signature, {b["id"] for b in director["beats"]})
     anchors = (
@@ -224,18 +235,29 @@ def render(
     client: httpx.Client | None = None,
     key: str = "",
     on_segment: SegmentHandler | None = None,
+    live: tuple[dict, dict[str, Future[dict]]] | None = None,
 ) -> dict:
     run = run_directory(root, run_id)
     assets = run / "assets"
-    if not (assets / "manifest.json").is_file():
+    if live is None and not (assets / "manifest.json").is_file():
         raise RunError("Finish the lesson assets before rendering.")
     if threads < 1 or (review_path and client is not None):
         raise RunError("Use a positive thread count and choose either vision or a review file.")
     started = time.perf_counter()
     try:
-        with _exclusive(run), TemporaryDirectory(dir=run) as tmp:
+        # The active producer already owns the asset lock. The video lock
+        # also excludes a simultaneous replay after that producer finishes.
+        with (
+            nullcontext() if live else _exclusive(run),
+            _exclusive(run, ".video.lock"),
+            TemporaryDirectory(dir=run) as tmp,
+        ):
             work = Path(tmp)
-            lesson = _inputs(assets)
+            if live:
+                lesson, committed = live
+                pcm = _audio(assets, lesson)
+            else:
+                lesson = _inputs(assets)
             review = json.loads(review_path.read_bytes()) if review_path else {}
             if not isinstance(review, dict) or (
                 review_path
@@ -252,8 +274,11 @@ def render(
             selections = {}
 
             def prepare(scene):
-                begin = time.perf_counter()
                 sid = scene["id"]
+                if live:
+                    scene = bind_scene(scene, committed[sid].result())
+                    _verify_scene(assets, scene, pcm)
+                begin = time.perf_counter()
                 renderer, summary, selection = _render_scene(
                     assets, scene, work, cache, review.get(sid), key, client
                 )

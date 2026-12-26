@@ -52,7 +52,7 @@ def renewing(service, lease):
         thread.join()
 
 
-def generate(env, raw, root, run_id, check):
+def generate(env, raw, root, run_id, check, start_stream):
     if env.get("CHALK_ENABLE_PAID") != "1":
         raise RunError("Provider requests are disabled.")
     credentials = {**dotenv_values(".env", encoding="utf-8-sig", interpolate=False), **env}
@@ -78,6 +78,7 @@ def generate(env, raw, root, run_id, check):
             pruna_key=pruna,
             voice=options.voice,
             quality=options.quality,
+            opening=lambda clock, slots: start_stream(plan.title, clock, slots),
         )
         return plan.title
 
@@ -91,6 +92,29 @@ def poster(run: Path) -> bytes:
         return target.getvalue()
 
 
+@contextmanager
+def _publisher(service, lease, check):
+    # A single ordered publisher overlaps transfers and encoding. Keep
+    # at most two unpublished segments in memory, even on slow connections.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="publish") as pool:
+        pending = deque()
+
+        def send(index, data, duration):
+            check()
+            file = service.upload(data, "video/mp2t")
+            service.call("segment", **lease, index=index, duration=duration, file=file)
+
+        def queue(index, data, duration):
+            check()
+            if len(pending) >= 2:
+                pending.popleft().result()
+            pending.append(pool.submit(send, index, data, duration))
+
+        yield queue
+        for sent in pending:
+            sent.result()
+
+
 def process(service, job, env, threads=2):
     lease = {"id": job["id"], "lease": job["lease"]}
     reason = "source_invalid"
@@ -98,67 +122,77 @@ def process(service, job, env, threads=2):
         with renewing(service, lease) as check, TemporaryDirectory() as scratch:
             raw = b"".join(service.chunks(job["source"]))
             check()
-            run_id = "lesson"
-            root = Path(scratch)
-            checkpoint = {}
-            if job.get("checkpoint"):
-                review = unpack(raw, root / run_id)
-                title = job["title"]
-            elif job["kind"] == "generate":
-                reason = "generation_failed"
-                # Keep paid receipts across restarts. Never reuse a partial provider run.
-                root = Path("runs")
-                run_id = "generated-" + job["id"]
-                if job.get("attempt", 1) == 1:
-                    title = generate(env, raw, root, run_id, check)
-                else:
-                    # A pre-checkpoint job may have finished its assets on this host.
-                    # Never enter a paid stage when resuming, even if files are missing.
-                    reason = "source_invalid"
-                    title = job["title"]
-                check()
-                archive = pack(root / run_id)
-                reason = "storage_failed"
-                checkpoint["checkpoint"] = service.upload(archive, "application/zip")
-                del archive
-                review = None
-            else:
-                review = unpack(raw, root / run_id)
-                first = json.loads((root / run_id / "assets/s01/director.json").read_bytes())
-                title = str(first.get("heading", {}).get("text", ""))[:100] or "Saved lesson"
-            del raw
+            fresh = job["kind"] == "generate" and not job.get("checkpoint")
+            run_id = "generated-" + job["id"] if fresh else "lesson"
+            root = Path("runs") if fresh else Path(scratch)
             run = root / run_id
-            meta = json.loads((run / "assets" / "manifest.json").read_bytes())
-            service.call(
-                "start",
-                **lease,
-                **checkpoint,
-                totalSeconds=meta["duration_samples"] / meta["sample_rate"],
-                title=title,
-                sceneEnds=[s["end_sample"] / meta["sample_rate"] for s in meta["scenes"]],
-            )
-            reason = "render_failed"
-            # One ordered publisher can overlap network time with encoding. At
-            # most two unpublished segments are held. Back pressure bounds RAM.
-            with ThreadPoolExecutor(max_workers=1) as publisher:
-                pending = deque()
 
-                def send(index, data, duration):
-                    check()
-                    file = service.upload(data, "video/mp2t")
-                    service.call("segment", **lease, index=index, duration=duration, file=file)
-
-                def queue(index, data, duration):
-                    check()
-                    if len(pending) >= 2:
-                        pending.popleft().result()
-                    pending.append(publisher.submit(send, index, data, duration))
-
-                render(
-                    root=root, run_id=run_id, review_path=review, threads=threads, on_segment=queue
+            def announce(title, meta, **extra):
+                check()
+                service.call(
+                    "start",
+                    **lease,
+                    **extra,
+                    totalSeconds=meta["duration_samples"] / meta["sample_rate"],
+                    title=title,
+                    sceneEnds=[s["end_sample"] / meta["sample_rate"] for s in meta["scenes"]],
                 )
-                for sent in pending:
-                    sent.result()
+
+            with (
+                _publisher(service, lease, check) as queue,
+                ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview") as preview,
+            ):
+                video = None
+
+                def start_stream(title, clock, slots):
+                    nonlocal video
+                    announce(title, clock)
+                    video = preview.submit(
+                        render,
+                        root=root,
+                        run_id=run_id,
+                        threads=threads,
+                        live=(clock, slots),
+                        on_segment=queue,
+                    )
+
+                if fresh:
+                    # A clock alone is never evidence it is safe to repeat a paid request.
+                    if job.get("attempt", 1) != 1:
+                        raise RunError("Restore a verified generation checkpoint before resume.")
+                    reason = "generation_failed"
+                    title = generate(env, raw, root, run_id, check, start_stream)
+                    check()
+                    reason = "storage_failed"
+                    # Checkpoint as soon as the last asset commits, even if the
+                    # renderer failed. A replacement can then replay without spending.
+                    checkpoint = service.upload(pack(run), "application/zip")
+                    meta = json.loads((run / "assets" / "manifest.json").read_bytes())
+                    announce(title, meta, checkpoint=checkpoint)
+                    reason = "render_failed"
+                    if video is None:
+                        raise RunError("Missing preview timeline.")
+                    video.result()
+                else:
+                    review = unpack(raw, run)
+                    del raw
+                    if job.get("checkpoint"):
+                        title = job["title"]
+                    else:
+                        first = json.loads((run / "assets/s01/director.json").read_bytes())
+                        title = (
+                            str(first.get("heading", {}).get("text", ""))[:100] or "Saved lesson"
+                        )
+                    meta = json.loads((run / "assets" / "manifest.json").read_bytes())
+                    announce(title, meta)
+                    reason = "render_failed"
+                    render(
+                        root=root,
+                        run_id=run_id,
+                        review_path=review,
+                        threads=threads,
+                        on_segment=queue,
+                    )
             check()
             reason = "storage_failed"
             final = service.upload((run / "lesson.mp4").read_bytes(), "video/mp4")
@@ -191,6 +225,9 @@ def main():
     env = settings()
     # Independent region tracers already run in parallel.
     cv2.setNumThreads(1)
+    from .lettering import _reader
+
+    _reader()  # Preload the recognizer once, before the first lease.
     service = Control(env, "worker")
     name = secrets.token_hex(12)
     print("Worker ready.", flush=True)
