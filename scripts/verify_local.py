@@ -1,0 +1,243 @@
+"""Verify committed snapshots in isolated directories before Git sends any refs."""
+
+import argparse
+import ctypes
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager, suppress
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+CLIP = Path("outputs/checkpoint/Chalk-AI-Sarvam-Demo.mp4")
+BACKEND = "precompiled-2026-12-21-26984c6"
+WINDOWS = os.name == "nt"
+NPM = "npm.cmd" if WINDOWS else "npm"
+UV = ("uv", "run", "--frozen")
+
+
+def revisions(pre_push):
+    refs = ["HEAD"]
+    if pre_push:
+        refs = []
+        for line in sys.stdin.buffer:
+            _, oid, _, _ = line.split()
+            if oid.strip(b"0"):  # A deleted ref has no new tip.
+                refs.append(oid.decode("ascii"))
+    return dict.fromkeys(
+        subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+            cwd=ROOT,
+            text=True,
+        ).strip()
+        for ref in refs
+    )
+
+
+def environment(home):
+    # Allow system paths and package caches. Discard Git, provider, account and deployment overrides.
+    keep = (
+        "PATH PATHEXT SYSTEMROOT WINDIR SYSTEMDRIVE COMSPEC TEMP TMP TMPDIR LANG LC_ALL "
+        "LOCALAPPDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMDATA PROCESSOR_ARCHITECTURE "
+        "NUMBER_OF_PROCESSORS DISPLAY XAUTHORITY"
+    ).split()
+    env = {key: os.environ[key] for key in keep if key in os.environ}
+    home.mkdir()
+    cache = Path(os.environ["LOCALAPPDATA"]) if WINDOWS else Path.home() / ".cache"
+    scratch = home / ("AppData/Local" if WINDOWS else ".cache")
+    if WINDOWS:
+        # Chrome needs a coherent Windows profile to resolve its default data path.
+        # Playwright launches against its own temporary, non-default profile.
+        scratch.mkdir(parents=True)
+        env["LOCALAPPDATA"] = str(scratch)
+    binary = (
+        Path("convex/binaries")
+        / BACKEND
+        / ("convex-local-backend.exe" if WINDOWS else "convex-local-backend")
+    )
+    if (cache / binary).is_file():
+        target = scratch / binary
+        target.parent.mkdir(parents=True)
+        shutil.copy(cache / binary, target)
+    env.update(
+        HOME=str(home),
+        USERPROFILE=str(home),
+        APPDATA=str(home),
+        UV_CACHE_DIR=str(cache / ("uv/cache" if WINDOWS else "uv")),
+        UV_PYTHON=sys._base_executable,
+        UV_LINK_MODE="copy",
+        npm_config_cache=str(cache / "npm-cache" if WINDOWS else Path.home() / ".npm"),
+        PYTHONUTF8="1",
+        CONVEX_AGENT_MODE="anonymous",
+        CONVEX_DISABLE_TELEMETRY="1",
+        CHALK_ENABLE_PAID="0",
+    )
+    return env
+
+
+def check_ports():
+    for port in (3290, 3291):
+        with socket.socket() as sock:
+            if WINDOWS:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError as exc:
+                raise SystemExit(
+                    f"Cannot reserve localhost:{port}. Stop your development backend before pushing."
+                ) from exc
+
+
+@contextmanager
+def process_tree(proc):
+    # npm, Chrome and Convex spawn grandchildren. Only clean up this command's descendants.
+    if WINDOWS:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
+        if not job:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if not kernel.AssignProcessToJobObject(job, ctypes.c_void_p(proc._handle)):
+                if proc.poll() is None:
+                    raise ctypes.WinError(ctypes.get_last_error())
+            yield
+        finally:
+            kernel.TerminateJobObject(job, 1)
+            kernel.CloseHandle(job)
+    else:
+        try:
+            yield
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGINT)
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+                os.killpg(proc.pid, signal.SIGKILL)
+
+
+def verify(src, env):
+    def run(*command):
+        print("+", *command, flush=True)
+        with subprocess.Popen(
+            command,
+            cwd=src,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            start_new_session=not WINDOWS,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0,
+        ) as proc:
+            try:
+                with process_tree(proc):
+                    code = proc.wait(timeout=600)
+                    if code:
+                        raise subprocess.CalledProcessError(code, command)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    check_ports()
+    run("node", "-e", "if (process.versions.node.split('.')[0] !== '24') process.exit(1)")
+    run("uv", "sync", "--locked")
+    run(NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
+    run(NPM, "run", "check")
+    run("node", "studio/tests/auth.mjs")
+    targets = ("chalk", "tests", "scripts", "showcase")
+    run(*UV, "ruff", "check", *targets)
+    run(*UV, "ruff", "format", "--check", *targets)
+    run(*UV, "python", "-m", "pytest", "-q")
+    run(
+        *UV,
+        "python",
+        "-m",
+        "chalk",
+        "preview",
+        "--seconds",
+        "60",
+        "--topic",
+        "How does a rainbow form?",
+    )
+    if (ROOT / CLIP).is_file():
+        (src / CLIP).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / CLIP, src / CLIP)
+        run(*UV, "python", "showcase/build.py")
+        run("node", "showcase/check.mjs")
+    else:
+        print("No approved clip found. Skipping only the showcase media checks.", flush=True)
+
+    check_ports()
+    # --once waits for --start after a successful deployment and shuts down the backend on exit.
+    # Require a completion marker as well so an interrupted child cannot report success.
+    checks = [
+        "uv run --frozen python scripts/local.py",
+        "uv run --frozen python -m scripts.check_sessions --expiry",
+        "uv run --frozen python -m scripts.check_library",
+        "uv run --frozen python -m scripts.check_control",
+        "npm run test:chrome",
+        """node -e "require('fs').writeFileSync('.verified', 'ok', {flag:'wx'})" """.strip(),
+    ]
+    # On Windows the CLI detaches the shell. Keep its output even if a check fails.
+    log = src.parent / "integration.log"
+    try:
+        run(
+            "node",
+            "node_modules/convex/bin/main.js",
+            "dev",
+            "--once",
+            "--tail-logs",
+            "disable",
+            "--local-cloud-port",
+            "3290",
+            "--local-site-port",
+            "3291",
+            "--local-backend-version",
+            BACKEND,
+            "--start",
+            " && ".join(f"{check} >> ../integration.log 2>&1" for check in checks),
+        )
+    finally:
+        if log.exists():
+            print(log.read_text(encoding="utf-8", errors="replace"), flush=True)
+    if not (src / ".verified").is_file():
+        raise SystemExit("Local integration checks did not finish.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pre-push", action="store_true", help="Read Git's pre-push ref updates.")
+    for commit in revisions(parser.parse_args().pre_push):
+        start = time.monotonic()
+        print(f"Verifying {commit} in a clean export.", flush=True)
+        local = ROOT / ".local"
+        local.mkdir(exist_ok=True)
+        with TemporaryDirectory(prefix="verify-", dir=local) as folder:
+            tmp = Path(folder)
+            src = tmp / "src"
+            archive = tmp / "source.zip"
+            subprocess.run(
+                ["git", "--no-replace-objects", "archive", "--format=zip", "-o", archive, commit],
+                cwd=ROOT,
+                check=True,
+            )
+            with ZipFile(archive) as contents:
+                contents.extractall(src)
+            private = (".env", ".env.local", ".env.stage4", ".convex", ".verified")
+            if any((src / name).exists() for name in private):
+                raise SystemExit(
+                    "Private deployment state or a test marker is tracked. Push blocked."
+                )
+            verify(src, environment(tmp / "home"))
+        print(f"Passed {commit[:12]} in {time.monotonic() - start:.1f}s.", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Local verification failed. {exc}") from exc

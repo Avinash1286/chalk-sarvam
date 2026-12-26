@@ -1,0 +1,29 @@
+# Local checks before every push
+
+Install Git, uv, Python 3.12, Node 24 with npm and Google Chrome. From the repository root, enable the versioned hook once per clone.
+
+~~~sh
+git config --local core.hooksPath .githooks
+git config --local --get core.hooksPath
+~~~
+
+This selects the hooks in this repository for this clone. If you already use custom Git hooks, integrate this pre-push command with them first. Git stores this setting locally. Push from this configured clone to run the checks automatically. A local hook cannot enforce checks for a GitHub web edit or anyone pushing from another clone.
+
+Stop any development services using localhost ports 3290 or 3291 before pushing. Leave several minutes for the real session expiry, worker recovery and Chrome tests. The initial install may need network access to download packages and the pinned local Convex binary.
+
+To verify the latest commit manually, run the same gate without pushing.
+
+~~~sh
+uv run --no-project --python 3.12 python scripts/verify_local.py
+~~~
+
+## What runs
+
+Git sends the hook each ref it intends to update. The gate exports each distinct new commit to a private temporary directory under the ignored .local folder. Branch deletions have no new code to test. Uncommitted edits, untracked scripts and the checkout's environment files stay outside the export. Commit your fixes before retrying.
+
+1. Install locked Python and Node packages in the export with uv sync --locked and npm ci.
+2. Run npm run check, the Studio authentication test, Ruff lint and format checks, the full pytest suite and an offline 60-second lesson preview.
+3. Check the tracked showcase code. If outputs/checkpoint/Chalk-AI-Sarvam-Demo.mp4 is available, the showcase builder verifies its approved digest and Chrome tests the resulting site. See [the showcase guide](showcase/README.md) for the clip. A missing clip skips just the showcase media checks. An unexpected digest blocks the push.
+4. Start a fresh anonymous Convex backend on 3290 and 3291 using the version pinned in the verifier. Generate disposable local secrets with scripts/local.py, check session rotation and actual expiry, exercise library deletion and worker replacement, and run npm run test:chrome with the offline worker.
+
+The gate uses no provider keys, cloud deployment credentials or active development database. It never stops another service to free a port. A failed command, unavailable dependency, occupied port or incomplete integration run blocks the push. The temporary backend and export are removed at the end.

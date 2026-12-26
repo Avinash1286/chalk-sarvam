@@ -10,18 +10,18 @@ from dotenv import dotenv_values
 local = dotenv_values(".env.local", interpolate=False)
 url = "http://127.0.0.1:3290"
 site = "http://127.0.0.1:3291"
+# The CLI prefixes both public URLs in a Vite checkout. Every declared pair must agree.
+urls = {
+    (local.get(prefix + "CONVEX_URL"), local.get(prefix + "CONVEX_SITE_URL"))
+    for prefix in ("", "VITE_")
+    if prefix + "CONVEX_URL" in local or prefix + "CONVEX_SITE_URL" in local
+}
+overrides = ("CONVEX_DEPLOY_KEY", "CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY")
 if not (
     (local.get("CONVEX_DEPLOYMENT") or "").startswith("anonymous:")
-    and local.get("CONVEX_URL") == url
-    and local.get("CONVEX_SITE_URL") == site
-) or any(
-    os.getenv(k)
-    for k in (
-        "CONVEX_DEPLOYMENT",
-        "CONVEX_DEPLOY_KEY",
-        "CONVEX_SELF_HOSTED_URL",
-        "CONVEX_SELF_HOSTED_ADMIN_KEY",
-    )
+    and urls == {(url, site)}
+    and not os.getenv("CONVEX_DEPLOYMENT")
+    and not any(os.getenv(k) or local.get(k) for k in overrides)
 ):
     raise SystemExit(
         "Start the anonymous backend on 3290/3291 first. Clear other deployment overrides."
