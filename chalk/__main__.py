@@ -49,6 +49,16 @@ def _options(args: list[str] | None) -> argparse.Namespace:
     assets.add_argument("--voice", default=DEFAULT_VOICE, help="Bulbul v4 Flash English persona")
     assets.add_argument("--quality", choices=("high", "medium"), default="high")
     assets.add_argument("--workers", type=int, default=6, help="Parallel scenes per operation")
+    movie = commands.add_parser("render", help="Trace saved boards and encode a 1080p MP4 offline")
+    movie.add_argument("--run-id", required=True, help="Existing completed asset run")
+    movie.add_argument("--threads", type=int, default=2, help="H.264 encoder threads")
+    source = movie.add_mutually_exclusive_group()
+    source.add_argument(
+        "--review", type=Path, help="Reviewed assignment JSON for these exact boards"
+    )
+    source.add_argument(
+        "--vision", action="store_true", help="Use paid Cerebras vision for graphic assignment"
+    )
     return cli.parse_args(args)
 
 
@@ -74,9 +84,37 @@ def _assets(options: argparse.Namespace) -> dict:
     }
 
 
+def _render(options: argparse.Namespace) -> dict:
+    from .render import render
+
+    kwargs = dict(root=Path("runs"), run_id=options.run_id, threads=options.threads)
+    if options.vision:
+        key = os.getenv("CEREBRAS_API_KEY") or dotenv_values(
+            Path(".env"), encoding="utf-8-sig", interpolate=False
+        ).get("CEREBRAS_API_KEY")
+        with httpx.Client(trust_env=False, timeout=httpx.Timeout(180.0, connect=15.0)) as client:
+            result = render(**kwargs, client=client, key=key or "")
+    else:
+        result = render(**kwargs, review_path=options.review)
+    return dict(
+        status="render_complete",
+        scenes=len(result["scenes"]),
+        frames=result["frames"],
+        seconds=round(result["seconds"], 3),
+        width=result["width"],
+        height=result["height"],
+        fps=result["fps"],
+        unlocated_label_count=sum(len(s["unlocated_words"]) for s in result["scenes"]),
+        video_sha256=result["video_sha256"],
+    )
+
+
 def main(args: list[str] | None = None) -> int:
     options = _options(args)
     try:
+        if options.command == "render":
+            print(json.dumps(_render(options)))
+            return 0
         if options.command == "assets":
             print(json.dumps(_assets(options)))
             return 0

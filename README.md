@@ -6,7 +6,7 @@
 
 Chalk is a whiteboard lesson generator. Its planner starts with one concrete object, changes one thing at a time and brings the final drawing back to the opening question.
 
-**Stage 2 · Illustrated, narrated scenes.** Give Chalk a question and a duration. It plans the lesson, draws each whiteboard and records the narration. It also produces the word and drawing times needed for animation. The current command-line release ends with PNGs, a continuous WAV and the scene manifest. Video rendering comes next.
+**Stage 3 · Animated lessons.** Give Chalk a question and a duration. It plans a lesson, draws each board and records the narration. The command-line renderer reveals marker strokes in sync with the voice, then produces a verified 1080p MP4.
 
 ## Try the planner
 
@@ -49,6 +49,22 @@ Listen to `runs/sky-01/assets/lesson.wav` and open `runs/sky-01/assets/s01/image
 
 Use the same voice and quality on resume. No Cerebras key is needed for these stages.
 
+## Render the lesson
+
+Once the scene manifest is complete, run this command offline. It reads the saved drawings and audio. No provider key is required.
+
+```sh
+uv run --frozen python -m chalk render --run-id sky-01
+```
+
+Open `runs/sky-01/lesson.mp4`. The renderer uses the original 24 kHz narration and outputs 1920 × 1080 H.264 at 25 frames per second with one AAC track. The encoder uses two threads by default. To change that setting, pass `--threads 4`.
+
+- `render.json` records every region, cue frame, unlocated label, measured title offset and final board check. Compare the video hash to this report before relying on its measurements.
+- `assignment.json` records which phrase owns each graphic. To adjust timing, copy it to `runs/sky-01/review.json`. Keep each scene's signature, change any graphic's beat ID in `assignment`, and optionally set a word in `anchors` such as `{"g002": "scatter"}`. Use the exact word from the selected phrase. Chalk uses its first occurrence. Replay with `uv run --frozen python -m chalk render --run-id sky-01 --review runs/sky-01/review.json`. A successful render replaces the video, report and assignment.
+- For optional paid mapping, set `CEREBRAS_API_KEY` and pass `--vision` instead of a review. The worker sends each full drawing, spoken phrases and measured regions to Cerebras Inkling 2 Small. It keeps receipts in `runs/sky-01/vision/` separately from the rebuildable `render-cache/`. Replays verify the original request and response. An uncertain submission stops without a second charge attempt.
+
+Review the exported lesson before teaching. The mapper can misinterpret a repeated object or a misleading drawing instruction. OCR can miss overlapping or stylized words. A missing label appears in the report and Chalk never draws replacement text.
+
 ## How a lesson comes together
 
 1. [The brief](chalk/brief.py) sets the teaching goal, duration and subject guidance. A biological neuron needs recognizable structures. An artificial neural network needs a visible computation.
@@ -58,6 +74,8 @@ Use the same voice and quality on resume. No Cerebras key is needed for these st
 5. [Scene direction](chalk/direction.py) assigns one drawing and any lettering to each frozen phrase. It saves the full direction separately from the compact JSON sent to the illustrator. Each writing or direction stage has at most one correction, even across restarts.
 6. [The worker](chalk/assets.py) starts [Bulbul](https://docs.sarvam.ai/api-reference/text-to-speech/convert) and [Pruna P-Image-2](https://docs.pruna.ai/en/stable/docs_pruna_endpoints/performance_models/p-image-2.html) together as each direction finishes. Each board is one complete 1536 × 864 PNG, including the lettering. Each audio track is 24 kHz mono PCM16.
 7. [Saaras v4](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/word-level-timestamps) measures the words as soon as audio is ready. Longer clips split near quiet moments for the 30-second REST limit. [Alignment](chalk/alignment.py) matches the observations to the unmodified script, preserving repetitions, pauses and local offsets. A label uses the first word of its name in the assigned phrase, or the phrase onset for an unspoken caption.
+8. [Lettering](chalk/lettering.py) groups dark strokes and applies local OCR. [Region analysis](chalk/regions.py) moves the painted title to the measured center and gives each drawing and word its own pixels. [Grounding](chalk/grounding.py) associates parts with phrases using placement, color, the lesson palette and the relationships between shapes.
+9. [The animation engine](chalk/animation/image_scene.py) traces outlines and sweeps fills using the original colors. It reveals complete words on their cues. [The scheduler](chalk/cues.py) converts absolute audio sample positions to frames once across the lesson. [The encoder](chalk/encode.py) writes the video in one pass and decodes both tracks to check timestamps and duration.
 
 The planner assigns the duration across 2 to 14 connected scenes. Each director receives the same example and visual conventions, the state of its neighbors and the words available for narration. This lets directors work in parallel while maintaining continuity.
 
@@ -95,8 +113,8 @@ uv run --frozen ruff format --check chalk tests
 uv run --frozen python -m pytest -q
 ```
 
-The suite uses offline HTTP fixtures and real WAV and PNG codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. GitHub Actions does not need API keys.
+The suite uses offline HTTP fixtures and real WAV, PNG, H.264 and AAC codecs. It covers malformed replies, incomplete streams, overlap between audio and image work, interrupted transfers, exact cue timing, damaged files and duplicate requests. GitHub Actions does not need API keys.
 
 ## Next stages
 
-Next, locate lettering and drawings on the board, use Cerebras for ambiguous visual regions and reveal the original ink on the spoken cue. See [implementation status](IMPLEMENTATION_STATUS.md).
+Next comes authenticated generation, storage, browser playback and streaming. See [implementation status](IMPLEMENTATION_STATUS.md).

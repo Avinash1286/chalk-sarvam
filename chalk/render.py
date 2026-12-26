@@ -1,0 +1,295 @@
+"""Convert an immutable narrated lesson to a verified single-pass MP4."""
+
+import json
+import time
+from collections import Counter
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+import httpx
+import numpy as np
+from PIL import Image
+
+from . import speech, vision
+from .animation import ImageSceneError, ImageSceneRenderer, analysis_scope
+from .assets import ARTIFACTS, _exclusive
+from .cues import frame, schedule
+from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
+from .grounding import apply_review, host_for, local_assignment, word_anchors
+from .paid import digest
+from .pruna import _verify_png
+from .regions import measure
+from .run import RunError, _encode, _save, run_directory
+
+
+def _inputs(assets):
+    """Check each scene against its manifest and the continuous narration before rendering."""
+    m = json.loads((assets / "manifest.json").read_bytes())
+    if m["version"] != 1 or m["sample_rate"] != SAMPLE_RATE or not m["scenes"]:
+        raise RunError("Expected a complete Stage 2 lesson.")
+    wav = (assets / "lesson.wav").read_bytes()
+    if digest(wav) != m["audio_sha256"]:
+        raise RunError("The assembled voiceover has changed.")
+    pcm = speech.read_pcm(wav)
+    offset = 0
+    for i, scene in enumerate(m["scenes"], 1):
+        if (
+            scene["id"] != f"s{i:02}"
+            or scene["start_sample"] != offset
+            or scene["duration_samples"] <= 0
+            or scene["end_sample"] != offset + scene["duration_samples"]
+        ):
+            raise RunError("The scene order or audio timeline has changed.")
+        base = assets / scene["id"]
+        for name in ARTIFACTS:
+            if digest((base / name).read_bytes()) != scene["sha256"][name]:
+                raise RunError(f"{scene['id']} has a changed asset. Restore the original.")
+        end = scene["end_sample"]
+        if speech.read_pcm((base / "narration.wav").read_bytes()) != pcm[2 * offset : 2 * end]:
+            raise RunError("The scene voiceover does not match the assembled track.")
+        offset = end
+    if offset != m["duration_samples"] or len(pcm) != offset * 2:
+        raise RunError("The duration does not match the narration.")
+    return m
+
+
+def _scene_data(base, scene):
+    director = json.loads((base / "director.json").read_bytes())
+    track = json.loads((base / "timing.json").read_bytes())
+    if (
+        director["id"] != scene["id"]
+        or track["duration_samples"] != scene["duration_samples"]
+        or track["sample_rate"] != SAMPLE_RATE
+        or len(track["cues"]) != len(director["beats"])
+    ):
+        raise RunError("The saved illustration and voice timings do not agree.")
+    last = 0
+    for cue, beat in zip(track["cues"], director["beats"], strict=True):
+        if (
+            cue["beat_id"] != beat["id"]
+            or cue["phrase"] != beat["phrase"]
+            or not last <= cue["start_sample"] < cue["end_sample"] <= track["duration_samples"]
+            or any(
+                not cue["start_sample"] <= label["start_sample"] < cue["end_sample"]
+                for label in cue["labels"]
+            )
+        ):
+            raise RunError("Bad cue order or label outside the spoken phrase.")
+        last = cue["end_sample"]
+    return director, track
+
+
+def _mask_owners(board, events, members):
+    """Keep outlines readable without painting holes around later interior details."""
+    # Convert native part IDs to disjoint render events in one pass.
+    event_index = {pid: i for i, e in enumerate(events, 1) for pid in members[e["region_id"]]}
+    lookup = np.array([0, *(event_index[p["id"]] for p in board.parts)], dtype=np.int32)
+    result = lookup[board.owner]
+    graphics = [p for p in board.parts if p["kind"] == "graphic"]
+    delayed = {}
+    for part in graphics:
+        host = host_for(part, graphics)
+        if not host or host["pixels"] < 4000:
+            continue
+        x, y, r, b = part["box"]
+        a, c, u, v = host["box"]
+        if min(x - a, y - c, u - r, v - b) < 6:
+            continue  # A mark touching the outline is not an enclosed detail.
+        pid = host["id"]
+        idx = event_index[part["id"]]
+        if idx > event_index[pid]:
+            delayed[pid] = max(idx, delayed.get(pid, 0))
+    fills = {}
+    if delayed:
+        gray = cv2.cvtColor(board.pixels, cv2.COLOR_RGB2GRAY)
+        dark = (gray < 135) & (np.ptp(board.pixels, axis=2) < 55)
+        for i, p in enumerate(board.parts, 1):
+            idx = delayed.get(p["id"])
+            if idx is None:
+                continue
+            native = board.owner == i
+            # Keep the ink on its own cue and defer just the pastel wash.
+            core = native & dark
+            rim = cv2.dilate(core.view(np.uint8), np.ones((3, 3), np.uint8)).view(bool)
+            if core.sum() < 64 or (native & ~rim & (gray < 240)).sum() < 64:
+                continue
+            result[native & ~rim] = idx
+            fills[p["id"]] = events[idx - 1]["region_id"]
+    return result, fills
+
+
+def _stage(board, folder, count, events, members):
+    """Materialize lossless full-canvas masks, addressed only by internal IDs."""
+    folder.mkdir()
+    Image.fromarray(board.pixels).save(folder / "board.png", compress_level=1)
+    regions = []
+    owners, fills = _mask_owners(board, events, members)
+    for i, event in enumerate(events, 1):
+        rid = event["region_id"]
+        mask_name = rid + ".png"
+        owned = owners == i
+        Image.fromarray(owned).save(folder / mask_name, compress_level=1)
+        regions.append(
+            dict(id=rid, kind="text" if event["action"] == "show" else "graphic", mask=mask_name)
+        )
+    return {"image": "board.png", "frame_count": count, "regions": regions}, fills
+
+
+def _render_scene(assets, scene, work, cache, review, key, client):
+    scene_id = scene["id"]
+    directory = assets / scene_id
+    director, track = _scene_data(directory, scene)
+    raw = _verify_png((directory / "image" / "board.png").read_bytes())
+    with Image.open(BytesIO(raw)) as image:
+        board = measure(image, track)
+    graphics = [part for part in board.parts if part["kind"] == "graphic"]
+    signature = digest(_encode([scene["sha256"], board.parts, digest(board.owner.tobytes())]))
+    prompt = json.loads((directory / "prompt.json").read_bytes())
+    palette = prompt.get("palette_for_visible_features_only", {})
+    if client is not None and review is None:
+        assignment = vision.assign(
+            client=client,
+            key=key,
+            directory=assets.parent / "vision" / scene_id,
+            board=raw,
+            director=director,
+            candidates=graphics,
+        )
+        mode = "cerebras"
+    else:
+        assignment = local_assignment(graphics, director, palette, board.pixels.shape[1::-1])
+        mode = "local" if review is None else "reviewed"
+    assignment = apply_review(assignment, review, signature, {b["id"] for b in director["beats"]})
+    anchors = (
+        review.get("anchors", {}) if review else word_anchors(graphics, assignment, track, palette)
+    )
+    count, events, members = schedule(board, track, scene["start_sample"], assignment, anchors)
+    folder = work / scene_id
+    staged, fills = _stage(board, folder, count, events, members)
+    with analysis_scope():
+        renderer = ImageSceneRenderer(
+            staged,
+            events,
+            WIDTH,
+            HEIGHT,
+            FPS,
+            folder,
+            cache_dir=cache / "maps",
+            trace_cache_dir=cache / "traces",
+        )
+    check = renderer.manifest()
+    if not check["final_frame_equals_resized_source"]:
+        raise RunError("The final drawing differs from its staged board.")
+    expected = Counter(label["text"] for c in track["cues"] for label in c["labels"])
+    found = Counter(p["text"] for p in board.parts if p["kind"] == "text" and not p["title"])
+    missing = list((expected - found).elements())
+    title = next((p["id"] for p in board.parts if p.get("title")), None)
+    if track["heading"]["text"] and not title:
+        missing.insert(0, track["heading"]["text"])
+    centered = None
+    if title:
+        columns = np.flatnonzero(
+            (renderer.masks[title] & (renderer.source.max(axis=2) < 160)).any(axis=0)
+        )
+        if columns.size:
+            centered = float((columns[0] + columns[-1] + 1 - WIDTH) / 2)
+    summary = dict(
+        id=scene_id,
+        start_frame=frame(scene["start_sample"]),
+        frame_count=count,
+        source_sha256=scene["sha256"]["image/board.png"],
+        heading_shift_px=board.shift,
+        heading_offset_output_px=centered,
+        unlocated_words=missing,
+        mode=mode,
+        events=events,
+        members=members,
+        delayed_fills=fills,
+        parts=board.parts,
+        checks=check,
+    )
+    return renderer, summary, dict(signature=signature, assignment=assignment, anchors=anchors)
+
+
+def render(
+    *,
+    root: Path,
+    run_id: str,
+    threads: int = 2,
+    review_path: Path | None = None,
+    client: httpx.Client | None = None,
+    key: str = "",
+) -> dict:
+    run = run_directory(root, run_id)
+    assets = run / "assets"
+    if not (assets / "manifest.json").is_file():
+        raise RunError("Finish the lesson assets before rendering.")
+    if threads < 1 or (review_path and client is not None):
+        raise RunError("Use a positive thread count and choose either vision or a review file.")
+    started = time.perf_counter()
+    try:
+        with _exclusive(run), TemporaryDirectory(dir=run) as tmp:
+            work = Path(tmp)
+            lesson = _inputs(assets)
+            review = json.loads(review_path.read_bytes()) if review_path else {}
+            if not isinstance(review, dict) or (
+                review_path
+                and (
+                    review.keys() != {s["id"] for s in lesson["scenes"]}
+                    or any(not isinstance(row, dict) for row in review.values())
+                )
+            ):
+                raise RunError("Provide one review entry per scene.")
+            samples = lesson["duration_samples"]
+            count = frame(samples)
+            cache = run / "render-cache"
+            reports = []
+            selections = {}
+
+            def frames():
+                # Bound memory to one board and its traces even on a long lesson.
+                for scene in lesson["scenes"]:
+                    begin = time.perf_counter()
+                    sid = scene["id"]
+                    renderer, summary, selections[sid] = _render_scene(
+                        assets, scene, work, cache, review.get(sid), key, client
+                    )
+                    summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
+                    reports.append(summary)
+                    yield from renderer.frames()
+                    del renderer
+
+            out = work / "lesson.mp4"
+            encode_video(out, frames(), assets / "lesson.wav", frame_count=count, threads=threads)
+            encoded = time.perf_counter()
+            metrics = verify_video(
+                out, frame_count=count, duration_samples=samples, sample_rate=SAMPLE_RATE
+            )
+            result = dict(
+                **metrics,
+                seconds=samples / SAMPLE_RATE,
+                encode_including_setup_seconds=round(encoded - started, 3),
+                decode_check_seconds=round(time.perf_counter() - encoded, 3),
+                video_sha256=digest(out.read_bytes()),
+                audio_sha256=lesson["audio_sha256"],
+                scenes=reports,
+            )
+            # Publish only after all audio and video timestamps and all frame counts agree.
+            (run / "render.json").unlink(missing_ok=True)
+            out.replace(run / "lesson.mp4")
+            _save(run / "assignment.json", _encode(selections))
+            _save(run / "render.json", _encode(result))
+            return result
+    except (
+        ImageSceneError,
+        cv2.error,
+        ValueError,
+        TypeError,
+        IndexError,
+        KeyError,
+        AttributeError,
+        OSError,
+    ) as exc:
+        raise RunError("Could not render the saved lesson. Check the media and cue map.") from exc

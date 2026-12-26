@@ -1,0 +1,267 @@
+"""Resolve measured graphic groups against the director and the spoken lesson."""
+
+import colorsys
+import re
+from collections import defaultdict
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from .alignment import SAMPLE_RATE
+from .run import RunError
+
+
+def _tokens(s):
+    return {w.removesuffix("s") for w in re.findall("[a-z]+", s.lower()) if len(w) > 2}
+
+
+def _colors(rgb):
+    h, s, v = colorsys.rgb_to_hsv(*(n / 255 for n in rgb))
+    if s < 0.09 or v < 0.16:
+        return {"black", "grey", "gray"}
+    if 12 <= h * 360 < 43:
+        return {"orange", "peach"} if s < 0.63 else {"orange", "amber"}
+    for edge, names in [
+        (12, "red coral pink"),
+        (69, "yellow gold"),
+        (163, "green mint lime"),
+        (188, "teal turquoise cyan"),
+        (252, "blue sky navy"),
+        (301, "purple violet lavender"),
+        (346, "pink magenta"),
+        (361, "red coral"),
+    ]:
+        if h * 360 < edge:
+            return set(names.split())
+    return set()
+
+
+def _position(text):
+    words = _tokens(text)
+    if "left" in words:
+        return 0.11 if "far" in words else 0.33 if "center" in words else 0.2
+    if "right" in words:
+        return 0.89 if "far" in words else 0.67 if "center" in words else 0.8
+    if words & {"middle", "center", "centre"}:
+        return 0.5
+    return None
+
+
+def _shape(part, width, height):
+    x, y, r, b = part["box"]
+    long = max(r - x, b - y)
+    short = min(r - x, b - y)
+    if long < 0.055 * min(width, height):
+        return "dot"
+    if long >= 3 * short:
+        return "line"
+    if long < width * 0.12 and short > 0.73 * long:
+        return "round"
+    return "body"
+
+
+def _groups(parts, hosts, width, height):
+    # Repeated small shapes (a collection of dots, pips, etc.) are a single
+    # visual sentence. Disconnected parts on opposite sides stay independent.
+    groups = defaultdict(list)
+    for p in parts:
+        x, y, r, b = p["box"]
+        shape = _shape(p, width, height)
+        k = (
+            shape,
+            tuple(sorted(_colors(p["rgb"]))),
+            hosts[p["id"]]["id"]
+            if hosts[p["id"]]
+            else (round((x + r) / width), round((y + b) / height)),
+        )
+        host = hosts[p["id"]]
+        if host and max(r - x, b - y) < width * 0.10 and shape != "line":
+            # A painted edge may split one of a series of small insets.
+            # Keep those pieces with their peers even if the aspect ratios differ.
+            k = ("inset", k[1], host["id"])
+        elif shape not in ("dot", "round"):
+            k = p["id"]
+        groups[k].append(p)
+    return list(groups.values())
+
+
+def host_for(part, parts):
+    """Prefer a much larger surrounding shape to unrelated nearby marks."""
+    x, y, r, b = part["box"]
+
+    def contains(g):
+        a, c, u, v = g["box"]
+        return (
+            g["pixels"] >= 4 * part["pixels"]
+            and a <= x + 5
+            and c <= y + 5
+            and u >= r - 5
+            and v >= b - 5
+        )
+
+    return min(filter(contains, parts), key=lambda g: g["pixels"], default=None)
+
+
+def _aliases(colors, palette):
+    aliases = set()
+    if isinstance(palette, dict):
+        for k, v in palette.items():
+            if isinstance(v, str) and colors & _tokens(v):
+                aliases.update(_tokens(k))
+    return aliases - {"the", "and", "with", "from", "into", "for", "that", "this", "its"}
+
+
+def word_anchors(parts, assignment, track, palette):
+    """Start distinct accent marks on their noun within a long spoken phrase."""
+    cues = {c["beat_id"]: c for c in track["cues"]}
+    anchors = {}
+    accent_size = 0.02 * sum(p["pixels"] for p in parts)
+    for p in parts:
+        pid = p["id"]
+        cue = cues[assignment[pid]]
+        # Leave the opening composition and structural outlines on the phrase.
+        if cue is track["cues"][0] or p["pixels"] > accent_size:
+            continue
+        aliases = _aliases(_colors(p["rgb"]), palette)
+        for word in track["words"]:
+            t = word["start_sample"]
+            if not cue["start_sample"] <= t < cue["end_sample"]:
+                continue
+            if _tokens(word["text"]) & aliases:
+                if (
+                    t - cue["start_sample"] >= SAMPLE_RATE // 2
+                    and cue["end_sample"] - t >= SAMPLE_RATE
+                ):
+                    anchors[pid] = word["text"].strip(".,?!:;")
+                break
+    return anchors
+
+
+def local_assignment(parts, director, palette, size):
+    """Match color, shape, placement and spoken nouns. Prefer a distinct anchor per beat."""
+    width, height = size
+    beats = director["beats"]
+    hosts = {p["id"]: host_for(p, parts) for p in parts}
+    groups = _groups(parts, hosts, width, height)
+    if not groups or not beats:
+        raise RunError("Each scene needs at least one drawing and one spoken phrase.")
+    scores = np.zeros((len(groups), len(beats)))
+    for i, group in enumerate(groups):
+        part = max(group, key=lambda p: p["pixels"])
+        colors = _colors(part["rgb"])
+        shape = _shape(part, width, height)
+        x, y, r, b = part["box"]
+        norms = ((x + r) / (2 * width), (y + b) / (2 * height))
+        aliases = _aliases(colors, palette)
+        introduced = set()
+        for j, beat in enumerate(beats):
+            drawing = _tokens(beat["drawing"].split(" with ")[0])
+            position = _position(beat["position"])
+            terms = _tokens(beat["phrase"])
+            score = 2.7 if colors & drawing else 1.6 * bool(colors & _tokens(beat["drawing"]))
+            score += 3.0 * bool(terms & aliases) + 1.2 * bool(aliases & _tokens(beat["drawing"]))
+            if aliases & terms & introduced:
+                score -= 1.2  # A recap should rarely own the first sight of an object.
+            introduced.update(terms)
+            if position is not None:
+                score += 1.6 - 4 * abs(norms[0] - position)
+            conflicting = drawing & {
+                "red",
+                "blue",
+                "orange",
+                "yellow",
+                "green",
+                "purple",
+                "pink",
+                "teal",
+            } and not colors & _tokens(beat["drawing"])
+            if conflicting:
+                score -= 1.0
+            if shape == "line":
+                score += 2.8 * bool(
+                    drawing & {"line", "arrow", "connector", "edge", "thin", "fiber"}
+                )
+            elif shape == "dot":
+                score += 2.8 * bool(drawing & {"dot", "tiny", "small", "particle", "point"})
+            elif shape == "round":
+                score += 1.5 * bool(drawing & {"circle", "ring", "rounded", "disc", "shape"})
+            else:
+                score += 1.5 * bool(drawing & {"large", "broad", "whole", "big", "main"})
+                if part["pixels"] > width * height * 0.05:
+                    score += 2.0 * (j == 0)
+            if "line" in drawing and shape != "line":
+                score -= 1.2
+            if "arrow" in drawing and shape == "line" and colors & drawing:
+                score += 1.7
+            if shape == "body" and "rounded" in drawing and max(r - x, b - y) < width * 0.18:
+                score += 3.5 * bool(colors & drawing)
+            # Reading order is a tie breaker, never an instruction to draw
+            # an invented object just to have one drawing for every sentence.
+            scores[i, j] = score - abs(norms[0] - (j + 0.5) / len(beats))
+    chosen = scores.argmax(axis=1)
+    # Keep strong visual anchors when the director repeats a drawing or when
+    # a recap has no independent ink. Only settle close calls across phrases.
+    loss = scores.max(axis=1, keepdims=True) - scores
+    for i, j in zip(*linear_sum_assignment(loss), strict=True):
+        if loss[i, j] <= 0.35:
+            chosen[i] = j
+    if not np.any(chosen == 0):
+        chosen[np.argmin(loss[:, 0])] = 0
+    mapped = {p["id"]: int(j) for g, j in zip(groups, chosen, strict=True) for p in g}
+    for part in sorted(parts, key=lambda a: -a["pixels"]):
+        parent = hosts[part["id"]]
+        if not parent:
+            continue
+        child = part["id"]
+        base = parent["id"]
+        # Floating insets need their supporting drawing first. A single inset
+        # using the parent's color (e.g. shading) has no separate spoken cue.
+        if mapped[base] > mapped[child] and _shape(parent, width, height) == "body":
+            mapped[base] = mapped[child]
+        if _colors(parent["rgb"]) == _colors(part["rgb"]):
+            peers = [
+                p
+                for p in parts
+                if p is not part
+                and _colors(part["rgb"]) & _colors(p["rgb"])
+                and hosts[p["id"]] is parent
+            ]
+            if not peers:
+                mapped[child] = mapped[base]
+    # Edge fragments of the same saturated object stay together.
+    for part in parts:
+        if part["pixels"] > 4000:
+            continue
+        x, y, r, b = part["box"]
+        for other in parts:
+            if other["pixels"] <= part["pixels"] or other["pixels"] > 4000:
+                continue
+            a, c, u, v = other["box"]
+            if (
+                max(x - u, a - r, y - v, c - b) <= 6
+                and np.linalg.norm(np.subtract(part["rgb"], other["rgb"])) < 22
+            ):
+                mapped[part["id"]] = mapped[other["id"]]
+                break
+    return {k: beats[j]["id"] for k, j in mapped.items()}
+
+
+def apply_review(mapping, review, signature, beats):
+    """Reject displaced manual annotations after any pixel, cue or geometry change."""
+    if review is None:
+        return mapping
+    if not isinstance(review, dict) or review.get("signature") != signature:
+        raise RunError("The reviewed drawing map does not match these scene inputs.")
+    selected = review.get("assignment")
+    if (
+        not isinstance(selected, dict)
+        or selected.keys() != mapping.keys()
+        or any(v not in beats for v in selected.values())
+    ):
+        raise RunError("The reviewed drawing map must assign every graphic to a spoken beat.")
+    anchors = review.get("anchors", {})
+    if not isinstance(anchors, dict) or any(
+        k not in mapping or not isinstance(v, str) or not v.strip() for k, v in anchors.items()
+    ):
+        raise RunError("Expected word anchors for known graphics.")
+    return selected

@@ -43,11 +43,35 @@ The reviewed sample has three 1536 × 864 drawings and 61.354 seconds of audio. 
 
 The initial media command took 10.377 seconds with a previously prepared plan and script. Two boards received a separate visual review pass, retaining the original audio. The reviewer selected the original first and second drawings and revised third drawing. Selection and review time are excluded from the command time. Two offline replays verified the selected files without network access.
 
-Four requests in other development trials timed out with uncertain billing. They were left untouched. The provider can still introduce unwanted diagram marks and imprecise explanations. Keep human review before use as teaching material. Animation, playback and streaming performance remain unmeasured.
+Four requests in other development trials timed out with uncertain billing. They were left untouched. The provider can still introduce unwanted diagram marks and imprecise explanations. Keep human review before use as teaching material. At this stage animation and playback had yet to be measured.
+
+## Stage 3 · Word-timed whiteboard animation
+
+- [x] Verify every saved board, timing file and voice track before rendering. Check each scene against the exact samples in the full narration.
+- [x] Use local OCR, measured heading placement and disjoint pixel masks. Separate attached fibers, inset shapes and lettering.
+- [x] Associate drawings with spoken phrases locally. Support word-level adjustments in a reviewed assignment bound to the original inputs.
+- [x] Add optional whole-board mapping with Cerebras Inkling 2 Small, immutable receipts and offline replay.
+- [x] Trace marker strokes, delay fills around upcoming details, show lettering instantly and cache reusable traces.
+- [x] Produce a fast-start 1080p25 H.264/AAC MP4. Check the complete source frame before compression and verify every decoded timestamp after encoding.
+- [x] Inspect both automatic and reviewed timing on a previously recorded three-scene lesson.
+- [ ] Run an authorized live check of optional Cerebras mapping. The HTTP path and receipt recovery have been exercised with fixtures.
+
+### Offline render check · December 26, 2026
+
+221 tests passed locally. The integration tests cover fractional cuts, visible text onset, stale reviews, damaged assets, trace reuse and vision receipt replay. They use the actual media codecs.
+
+The saved one-minute lesson provided three boards, 131 words and 1,472,500 continuous narration samples. The first pass exposed detached parts and premature holes around later details. Grouping now considers the surrounding shape. The renderer can draw the dark outline first and apply its original interior colors with the later cue.
+
+| Local replay | Setup, tracing and encoding | Full decode check |
+|---|---:|---:|
+| Automatic mapping | 23.359 s | 2.671 s |
+| Reviewed phrase and word assignments | 23.099 s | 4.389 s |
+
+These are individual offline runs with existing media and reusable local caches. They exclude planning, provider latency, human review and browser startup. No new provider requests were made. The reviewed version used a private cue map to resolve misleading drawing instructions and time actions within long phrases.
+
+The reviewed export has 1,534 video frames, 61.354 seconds of narration and 5.83 ms of final picture hold. All three headings were within one output pixel of center. Both spoken labels were absent one frame before their onsets and visible in full at frames 219 and 885. All three completed RGB frames matched the centered boards before H.264 compression. The second drawing has an extra green mark above an arrow. It remains in the video because the board is preserved. This single example does not establish accuracy across subjects.
 
 ## Next milestones
-
-- [ ] Localize text and illustrations, resolve ambiguous geometry with Cerebras and reveal original pixels.
 - [ ] Connect the private API, Convex scheduling and file storage, authentication and Studio.
-- [ ] Verify live playback, MP4 assembly, recovery, deletion and account isolation.
+- [ ] Verify live playback, streamed MP4 assembly, recovery, deletion and account isolation.
 - [ ] Publish a measured browser demo and release notes.
