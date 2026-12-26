@@ -1,0 +1,99 @@
+"""Turn relative scene weights and narrative choices into a reproducible lesson."""
+
+import re
+from typing import get_args
+
+from .lesson import Heading, LessonPlan, LessonRequest, Role
+
+
+def distribute_words(total: int, weights: list[int]) -> list[int]:
+    """Scale model suggestions to the available narration, preserving even very small scenes."""
+    count = len(weights)
+    minimum = 20
+    if count < 2 or total < count * minimum or min(weights) < 1:
+        raise ValueError("Impossible word allocation")
+    scale = total / sum(weights)
+    words = [max(minimum, round(w * scale)) for w in weights]
+
+    def balance(start: int) -> None:
+        delta = total - sum(words)
+        for i in range(count - 1, start - 1, -1):
+            if not delta:
+                break
+            change = max(delta, minimum - words[i])
+            words[i] += change
+            delta -= change
+
+    balance(0)
+    if count == 3:
+        # Give the mechanism and payoff time when the hook runs long.
+        shift = max(0, words[0] - round(total / 3))
+        words[0] -= shift
+        words[1] += (shift + 1) // 2
+        words[2] += shift // 2
+    elif count >= 4:
+        words[0] = min(round(total * 1.15 / count), total - minimum * (count - 1))
+        balance(1)
+    return words
+
+
+def normalize_plan(data: object, request: LessonRequest) -> LessonPlan:
+    """Only repair mechanical fields. Missing teaching content remains an error."""
+    if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
+        raise ValueError("Expected a scene list")
+    if len(data["scenes"]) != request.scene_count:
+        raise ValueError("Scene count does not match duration")
+    ordered = []
+    for index, proposed in enumerate(data["scenes"], start=1):
+        if not isinstance(proposed, dict):
+            raise ValueError("Expected a scene object")
+        role = proposed.get("story_role", "")
+        if isinstance(role, str):
+            role = re.sub(r"[^a-z]+", "_", role.lower()).strip("_")
+            if role not in get_args(Role.__value__):
+                role = ""
+        ordered.append({**proposed, "id": f"s{index:02d}", "story_role": role})
+
+    plan = LessonPlan.model_validate({**data, "scenes": ordered})
+    heading = plan.heading_placement
+    if not heading.user_quote or heading.user_quote not in request.topic:
+        plan.heading_placement = Heading(alignment="center", user_quote="")
+
+    words = distribute_words(request.target_words, [s.target_words for s in plan.scenes])
+    for scene, allocation in zip(plan.scenes, words, strict=True):
+        scene.target_words = allocation
+    return plan
+
+
+def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
+    """Give every scene its neighbors without waiting for their artwork."""
+    scenes = plan.scenes
+    shared = plan.model_dump(exclude={"scenes"})
+    outline = [
+        s.model_dump(include={"id", "title", "micro_idea", "handoff_question"}) for s in scenes
+    ]
+    neighbors = [s.model_dump(exclude={"claims_risk", "target_words"}) for s in scenes]
+    jobs = []
+    for i, scene in enumerate(scenes):
+        first, last = i == 0, i == len(scenes) - 1
+        job = {
+            "topic": request.topic,
+            "target_seconds": request.seconds,
+            "lesson_plan": {
+                **shared,
+                "outline": outline[:2] if first and len(scenes) >= 4 else outline,
+            },
+            "scene_plan": scene.model_dump(),
+            "target_words": scene.target_words,
+            "previous_scene": None if first else neighbors[i - 1],
+            "next_scene": None if last else neighbors[i + 1],
+            "is_opening": first,
+            "is_finale": last,
+        }
+        if (first or last) and len(scenes) > 2:
+            other = scenes[-1] if first else scenes[0]
+            job["callback_board"] = other.model_dump(
+                include={"id", "opens_on", "micro_idea", "visual_topology"}
+            )
+        jobs.append(job)
+    return jobs

@@ -1,0 +1,54 @@
+import pytest
+
+
+@pytest.fixture
+def orbit():
+    """Synthetic model output used only in contract and transport tests."""
+    sequence = [
+        ("The falling stone", "Drop a stone", "Why does a satellite stay up?", "hook"),
+        ("A sideways throw", "Keep the same cliff", "Where will it land?", "worked example"),
+        ("Missing the ground", "Keep the falling arc", "", "result"),
+    ]
+    return {
+        "title": "Why a satellite stays up",
+        "lesson_arc": {
+            "learner_level": "First physics lesson",
+            "aha_sentence": "In a circular orbit, Earth curves away as fast as the satellite falls.",
+            "core_misconception": "Gravity disappears in space.",
+            "running_example": "A stone thrown from a very high cliff.",
+            "analogy_map": "Ignore air resistance. Treat the stone as a satellite.",
+        },
+        "hook_object": "One orange stone at a cliff edge",
+        "visual_conventions": ["Orange stone, blue arc and a round Earth in cross section."],
+        "heading_placement": {"alignment": "center", "user_quote": ""},
+        "scenes": [
+            {
+                "id": f"s{i:02d}",
+                "title": title,
+                "micro_idea": idea,
+                "opens_on": opener,
+                "handoff_question": question,
+                "visual_topology": topology,
+                "story_role": role,
+                "target_words": 40,
+                "claims_risk": "low",
+            }
+            for i, ((title, opener, question, role), idea, topology) in enumerate(
+                zip(
+                    sequence,
+                    [
+                        "Gravity pulls down.",
+                        "A throw covers distance as it falls.",
+                        "The ground curves away.",
+                    ],
+                    [
+                        "An orange stone falls towards the ground.",
+                        "A second arc reaches farther right.",
+                        "The arc bends around Earth and reconnects.",
+                    ],
+                    strict=True,
+                ),
+                start=1,
+            )
+        ],
+    }
