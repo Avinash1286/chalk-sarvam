@@ -243,3 +243,13 @@ The [pre-push suite](LOCAL_CHECKS.md) runs from a clean export of the outgoing c
 - [x] Include the public build and playback tests in the [local release checks](LOCAL_CHECKS.md).
 
 The complete local replay of the 29.04-second Bengali sky lesson had no post-start waits, playback resets or dropped frames. These are saved-video playback checks. See [Stage 8](#stage-8) for fresh-generation measurements and the [public release guide](showcase/README.md) for the deployed-site check.
+
+## Stage 10
+
+- [x] Write two practice questions in each lesson's language. Resolve their replay ranges from the existing caption cues at build time.
+- [x] Let learners check their answers, replay a short explanation in the original player and revisit missed questions. Keep the completion mark in page memory.
+- [x] Add a language picker to New chat and Gallery with 14 localized prompts. Six languages have recordings and eight offer prompt previews only. Preserve typed drafts on language changes and keep the public generation controls offline.
+- [x] Exercise all seven public lessons and the generation restrictions in Chrome, including narrow screens and keyboard interaction.
+- [x] Include the new gallery tests in the local release suite. See [publishing instructions](showcase/README.md) for the separate production check.
+
+Installed Chrome 159 tested the static build at 1440, 375 and 320 CSS pixels. All 14 questions were exercised on desktop. The neuron lesson also passed on both phone widths. A replay of its first explanation paused at 20.644 seconds for a caption ending at 20.634 seconds in one local trial. The saved Bengali lesson played to the end with zero recorded waits, resets or dropped frames. The browser checked both prompt boxes in all 14 languages. Generate, Enter and the microphone showed the availability notice with no backend requests or microphone access. These checks used existing video files. They do not measure fresh generation or establish translation quality.

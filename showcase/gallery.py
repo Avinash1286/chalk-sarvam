@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unicodedata import normalize
 
 import av
 
@@ -24,6 +25,8 @@ def webvtt(cues: list[list], seconds: float) -> str:
     lines = ["WEBVTT", ""]
     previous = 0
     for start, end, phrase in cues:
+        if type(start) is not int or type(end) is not int:
+            raise ValueError("Expected caption times in whole milliseconds.")
         if not previous <= start < end <= round(seconds * 1000):
             raise ValueError("Caption timing falls outside its own interval.")
         if not phrase.strip() or any(token in phrase for token in ("<", "-->", "\n", "\r")):
@@ -33,6 +36,50 @@ def webvtt(cues: list[list], seconds: float) -> str:
     if not previous:
         raise ValueError("Review the lesson captions before publishing.")
     return "\n".join(lines)
+
+
+def practice_for(item: dict, questions: list[dict]) -> list[dict]:
+    """Resolve inclusive caption indices against the same cues used for the transcript."""
+    slug, cues = item["slug"], item["captions_ms"]
+    if not isinstance(questions, list) or len(questions) != 2:
+        raise ValueError(f"Expected two practice questions for {slug}.")
+    result = []
+    for number, row in enumerate(questions, 1):
+        where = f"{slug} question {number}"
+        if not isinstance(row, dict) or row.keys() != {
+            "question",
+            "choices",
+            "answer",
+            "explanation",
+            "from",
+            "to",
+        }:
+            raise ValueError(f"Unexpected practice fields for {where}.")
+        choices = row["choices"]
+        if not isinstance(choices, list) or len(choices) != 3:
+            raise ValueError(f"Expected three choices for {where}.")
+        for text in (row["question"], row["explanation"], *choices):
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"Expected nonempty text for {where}.")
+        if len({normalize("NFC", text.strip()).casefold() for text in choices}) != 3:
+            raise ValueError(f"Expected distinct choices for {where}.")
+        answer = row["answer"]
+        if type(answer) is not int or not 0 <= answer < len(choices):
+            raise ValueError(f"Invalid answer index for {where}.")
+        first, last = row["from"], row["to"]
+        if type(first) is not int or type(last) is not int or not 0 <= first <= last < len(cues):
+            raise ValueError(f"Invalid caption range for {where}.")
+        result.append(
+            {
+                "question": row["question"],
+                "choices": choices,
+                "answer": answer,
+                "explanation": row["explanation"],
+                "startMs": cues[first][0],
+                "endMs": cues[last][1],
+            }
+        )
+    return result
 
 
 def excerpt(data: bytes, stop_frame: int, stop_sample: int) -> bytes:
@@ -79,7 +126,7 @@ def inspect(data: bytes, poster_frame: int) -> tuple[float, bytes]:
         return float(video.duration * video.time_base), poster.getvalue()
 
 
-def build(lessons: list[dict], sources: Path, out: Path) -> None:
+def build(lessons: list[dict], sources: Path, out: Path, *, practice: dict) -> None:
     allowed = {"catalog.json"}
     for item in lessons:
         slug = item["slug"]
@@ -88,6 +135,8 @@ def build(lessons: list[dict], sources: Path, out: Path) -> None:
         allowed.update(f"{slug}.{ext}" for ext in ("mp4", "jpg", "vtt"))
     if not lessons or out.resolve() != out:
         raise ValueError("Expected a dedicated public gallery media directory.")
+    if not isinstance(practice, dict) or practice.keys() != {item["slug"] for item in lessons}:
+        raise ValueError("Practice must cover exactly the reviewed lessons.")
     out.mkdir(parents=True, exist_ok=True)
     for path in out.iterdir():
         if (
@@ -119,7 +168,12 @@ def build(lessons: list[dict], sources: Path, out: Path) -> None:
         files[f"{slug}.jpg"] = poster
         files[f"{slug}.vtt"] = webvtt(item["captions_ms"], seconds).encode()
         catalog.append(
-            {**{k: item[k] for k in PUBLIC_FIELDS}, "seconds": seconds, "captioned": True}
+            {
+                **{k: item[k] for k in PUBLIC_FIELDS},
+                "seconds": seconds,
+                "captioned": True,
+                "practice": practice_for(item, practice[slug]),
+            }
         )
 
     # Finish checking every source before writing any public bytes.
@@ -130,5 +184,6 @@ def build(lessons: list[dict], sources: Path, out: Path) -> None:
 
 if __name__ == "__main__":
     items = json.loads((HERE / "lessons.json").read_bytes())
-    build(items, HERE.parent / "outputs", HERE / "gallery-dist" / "media")
-    print(f"Packaged {len(items)} gallery lessons with captions and posters.")
+    practice = json.loads((HERE / "practice.json").read_bytes())
+    build(items, HERE.parent / "outputs", HERE / "gallery-dist" / "media", practice=practice)
+    print(f"Packaged {len(items)} gallery lessons with captions, posters and practice questions.")

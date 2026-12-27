@@ -85,6 +85,70 @@ async function checkLayout(page, view, width) {
   }
 }
 
+async function checkLanguages(page, lessons, width, expanded) {
+  const box = page.getByLabel("Ask a question");
+  const selector = page.getByRole("combobox", { name: "Prompt language" });
+  const options = await selector
+    .locator("option")
+    .evaluateAll((nodes) => nodes.map((option) => option.value));
+  const recorded = [
+    ...new Set(lessons.map((lesson) => lesson.language)),
+  ].sort();
+  assert.equal(new Set(options).size, 14);
+  assert.deepEqual(
+    (
+      await selector
+        .locator("optgroup")
+        .first()
+        .locator("option")
+        .evaluateAll((nodes) => nodes.map((option) => option.value))
+    ).sort(),
+    recorded,
+  );
+  const placeholders = new Set();
+  for (const name of options) {
+    await selector.selectOption(name);
+    const placeholder = await box.getAttribute("placeholder");
+    assert(placeholder?.trim());
+    placeholders.add(placeholder);
+    if (name === "Urdu") assert.equal(await box.getAttribute("dir"), "rtl");
+    if (expanded) {
+      const hasLessons = recorded.includes(name);
+      const expected = lessons.filter(
+        (l) => l.language === (hasLessons ? name : "English"),
+      );
+      const actual = await page
+        .locator(".chat .actions a")
+        .evaluateAll((nodes) => nodes.map((a) => a.pathname));
+      assert.deepEqual(
+        actual,
+        expected.map((l) => "/lesson/" + l.slug),
+      );
+      if (!hasLessons)
+        assert(
+          (await page.locator(".chat form + p").textContent()).includes(
+            "preview only",
+          ),
+        );
+      if (name === "Nepali" || name === "Telugu")
+        await checkLayout(page, "prompt-" + name, width);
+    }
+  }
+  assert.equal(placeholders.size, options.length);
+  await box.fill("Draft to keep");
+  await selector.selectOption("Nepali");
+  assert.equal(await box.inputValue(), "Draft to keep");
+  assert.equal(await box.getAttribute("lang"), "ne");
+  console.log(
+    width + "px",
+    expanded ? "New chat" : "Gallery",
+    options.length,
+    "prompt languages,",
+    recorded.length,
+    "with recordings",
+  );
+}
+
 async function checkToast(page, width) {
   const prompt = page.getByLabel("Ask a question");
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -102,6 +166,133 @@ async function checkToast(page, width) {
     await toast.waitFor({ state: "hidden" });
     await page.locator("a[data-lesson]").first().waitFor();
   }
+}
+
+async function checkPractice(page, lesson, width, video) {
+  assert.equal(lesson.practice.length, 2);
+  const [first, second] = lesson.practice;
+  const timed = lesson.slug === "neurons" && width === 1440;
+  const toggle = page.locator("[data-practice-toggle]");
+  const panel = page.locator(".practice");
+  const choices = panel.locator(".practice-choice");
+  const feedback = panel.locator(".practice-feedback");
+  const advance = panel.locator("[data-advance]");
+  const result = panel.locator(".practice-result");
+  const player = await video.elementHandle();
+  const paused = async () => {
+    assert.equal(await page.locator("video").count(), 1);
+    assert(await player.evaluate((v) => v.isConnected && v.paused));
+  };
+
+  async function answer(q, correct) {
+    const question = panel.locator(".practice-question");
+    await question.waitFor();
+    assert.equal(await question.textContent(), q.question);
+    assert.equal(await choices.count(), 3);
+    for (const [i, choice] of q.choices.entries()) {
+      assert((await choices.nth(i).textContent()).includes(choice));
+      assert(await choices.nth(i).isEnabled());
+    }
+    await choices.nth(correct ? q.answer : (q.answer + 1) % 3).press("Enter");
+    await feedback.waitFor();
+    assert.equal(await feedback.getAttribute("data-correct"), String(correct));
+    assert((await feedback.textContent()).includes(q.explanation));
+    assert.equal(
+      await panel.locator('.practice-choice[aria-disabled="true"]').count(),
+      3,
+    );
+    // Keyboard activation must not let a learner change a scored answer.
+    await choices.nth(q.answer).press("Enter");
+    assert.equal(await feedback.getAttribute("data-correct"), String(correct));
+  }
+
+  async function replay(q) {
+    const button = panel.locator("[data-replay]");
+    const cueIndex = await player.evaluate(
+      (v, ms) =>
+        Array.from(v.textTracks[0].cues).findIndex(
+          (c) => Math.round(c.startTime * 1000) === ms,
+        ),
+      q.startMs,
+    );
+    assert(cueIndex >= 0);
+    assert.equal(
+      await button.locator("time").textContent(),
+      await page.locator(".transcript time").nth(cueIndex).textContent(),
+    );
+    await button.click();
+    await page.waitForFunction(
+      ({ v, start }) =>
+        v.isConnected &&
+        !v.paused &&
+        !v.seeking &&
+        v.readyState >= 2 &&
+        Math.abs(v.currentTime - start) < 1,
+      { v: player, start: q.startMs / 1000 },
+    );
+    assert.equal(await page.locator("video").count(), 1);
+  }
+
+  await toggle.click();
+  await panel.waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await paused();
+  await answer(first, false);
+  await checkLayout(page, "practice-" + lesson.slug, width);
+  await replay(first);
+  if (timed) {
+    await page.waitForFunction((v) => v.paused, player, {
+      timeout: first.endMs - first.startMs + 10000,
+    });
+    const stopMs = await player.evaluate((v) =>
+      Math.round(v.currentTime * 1000),
+    );
+    assert(
+      Math.abs(stopMs - first.endMs) < 350,
+      "Replay missed the cue boundary",
+    );
+    console.log("Practice replay", lesson.slug, {
+      stopMs,
+      expectedMs: first.endMs,
+    });
+  }
+  await advance.click();
+  await paused();
+  await answer(second, true);
+  await replay(second);
+  await advance.click();
+  await paused();
+  await result.waitFor();
+  assert.equal(await result.getAttribute("data-score"), "1");
+  await panel.locator("[data-retry]").click();
+  await answer(first, true);
+  await advance.click();
+  await result.waitFor();
+  assert.equal(await result.getAttribute("data-score"), "2");
+  await panel.locator("[data-restart]").click();
+  await answer(first, true);
+  await replay(first);
+  await toggle.click();
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  await paused();
+
+  if (timed) {
+    // The last line starts after the prior replay's stop point. A stale
+    // boundary would immediately pause normal transcript playback here.
+    const last = page.locator(".transcript button").last();
+    if (!(await last.isVisible())) await page.locator("summary").click();
+    await last.click();
+    await page.waitForFunction((v) => {
+      const cues = v.textTracks[0].cues;
+      return (
+        !v.paused &&
+        !v.seeking &&
+        v.currentTime > cues[cues.length - 1].startTime + 0.5
+      );
+    }, player);
+  }
+  await player.dispose();
 }
 
 async function checkLesson(page, lesson, width, complete) {
@@ -186,8 +377,10 @@ async function checkLesson(page, lesson, width, complete) {
       );
     });
   }
+  await checkPractice(page, lesson, width, video);
   await page.goBack();
   await card(page, lesson).waitFor();
+  await card(page, lesson).locator(".practiced").waitFor();
   assert(
     await page
       .locator("video")
@@ -196,7 +389,7 @@ async function checkLesson(page, lesson, width, complete) {
   console.log(
     width + "px",
     lesson.slug,
-    "1080p, decoded audio, seek, range and back passed",
+    "1080p, decoded audio, seek, range, practice, replay, retry and back passed",
   );
 }
 
@@ -276,6 +469,7 @@ try {
     await page.setViewportSize({ width, height: width < 500 ? 740 : 900 });
     await page.goto("/");
     await gallery(page, lessons, width);
+    await checkLanguages(page, lessons, width, false);
     await checkToast(page, width);
     const openMenu = async () => {
       if (width < 880)
@@ -283,7 +477,27 @@ try {
     };
     await openMenu();
     await page.getByRole("link", { name: "New chat" }).click();
+    assert.equal(
+      await page.getByLabel("Prompt language").inputValue(),
+      "Nepali",
+    );
+    await checkLanguages(page, lessons, width, true);
     await page.getByLabel("Ask a question").fill("Explain a prism");
+    for (const action of ["Enter", "Voice input"]) {
+      if (action === "Enter")
+        await page.getByLabel("Ask a question").press("Enter");
+      else await page.getByRole("button", { name: action }).click();
+      await page
+        .getByRole("status")
+        .getByText("Video generation is currently unavailable to the public.")
+        .waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("status").waitFor({ state: "hidden" });
+      assert.equal(
+        await page.getByLabel("Ask a question").inputValue(),
+        "Explain a prism",
+      );
+    }
     await page.getByRole("button", { name: "Generate video" }).click();
     await page.getByRole("status").getByText("Explore Gallery").click();
     await openMenu();

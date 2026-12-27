@@ -4,7 +4,11 @@
 
 **[Explore the public gallery](https://chalk-sarvam.vercel.app/)** · [Watch How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons)
 
-Browse seven narrated examples in six languages without signing in. Open the transcript and pick a phrase to replay a step. The public site plays saved lessons and offers MP4 downloads. New lesson generation and voice recording are private. [Gallery build and Chrome checks](showcase/README.md)
+Browse seven narrated examples in six languages without signing in. Open a lesson and choose **Practice** to check your understanding. Each question has a short explanation and a replay button that plays just the part of the video that explains the answer. You can retry the questions you missed or start over. [Gallery build and Chrome checks](showcase/README.md)
+
+**Try it with the neuron lesson.** Watch a signal arrive at the end of the axon. What would happen if calcium couldn't enter? Answer in Practice, then use Replay to see what calcium does. The same video player pauses at the end of the explanation.
+
+[New chat](https://chalk-sarvam.vercel.app/#ask) previews the prompt box in 14 languages. English, Hindi, Bengali, Marathi, Tamil and Telugu have recorded examples and practice questions. The other eight are prompt previews. Public visitors can play saved lessons and download MP4s. Generation and voice recording stay private.
 
 Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule. As the tutor explains scattering, the whiteboard fills in the path of the blue light. Chalk turns a question into a narrated lesson you can pause, replay and download.
 

@@ -2,7 +2,13 @@
 
 [Open the live gallery](https://chalk-sarvam.vercel.app/) or [watch a lesson](https://chalk-sarvam.vercel.app/lesson/blue-sky). Search by title, subject or language. Select a drawing to play the lesson, use the player's CC control for captions or choose a line of the transcript to replay that explanation. The Share button copies a direct link.
 
-The standalone React app reads only a public catalog on the same origin. The composer keeps typed text in the page and displays a notice for Enter, Generate and the microphone. The site has no account, worker or generation endpoints. Its permissions policy blocks microphone access. Only publish lessons intended for anyone to watch, save and share.
+The standalone React app reads only a public catalog on the same origin. Both prompt boxes preview 14 languages. [New chat](https://chalk-sarvam.vercel.app/#ask) shows matching recordings for six of them. Assamese, Gujarati, Kannada, Malayalam, Nepali, Odia, Punjabi and Urdu have localized prompts only. The page keeps drafts in memory and displays a notice for Enter, Generate and the microphone. The site has no account, worker or generation endpoints. Its permissions policy blocks microphone access. Only publish lessons intended for anyone to watch, save and share.
+
+## Practice
+
+Select **Practice** above the player. Answer two questions in the lesson language and use Replay to revisit the explanation. Results let you retry only missed items. Once both are correct, the lesson card shows a check until you reload or leave the page. Closing and reopening the panel preserves the current round while the lesson stays open. No answers are stored on a server.
+
+[practice.json](practice.json) contains editorial questions for each public lesson. Each answer index starts at zero. The inclusive `from` and `to` indexes reference entries in `captions_ms` from [lessons.json](lessons.json). The packager resolves those to start and end milliseconds before writing the public catalog. When replacing a movie, review the questions against its narration and confirm that every range still plays the explanation. The player reuses the existing video and cancels a timed replay when you pause, seek, switch questions or close the panel. The transcript still plays continuously from the selected line.
 
 ## Build and check
 

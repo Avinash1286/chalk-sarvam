@@ -13,6 +13,7 @@ import {
   Captions,
   Check,
   ChevronDown,
+  ClipboardCheck,
   CircleHelp,
   Download,
   Globe2,
@@ -30,32 +31,29 @@ import {
   X,
 } from "lucide-react";
 import { BrandMark } from "../../studio/src/studio/WbevShell";
+import { Practice, copy, type Question } from "./practice";
+import {
+  prompts,
+  promptLanguages,
+  type PromptLanguage,
+} from "./promptLanguages";
+import { lengthLabel, useReplay } from "./player";
 import "./gallery.css";
+import "./practice.css";
 
 type Lesson = {
   slug: string;
   title: string;
-  language: string;
+  language: "English" | "Hindi" | "Bengali" | "Marathi" | "Tamil" | "Telugu";
   native: string;
   seconds: number;
   topic: string;
   captioned: boolean;
+  practice: Question[];
 };
 
-const langTags: Record<string, string> = {
-  English: "en",
-  Hindi: "hi",
-  Telugu: "te",
-  Tamil: "ta",
-  Bengali: "bn",
-  Marathi: "mr",
-};
 const urlFor = (item: Lesson) => "/lesson/" + item.slug;
 const media = (item: Lesson, ext: string) => "/media/" + item.slug + "." + ext;
-const lengthLabel = (seconds: number) => {
-  const s = Math.round(seconds);
-  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-};
 
 function Share({ path, label }: { path: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -85,15 +83,19 @@ function LessonView({
   lesson,
   next,
   start,
+  onComplete,
 }: {
   lesson: Lesson;
   next: Lesson;
   start: boolean;
+  onComplete: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [cues, setCues] = useState<VTTCue[]>([]);
   const [failed, setFailed] = useState(false);
-  const code = langTags[lesson.language];
+  const [practicing, setPracticing] = useState(false);
+  const { stop, replay, cancelReplay } = useReplay(video);
+  const [code] = prompts[lesson.language];
   useEffect(() => {
     const player = video.current!;
     // A track's native load event does not bubble to the React root.
@@ -115,79 +117,119 @@ function LessonView({
     };
   }, [start]);
   return (
-    <article className="watch">
-      <a className="back" href="/">
-        <ArrowLeft /> Gallery
-      </a>
-      <div className="film">
-        <video
-          ref={video}
-          aria-label={lesson.title}
-          src={media(lesson, "mp4")}
-          controls
-          playsInline
-          preload="metadata"
-          poster={media(lesson, "jpg")}
-          onError={() => setFailed(true)}
-        >
-          {lesson.captioned && (
-            <track
-              kind="captions"
-              src={media(lesson, "vtt")}
-              srcLang={code}
-              label={lesson.language}
-            />
-          )}
-        </video>
+    <article className={practicing ? "watch studying" : "watch"}>
+      <div className="lesson-tools">
+        <a className="back" href="/">
+          <ArrowLeft /> Gallery
+        </a>
+        {lesson.practice?.length > 0 && (
+          <button
+            className="action practice-toggle"
+            lang={code}
+            data-practice-toggle
+            aria-expanded={practicing}
+            aria-controls="practice"
+            onClick={() => {
+              stop();
+              setPracticing(!practicing);
+            }}
+          >
+            {practicing ? <X /> : <ClipboardCheck />}
+            {copy[code].practice}
+            <span>{lesson.practice.length}</span>
+          </button>
+        )}
       </div>
-      {failed && (
-        <p role="alert">
-          The video could not load. Try refreshing or download the MP4 below.
-        </p>
-      )}
-      <header className="lesson-title">
-        <div>
-          <h1>{lesson.title}</h1>
-          <p>
-            {lesson.language} · {lesson.topic} · {lengthLabel(lesson.seconds)}
+      <div className="study-layout">
+        <div className="lesson-media">
+          <div className="film">
+            <video
+              ref={video}
+              aria-label={lesson.title}
+              src={media(lesson, "mp4")}
+              controls
+              playsInline
+              preload="metadata"
+              poster={media(lesson, "jpg")}
+              onError={() => setFailed(true)}
+            >
+              {lesson.captioned && (
+                <track
+                  kind="captions"
+                  src={media(lesson, "vtt")}
+                  srcLang={code}
+                  label={lesson.language}
+                />
+              )}
+            </video>
+          </div>
+          {failed && (
+            <p role="alert">
+              The video could not load. Try refreshing or download the MP4
+              below.
+            </p>
+          )}
+          <header className="lesson-title">
+            <div>
+              <h1>{lesson.title}</h1>
+              <p>
+                {lesson.language} · {lesson.topic} ·{" "}
+                {lengthLabel(lesson.seconds)}
+              </p>
+            </div>
+            <div className="actions">
+              <Share path={urlFor(lesson)} label="Share" />
+              <a
+                className="action primary"
+                href={media(lesson, "mp4")}
+                download
+              >
+                <Download />
+                Download MP4
+              </a>
+            </div>
+          </header>
+          {cues.length > 0 && (
+            <details>
+              <summary>
+                <Captions />
+                Transcript <ChevronDown />
+              </summary>
+              <div className="transcript" lang={code}>
+                {cues.map((cue) => (
+                  <button
+                    key={cue.startTime}
+                    onClick={() => {
+                      const v = video.current;
+                      if (!v) return;
+                      cancelReplay();
+                      v.currentTime = cue.startTime;
+                      void v.play().catch(() => v.focus());
+                    }}
+                  >
+                    <time>{lengthLabel(cue.startTime)}</time>
+                    {cue.text}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+          <p className="footnote">
+            AI-generated lesson. Diagrams are simplified and may contain errors
+            in the labels. Use the narration and captions as a guide.
           </p>
         </div>
-        <div className="actions">
-          <Share path={urlFor(lesson)} label="Share" />
-          <a className="action primary" href={media(lesson, "mp4")} download>
-            <Download />
-            Download MP4
-          </a>
-        </div>
-      </header>
-      {cues.length > 0 && (
-        <details>
-          <summary>
-            <Captions />
-            Transcript <ChevronDown />
-          </summary>
-          <div className="transcript" lang={code}>
-            {cues.map((cue) => (
-              <button
-                key={cue.startTime}
-                onClick={() => {
-                  const v = video.current;
-                  if (!v) return;
-                  v.currentTime = cue.startTime;
-                  void v.play().catch(() => v.focus());
-                }}
-              >
-                <time>{lengthLabel(cue.startTime)}</time>
-                {cue.text}
-              </button>
-            ))}
-          </div>
-        </details>
-      )}
-      <p className="footnote">
-        AI-generated lesson. Diagrams are simplified and may contain errors in
-        the labels. Use the narration and captions as a guide.
-      </p>
+        {lesson.practice?.length > 0 && (
+          <Practice
+            questions={lesson.practice}
+            language={code}
+            open={practicing}
+            stop={stop}
+            replay={replay}
+            onComplete={onComplete}
+          />
+        )}
+      </div>
       <a className="next" href={urlFor(next)}>
         <img src={media(next, "jpg")} alt="" />
         <span>
@@ -200,18 +242,24 @@ function LessonView({
   );
 }
 
-function Card({ lesson }: { lesson: Lesson }) {
+function Card({ lesson, completed }: { lesson: Lesson; completed: boolean }) {
   return (
     <a className="lesson" data-lesson={lesson.slug} href={urlFor(lesson)}>
       <div className="poster">
         <img src={media(lesson, "jpg")} width="640" height="360" alt="" />
+        {completed && (
+          <span className="practiced" lang={prompts[lesson.language][0]}>
+            <Check />
+            {copy[prompts[lesson.language][0]].done}
+          </span>
+        )}
         <time>{lengthLabel(lesson.seconds)}</time>
       </div>
       <div className="caption">
         <div>
           <h2>{lesson.title}</h2>
           <p>
-            <span lang={langTags[lesson.language]}>{lesson.native}</span>
+            <span lang={prompts[lesson.language][0]}>{lesson.native}</span>
             <span className="dot" />
             {lesson.topic}
           </p>
@@ -227,11 +275,18 @@ function Card({ lesson }: { lesson: Lesson }) {
 function Composer({
   notify,
   expanded,
+  selected,
+  onSelect,
+  available,
 }: {
   notify: () => void;
   expanded: boolean;
+  selected: PromptLanguage;
+  onSelect: (language: PromptLanguage) => void;
+  available: string[];
 }) {
   const [value, setValue] = useState("");
+  const [code, native, placeholder] = prompts[selected];
   return (
     <form
       className="composer"
@@ -243,7 +298,9 @@ function Composer({
       <textarea
         aria-label="Ask a question"
         rows={expanded ? 3 : 1}
-        placeholder="What would you like to understand?"
+        lang={code}
+        dir={code === "ur" ? "rtl" : "auto"}
+        placeholder={placeholder}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -254,6 +311,33 @@ function Composer({
         }}
       />
       <div className="ask-actions">
+        <label className="prompt-language">
+          <Globe2 />
+          <span lang={code}>{native}</span>
+          <ChevronDown />
+          <select
+            aria-label="Prompt language"
+            value={selected}
+            onChange={(e) => onSelect(e.target.value as PromptLanguage)}
+          >
+            {[true, false].map((playable) => (
+              <optgroup
+                key={String(playable)}
+                label={playable ? "With sample lessons" : "Prompt preview only"}
+              >
+                {promptLanguages
+                  .filter((name) => available.includes(name) === playable)
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name === prompts[name][1]
+                        ? name
+                        : name + " · " + prompts[name][1]}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
         <button
           className="icon"
           type="button"
@@ -312,8 +396,11 @@ function Popup({
 
 function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   const [path, setPath] = useState(location.pathname);
+  const [completed, setCompleted] = useState(new Set<string>());
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("");
+  const [promptLanguage, setPromptLanguage] =
+    useState<PromptLanguage>("English");
   const [collapsed, setCollapsed] = useState(false);
   const [popup, setPopup] = useState<"menu" | "about" | null>(null);
   const [toast, setToast] = useState(0);
@@ -322,6 +409,15 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   const [start, setStart] = useState(false);
   const chat = path === "/#ask";
   const languages = [...new Set(lessons.map((l) => l.language))].sort();
+  const samples = lessons.filter(
+    (lesson) => lesson.language === promptLanguage,
+  );
+  const composerProps = {
+    notify: () => setToast((t) => t + 1),
+    selected: promptLanguage,
+    onSelect: setPromptLanguage,
+    available: languages,
+  };
   const filtered = lessons.filter(
     (l) =>
       (!language || language === l.language) &&
@@ -476,16 +572,29 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
             start={start}
             lesson={selected}
             next={lessons[(lessons.indexOf(selected) + 1) % lessons.length]}
+            onComplete={() =>
+              setCompleted((prev) => new Set(prev).add(selected.slug))
+            }
           />
         ) : chat ? (
           <div className="chat">
             <BrandMark size={76} />
             <h1>What should Chalk AI make clear?</h1>
             <p>Explore a question through drawings and narration.</p>
-            <Composer notify={() => setToast((t) => t + 1)} expanded />
-            <p>Generation is private for now. Watch a lesson instead.</p>
+            <Composer {...composerProps} expanded />
+            <p aria-live="polite">
+              {samples.length
+                ? "Generation is private for now. Watch a lesson in " +
+                  promptLanguage +
+                  "."
+                : promptLanguage +
+                  " is a prompt preview only. Generation is private. Try an English lesson below."}
+            </p>
             <div className="actions">
-              {lessons.slice(0, 3).map((l) => (
+              {(samples.length
+                ? samples
+                : lessons.filter((l) => l.language === "English")
+              ).map((l) => (
                 <a className="action" href={urlFor(l)} key={l.slug}>
                   <Play />
                   {l.title}
@@ -537,7 +646,11 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
             )}
             <div className="cards">
               {filtered.map((l) => (
-                <Card lesson={l} key={l.slug} />
+                <Card
+                  lesson={l}
+                  key={l.slug}
+                  completed={completed.has(l.slug)}
+                />
               ))}
             </div>
             {!filtered.length && (
@@ -554,7 +667,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
       </main>
       {!selected && !chat && (
         <footer>
-          <Composer notify={() => setToast((t) => t + 1)} expanded={false} />
+          <Composer {...composerProps} expanded={false} />
         </footer>
       )}
       {toast > 0 && (
@@ -596,6 +709,11 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 Watch the whiteboard fill in as you listen. Pause, replay a
                 tricky step or open the transcript to jump to a particular
                 explanation.
+              </p>
+              <p>
+                Choose Practice above a lesson to answer two questions in its
+                language. Replay the part that explains each answer and try any
+                you missed. Progress clears when you refresh or leave the site.
               </p>
               <p>
                 Sarvam 105B plans each lesson. Bulbul voices it, and Saaras

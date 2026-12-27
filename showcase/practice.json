@@ -1,0 +1,184 @@
+{
+  "neurons": [
+    {
+      "question": "What carries the message across the gap between these two neurons?",
+      "choices": [
+        "An electrical impulse jumping the gap",
+        "A chemical released by the sending neuron",
+        "A receptor leaving the receiving neuron"
+      ],
+      "answer": 1,
+      "explanation": "The electrical impulse reaches the end of the axon. A chemical messenger carries the signal across the gap.",
+      "from": 4,
+      "to": 4
+    },
+    {
+      "question": "An impulse arrives, but calcium cannot enter the terminal. Which step is disrupted next?",
+      "choices": [
+        "The impulse traveling along the axon",
+        "The receiving neuron combining other signals",
+        "Vesicles fusing with the terminal membrane"
+      ],
+      "answer": 2,
+      "explanation": "Calcium triggers vesicles to fuse with the membrane. Blocking calcium entry makes it harder for the terminal to release neurotransmitters.",
+      "from": 9,
+      "to": 9
+    }
+  ],
+  "photosynthesis": [
+    {
+      "question": "సూర్యరశ్మి సహాయంతో ఆకు ఆహారాన్ని తయారు చేసుకోవడానికి వేటిని ఉపయోగిస్తుంది?",
+      "choices": [
+        "నీరు, కార్బన్ డయాక్సైడ్",
+        "నీరు, ఆక్సిజన్",
+        "ఆక్సిజన్, కార్బన్ డయాక్సైడ్"
+      ],
+      "answer": 0,
+      "explanation": "ఆకు సూర్యరశ్మి నుంచి శక్తిని గ్రహిస్తుంది. ఆ శక్తితో నీటిని, కార్బన్ డయాక్సైడ్‌ను ఉపయోగించి ఆహారాన్ని తయారు చేసుకుంటుంది.",
+      "from": 0,
+      "to": 0
+    },
+    {
+      "question": "ఆకులో సగం నీడలో ఉంటే, ఆ భాగానికి ఏది తక్కువగా అందుతుంది?",
+      "choices": [
+        "వేర్ల నుంచి వచ్చే నీరు",
+        "సూర్యరశ్మి నుంచి వచ్చే శక్తి",
+        "గాలిలోని కార్బన్ డయాక్సైడ్"
+      ],
+      "answer": 1,
+      "explanation": "నీడలో ఉన్న భాగానికి వెలుతురు తక్కువగా అందుతుంది. అందుకే ఆ భాగంలో ఆహారం తయారు చేసుకోవడానికి తక్కువ శక్తి లభిస్తుంది.",
+      "from": 3,
+      "to": 3
+    }
+  ],
+  "blue-sky": [
+    {
+      "question": "আকাশের নীল আলো কোথা থেকে আসে?",
+      "choices": [
+        "বাতাসের অণু নিজেরাই নীল আলো তৈরি করে",
+        "সমুদ্রের নীল রং আকাশে প্রতিফলিত হয়",
+        "সূর্যের সাদা আলোতেই নীল আলো থাকে"
+      ],
+      "answer": 2,
+      "explanation": "সূর্যের সাদা আলোতে নীল আলোও আছে। বাতাসের অণু সেই আলো চারদিকে ছড়িয়ে দেয়।",
+      "from": 0,
+      "to": 1
+    },
+    {
+      "question": "সমান পরিমাণ লাল আর নীল আলো বাতাসের মধ্য দিয়ে গেলে কোনটা বেশি ছড়াবে?",
+      "choices": [
+        "নীল আলো",
+        "লাল আলো",
+        "দুটোই সমান ছড়াবে"
+      ],
+      "answer": 0,
+      "explanation": "বাতাসের অণু লাল আলোর চেয়ে নীল আলো বেশি ছড়ায়। তাই দিনের আকাশের নানা দিক থেকে আমাদের চোখে নীল আলো আসে।",
+      "from": 4,
+      "to": 5
+    }
+  ],
+  "refraction": [
+    {
+      "question": "Why does the spoon look bent where it meets the water?",
+      "choices": [
+        "The water pushes the metal out of shape.",
+        "Light changes speed and bends at the surface.",
+        "The surface reflects the top half of the spoon."
+      ],
+      "answer": 1,
+      "explanation": "Light travels at different speeds in water and air. A ray crossing the surface at an angle changes direction, shifting where the spoon appears to be.",
+      "from": 4,
+      "to": 5
+    },
+    {
+      "question": "Looking down into a clear pool from the edge, where would a coin on the bottom appear?",
+      "choices": [
+        "Deeper than it really is",
+        "At its true depth",
+        "Closer to the surface than it really is"
+      ],
+      "answer": 2,
+      "explanation": "The same bend in the light that makes the underwater part of the spoon look higher also makes the coin appear shallower.",
+      "from": 6,
+      "to": 7
+    }
+  ],
+  "rain": [
+    {
+      "question": "மேகத்தில் உள்ள நீராவி குளிரும்போது முதலில் என்ன உருவாகிறது?",
+      "choices": [
+        "சிறிய நீர்த்துளிகள்",
+        "பெரிய மழைத்துளிகள்",
+        "நீராவிக் குமிழ்கள்"
+      ],
+      "answer": 0,
+      "explanation": "நீராவி குளிர்ந்து முதலில் சிறிய நீர்த்துளிகளாக மாறுகிறது. அவை ஒன்றோடு ஒன்று சேரும்போது பெரிய துளிகள் உருவாகின்றன.",
+      "from": 0,
+      "to": 1
+    },
+    {
+      "question": "இரண்டு சிறிய நீர்த்துளிகள் மோதி ஒன்றாக ஒட்டிக்கொண்டால் என்ன நடக்கும்?",
+      "choices": [
+        "புதிய துளி அளவில் பெரிதாகும், ஆனால் அதன் எடை குறையும்.",
+        "புதிய துளி அளவில் பெரிதாகும், அதன் எடையும் அதிகரிக்கும்.",
+        "புதிய துளியின் அளவும் எடையும் மாறாது."
+      ],
+      "answer": 1,
+      "explanation": "இரண்டு துளிகளிலும் இருந்த நீர் ஒரே துளியில் சேர்கிறது. இப்படி மேலும் பல துளிகள் சேர்ந்து எடை அதிகரிக்கும்போது மழைத்துளி கீழே விழுகிறது.",
+      "from": 3,
+      "to": 4
+    }
+  ],
+  "shadows": [
+    {
+      "question": "विद्यार्थ्याच्या मागे भिंतीचा काही भाग अंधारात का राहतो?",
+      "choices": [
+        "विद्यार्थ्याजवळ आल्यावर दिव्याचा प्रकाश मंदावतो.",
+        "भिंतीचा तो भाग जास्त प्रकाश शोषून घेतो.",
+        "विद्यार्थी त्या भागाकडे जाणारा प्रकाश अडवतो."
+      ],
+      "answer": 2,
+      "explanation": "दिव्याचा प्रकाश सरळ रेषेत पुढे जातो. विद्यार्थी मध्ये उभा राहिल्याने त्याच्या मागच्या भागावर प्रकाश पडत नाही.",
+      "from": 4,
+      "to": 5
+    },
+    {
+      "question": "विद्यार्थी दिव्याच्या प्रकाशातून पूर्णपणे बाजूला झाला तर आधी सावली असलेल्या भागात काय होईल?",
+      "choices": [
+        "तिथे पुन्हा प्रकाश पडेल.",
+        "तिथली सावली आणखी गडद होईल.",
+        "सावली तशीच राहील."
+      ],
+      "answer": 0,
+      "explanation": "विद्यार्थी बाजूला झाल्यावर प्रकाशाच्या मार्गातला अडथळा दूर होतो. त्यामुळे दिव्याचा प्रकाश पुन्हा भिंतीपर्यंत पोहोचतो.",
+      "from": 2,
+      "to": 3
+    }
+  ],
+  "raindrop": [
+    {
+      "question": "दिखाई गई किरण बूंद में प्रवेश करने के बाद किस सतह से टकराकर लौटती है?",
+      "choices": [
+        "उसी सतह से जहाँ से वह अंदर आई थी",
+        "बूंद की पिछली सतह से",
+        "पास वाली दूसरी बूंद की सतह से"
+      ],
+      "answer": 1,
+      "explanation": "किरण बूंद में प्रवेश करते समय मुड़ती है। फिर वह बूंद की पिछली सतह से टकराकर अंदर की ओर लौटती है।",
+      "from": 1,
+      "to": 2
+    },
+    {
+      "question": "बूंद की पिछली सतह से परावर्तित होते ही किरण का अगला तीर किस ओर बनाओगे?",
+      "choices": [
+        "बूंद के अंदर की ओर",
+        "पिछली सतह को पार करके सीधे बाहर की ओर",
+        "पिछली सतह के साथ-साथ"
+      ],
+      "answer": 0,
+      "explanation": "परावर्तन में किरण वापस मुड़ती है। वह अभी बूंद के अंदर है और आगे बढ़कर दूसरी जगह से बाहर निकलती है।",
+      "from": 2,
+      "to": 3
+    }
+  ]
+}

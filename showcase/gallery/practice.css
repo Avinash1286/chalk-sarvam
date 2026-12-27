@@ -1,0 +1,227 @@
+.lesson-tools,
+.practice > header,
+.practice-toggle,
+.practiced {
+  display: flex;
+  align-items: center;
+}
+.lesson-tools,
+.practice > header {
+  justify-content: space-between;
+}
+.lesson-tools {
+  gap: 12px;
+  margin: -6px 0 16px;
+}
+.lesson-tools .back {
+  margin: 0;
+}
+.practice-toggle {
+  background: #fff6da;
+  border-color: #f4de99;
+  font-weight: 600;
+  min-height: 38px;
+}
+.practice-toggle:hover {
+  background: #ffefbd;
+  border-color: #dfbf5f;
+}
+.practice-toggle span {
+  border-radius: 7px;
+  background: #ffe595;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.practiced {
+  position: absolute;
+  bottom: 9px;
+  left: 9px;
+  gap: 4px;
+  background: #eafaf2;
+  color: #126441;
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 3px 8px;
+}
+.practiced svg {
+  width: 14px;
+}
+.studying {
+  max-width: 1450px;
+}
+.studying .study-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-bottom: 24px;
+}
+.practice {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+  background: #fff;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 18px #17213a06;
+}
+.practice > header {
+  font-size: 13px;
+  color: #525e73;
+}
+.practice > header span {
+  font-variant-numeric: tabular-nums;
+}
+.practice-progress {
+  display: flex;
+  gap: 6px;
+  margin: 9px 0 17px;
+}
+.practice-progress span {
+  flex: 1;
+  height: 4px;
+  border-radius: 3px;
+  background: #edf0f4;
+}
+.practice-progress [data-active="true"] {
+  background: #ffc341;
+}
+.practice h2 {
+  letter-spacing: normal;
+  line-height: 1.5;
+  outline: none;
+  font-size: 17px;
+}
+.practice-choices {
+  display: grid;
+  gap: 9px;
+  margin-top: 15px;
+}
+.practice-choice {
+  display: flex;
+  padding: 11px;
+  gap: 10px;
+  align-items: center;
+  text-align: start;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  min-height: 48px;
+}
+.practice-choice > span {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: #eff1f6;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+}
+.practice-choice[aria-disabled="false"]:hover {
+  border-color: #8794aa;
+}
+.practice-choice[aria-disabled="true"] {
+  cursor: default;
+}
+.practice-choice[data-mark="right"] {
+  background: #effaf5;
+  border-color: #67bd97;
+}
+.practice-choice[data-mark="right"] > span {
+  color: white;
+  background: #187a54;
+}
+.practice-choice[data-mark="wrong"] {
+  background: #fff7f3;
+  border-color: #eda986;
+}
+.practice-choice[data-mark="wrong"] > span {
+  color: #9d4323;
+  background: #ffe2d0;
+}
+.practice-feedback {
+  margin-top: 17px;
+  line-height: 1.55;
+}
+.practice-feedback strong {
+  color: #176447;
+}
+.practice-feedback[data-correct="false"] strong {
+  color: #983f1b;
+}
+.practice-feedback b {
+  display: block;
+  font-weight: 600;
+  margin-top: 3px;
+}
+.practice-feedback p {
+  color: #495970;
+  margin-top: 5px;
+}
+.practice .actions {
+  margin-top: 16px;
+  gap: 8px;
+  scroll-margin-bottom: 20px;
+}
+.practice .action {
+  padding: 7px 10px;
+  gap: 6px;
+  justify-content: center;
+  min-height: 44px;
+}
+.practice .actions .primary {
+  flex: 1;
+}
+.practice-result {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  padding: 15px 0;
+}
+.practice-result > svg {
+  color: #986719;
+  width: 35px;
+  height: 35px;
+}
+.practice-result strong {
+  font-size: 32px;
+  letter-spacing: -0.02em;
+}
+@media (max-width: 1150px) {
+  .studying {
+    max-width: 760px;
+  }
+  .studying .study-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .studying .lesson-media {
+    display: contents;
+  }
+  .studying .film {
+    order: -2;
+  }
+  .practice {
+    order: -1;
+    margin-top: 16px;
+    padding: 16px;
+  }
+}
+@media (max-width: 450px) {
+  .lesson-tools {
+    margin: 0 0 12px;
+  }
+  .practice {
+    padding: 13px;
+  }
+  .practice h2 {
+    font-size: 16px;
+  }
+  .practice .action {
+    flex: 1 1 auto;
+  }
+}
