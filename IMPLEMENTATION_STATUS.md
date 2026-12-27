@@ -276,3 +276,9 @@ The private translation run recorded 124 successful HTTP 200 responses for 6,581
 - [x] Add a separate progressive canvas, complete labels, step navigation, reduced motion, follow-ups and interruption. The video renderer and public build are unchanged.
 - [x] Test structured output fragmentation, errors and request isolation offline. A live Chrome 159 test with the saved neuron video, test session and representative 26 s cue returned a first canvas in 0.925 s, completed its three draws in 11.635 s and resumed at 1.25×. These are single-turn measurements with local test state, not a generation or production benchmark.
 - [x] Remove a worked pipe example after it leaked into an unrelated drawing. Apply the lesson's scientific reference and deduplicate repeated marks. A generated diagram can still make mistakes.
+
+## Stage 12C · Speak and interrupt
+
+- [x] Connect opt-in Saaras v4 streaming, partial and final transcripts, echo filtering, cancellation and Bulbul v4 Flash through private WebSockets. Play one completed phrase at a time, clock the canvas from audio, and retain the text if speech is unavailable.
+- [x] Test audio packetization and interruption, microphone release, malformed commands, speech failure, and same-origin Studio authorization. No network calls in the automated release suite.
+- [x] In Chrome 159, feed two synthetic questions through the fake audio device with a saved 26 s neuron cue and real Sarvam APIs. The first board appeared 2.353 s after the first question was submitted. The second question interrupted the first answer and received three spoken steps about the same blocked calcium scenario. Playback continued at 1.25× from 26 s. An earlier run lost the assumption, so follow-ups now include the prior question and displayed explanation. Speaker-to-microphone echo in a physical room remains untested.

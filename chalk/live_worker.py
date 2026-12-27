@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from .control import settings
 from .live_board import Turn, answer
+from .live_voice import speak, worker_listen
 
 
 def worker(secret: str, key: str, *, transport=None):
@@ -28,6 +29,7 @@ def worker(secret: str, key: str, *, transport=None):
             yield
 
     app = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
+    worker_listen(app, secret, key)
 
     @app.post("/turn")
     async def teach(request: Request, turn: Turn):
@@ -39,7 +41,10 @@ def worker(secret: str, key: str, *, transport=None):
         async def events():
             try:
                 async with asyncio.timeout(90):
-                    async for event in answer(app.state.client, key, turn):
+                    events = answer(app.state.client, key, turn)
+                    if turn.request.spoken:
+                        events = speak(events, key, turn.cue["language"])
+                    async for event in events:
                         yield json.dumps(event, ensure_ascii=False) + "\n"
             except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
                 yield '{"type":"error"}\n'

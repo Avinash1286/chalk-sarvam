@@ -17,6 +17,7 @@ dependencies = [
     "scikit-image>=0.24,<1",
     "scipy>=1.14,<2",
     "pyjwt[crypto]>=2.12,<3",
+    "websockets>=15,<17",
 ]
 
 [dependency-groups]

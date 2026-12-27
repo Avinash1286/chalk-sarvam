@@ -4,7 +4,7 @@ import json
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .brief import SYNAPSE_RELEASE, diagram_guidance, visual_key
 from .languages import LANGUAGES
@@ -44,6 +44,20 @@ class Step(Strict):
     say: str = Field(min_length=1, max_length=400)
     draw: list[Ink] = Field(min_length=1, max_length=9)
 
+    @field_validator("draw", mode="before")
+    @classmethod
+    def drawable(cls, items):
+        if not isinstance(items, list) or len(items) > 9:
+            return items
+        # One malformed path does not invalidate the spoken answer or other marks.
+        kept = []
+        for item in items:
+            try:
+                kept.append(Ink.model_validate(item))
+            except ValidationError:
+                continue
+        return kept
+
 
 class Answer(Strict):
     steps: list[Step] = Field(min_length=3, max_length=3)
@@ -55,6 +69,7 @@ class Exchange(Strict):
 
 
 class Question(Strict):
+    spoken: bool = Field(default=False, strict=True)
     atMs: int = Field(ge=0, le=2**53 - 1, strict=True)
     question: str = Field(min_length=1, max_length=600)
     previous: list[Exchange] = Field(default_factory=list, max_length=4)
@@ -115,26 +130,40 @@ def request_body(turn: Turn):
             + """
 In the blocked-entry case distinguish depolarization from ion flow. A channel may
 open without allowing calcium through. The usual evoked release is greatly reduced.
-For a synaptic close-up, draw the upper sending terminal as an open neck and curved
-bulb ending at y=350. Purple calcium ions start OUTSIDE below this membrane.
-Show the interrupted inward path near x=300. Blue round vesicles sit INSIDE above
-the membrane on the right. The next neuron's membrane is below the gap at y=500.
-Use a red cross at the specific failed step. Avoid generic boxes or connected circles.
-Anatomical landmarks if explaining calcium and release:
+The electrical signal can still arrive. Without the usual local increase in calcium
+the vesicle fusion machinery lacks its trigger. Far less chemical messenger is released.
+Drawing coordinates for the draw field ONLY, if explaining calcium and release:
 First ink curve [400,40,380,100,160,205,180,320,500,350,820,320,840,205,620,100,600,40].
 Below it purple oval [284,395,316,427], purple inward arrow [300,395,300,263].
-If entry is blocked add two red lines [265,305,335,375] and [265,375,335,305].
+Optional obstruction symbol: [[265,305,335,375],[265,375,335,305]].
 Label calcium near [160,420]. Next draw a vesicle blue oval [575,175,715,315],
 messenger dots inside it and label at [655,135]. Finally receiving membrane ink line
 [110,500,890,500], label 'Receiving membrane' at [500,550] in the last step only.
 Label each object just once at its first appearance in the requested language.
-If vesicle fusion is blocked, show the absence of release with a red cross in the gap."""
+Use the obstruction symbol only in counterfactual scenarios. Keep the explanation
+about real ion movement, fusion and messenger release. A student listening without
+the diagram should understand the causal link from the speech alone."""
         )
-    data = {
-        "lesson": turn.cue,
-        "dialogue": [p.model_dump() for p in turn.request.previous],
-        "learner_question": turn.request.question,
-    }
+    messages = [
+        {"role": "user", "content": json.dumps({"paused_lesson": turn.cue}, ensure_ascii=False)}
+    ]
+    for exchange in turn.request.previous:
+        messages.extend(
+            [
+                {"role": "user", "content": exchange.question},
+                {"role": "assistant", "content": exchange.answer},
+            ]
+        )
+    focus = turn.request.question
+    if turn.request.previous:
+        focus = (
+            "Keep the same question and assumptions when I request a simpler explanation, "
+            "a translation, or an example. Earlier question: "
+            + turn.request.previous[-1].question
+            + "\nMy new request: "
+            + focus
+        )
+    messages.append({"role": "user", "content": focus})
     return dict(
         model=MODEL,
         reasoning_effort="high",
@@ -147,9 +176,13 @@ If vesicle fusion is blocked, show the absence of release with a red cross in th
                 "content": INSTRUCTIONS
                 + "\n"
                 + (reference or "")
-                + f"\nUse {profile.name} in {profile.script} script.",
+                + f"\nUse {profile.name} in {profile.script} script."
+                + "\nThe say field is read aloud by a teacher. Describe the real concept only. "
+                "Never mention sketch instructions, coordinates, shapes, labels, ink colors, "
+                "pen movements or layout. Give a short causal sentence a child can understand. "
+                "One sentence per step, ideally 8 to 14 words.",
             },
-            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+            *messages,
         ],
         response_format={
             "type": "json_schema",

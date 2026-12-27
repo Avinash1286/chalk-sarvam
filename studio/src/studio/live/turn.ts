@@ -1,8 +1,15 @@
 import type { LiveStep } from "./types";
 export type Exchange = { question: string; answer: string };
-export type Ask = { question: string; previous: Exchange[]; atMs: number };
+export type Ask = {
+  question: string;
+  previous: Exchange[];
+  atMs: number;
+  spoken?: boolean;
+};
 export type Part =
-  { type: "step"; step: LiveStep } | { type: "done" } | { type: "error" };
+  | { type: "step"; step: LiveStep; pcm?: string }
+  | { type: "done" }
+  | { type: "error" };
 export async function* stream(
   jobId: string,
   data: Ask,

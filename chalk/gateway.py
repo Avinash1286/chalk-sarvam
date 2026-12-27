@@ -18,6 +18,7 @@ from .dictation import install_dictation
 from .languages import DEFAULT_LANGUAGE
 from .live_context import context_at
 from .live_gateway import enabled, install_live
+from .live_voice import gateway_listen
 from .options import Generation, Preferences, catalog
 from .run import _encode
 
@@ -110,6 +111,7 @@ def create_app(env=None, *, control=None):
 
     install_dictation(app, service, env, auth)
     install_live(app, service, env, auth)
+    gateway_listen(app, service, env, accounts, hosted)
 
     def viewer(request: Request, job: str):
         if "authorization" in request.headers:

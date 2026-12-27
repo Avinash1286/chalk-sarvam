@@ -63,7 +63,8 @@ async def test_proxy_and_stream(ending):
         attempts.append(request)
         assert request.headers["api-subscription-key"] == "private"
         wire = json.loads(request.content)
-        assert "A trusted scene" in wire["messages"][-1]["content"]
+        assert "A trusted scene" in wire["messages"][1]["content"]
+        assert wire["messages"][-1]["content"] == BODY["question"]
         assert "max_tokens" not in wire and wire["stream"]
         assert wire["response_format"]["json_schema"]["strict"]
         if ending == "quota":
