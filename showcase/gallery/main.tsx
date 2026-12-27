@@ -19,6 +19,7 @@ import {
   Globe2,
   Images,
   Info,
+  Languages,
   Menu,
   Mic,
   PanelLeftClose,
@@ -31,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { BrandMark } from "../../studio/src/studio/WbevShell";
-import { Practice, copy, type Question } from "./practice";
+import { Practice, copy, type Question, type QuestionText } from "./practice";
 import {
   prompts,
   promptLanguages,
@@ -50,6 +51,11 @@ type Lesson = {
   topic: string;
   captioned: boolean;
   practice: Question[];
+  translation: {
+    language: "English" | "Hindi";
+    captions: string[];
+    practice: QuestionText[];
+  };
 };
 
 const urlFor = (item: Lesson) => "/lesson/" + item.slug;
@@ -94,17 +100,53 @@ function LessonView({
   const [cues, setCues] = useState<VTTCue[]>([]);
   const [failed, setFailed] = useState(false);
   const [practicing, setPracticing] = useState(false);
+  const [translated, setTranslated] = useState(false);
+  const [translationFailed, setTranslationFailed] = useState(false);
+  const previousCaptions = useRef(false);
   const { stop, replay, cancelReplay } = useReplay(video);
   const [code] = prompts[lesson.language];
+  const { translation } = lesson;
+  const [secondCode, secondName] = prompts[translation.language];
+  const readingCode = translated ? secondCode : code;
+  function switchLanguage() {
+    const tracks = video.current?.textTracks;
+    if (!tracks?.[1]) return;
+    const [original, companion] = [tracks[0], tracks[1]];
+    if (translated) {
+      companion.mode = "disabled";
+      original.mode = previousCaptions.current ? "showing" : "hidden";
+    } else {
+      previousCaptions.current = original.mode === "showing";
+      original.mode = "hidden";
+      if (!translationFailed) companion.mode = "showing";
+    }
+    setTranslated(!translated);
+  }
   useEffect(() => {
     const player = video.current!;
-    // A track's native load event does not bubble to the React root.
-    const element = player.querySelector("track");
+    // Track load and error events do not bubble to the React root.
+    const element = player.querySelector<HTMLTrackElement>(
+      'track[kind="captions"]',
+    );
+    const companion = player.querySelector<HTMLTrackElement>(
+      'track[kind="subtitles"]',
+    );
+    const subtitleError = () => setTranslationFailed(true);
+    companion?.addEventListener("error", subtitleError);
+    if (companion?.readyState === HTMLTrackElement.ERROR) subtitleError();
     const loaded = () => {
       const list = element?.track.cues;
       if (list?.length) setCues(Array.from(list) as VTTCue[]);
     };
     element?.addEventListener("load", loaded);
+    // Selecting a track from the player's own CC menu also switches the study copy.
+    const syncTrack = () => {
+      const tracks = player.textTracks;
+      if (tracks[1]?.mode === "showing") setTranslated(true);
+      else if (tracks[0]?.mode === "showing") setTranslated(false);
+    };
+    player.textTracks.addEventListener("change", syncTrack);
+    syncTrack();
     if (element?.track.mode === "disabled") element.track.mode = "hidden";
     loaded();
     if (start)
@@ -113,19 +155,35 @@ function LessonView({
       });
     return () => {
       element?.removeEventListener("load", loaded);
+      companion?.removeEventListener("error", subtitleError);
+      player.textTracks.removeEventListener("change", syncTrack);
       player.pause();
     };
   }, [start]);
   return (
     <article className={practicing ? "watch studying" : "watch"}>
       <div className="lesson-tools">
-        <a className="back" href="/">
-          <ArrowLeft /> Gallery
+        <a className="back" href="/" aria-label="Gallery">
+          <ArrowLeft /> <span>Gallery</span>
         </a>
+        <button
+          type="button"
+          className="action translation-toggle"
+          data-translation
+          aria-pressed={translated}
+          aria-label={
+            translation.language + " subtitles, transcript and practice"
+          }
+          title={translation.language + " subtitles, transcript and practice"}
+          onClick={switchLanguage}
+        >
+          <Languages /> <span lang={secondCode}>{secondName}</span>
+          {translated && <Check />}
+        </button>
         {lesson.practice?.length > 0 && (
           <button
             className="action practice-toggle"
-            lang={code}
+            lang={readingCode}
             data-practice-toggle
             aria-expanded={practicing}
             aria-controls="practice"
@@ -135,7 +193,7 @@ function LessonView({
             }}
           >
             {practicing ? <X /> : <ClipboardCheck />}
-            {copy[code].practice}
+            {copy[readingCode].practice}
             <span>{lesson.practice.length}</span>
           </button>
         )}
@@ -151,7 +209,9 @@ function LessonView({
               playsInline
               preload="metadata"
               poster={media(lesson, "jpg")}
-              onError={() => setFailed(true)}
+              onError={(event) => {
+                if (event.target === event.currentTarget) setFailed(true);
+              }}
             >
               {lesson.captioned && (
                 <track
@@ -161,8 +221,25 @@ function LessonView({
                   label={lesson.language}
                 />
               )}
+              <track
+                kind="subtitles"
+                src={media(lesson, secondCode + ".vtt")}
+                srcLang={secondCode}
+                label={secondName}
+              />
             </video>
           </div>
+          {translated && (
+            <p role="status" className="study-language">
+              <Languages />
+              {translationFailed
+                ? "Subtitles couldn’t load. You can still read the translated transcript and practice questions."
+                : lesson.language +
+                  " audio with " +
+                  translation.language +
+                  " subtitles and practice"}
+            </p>
+          )}
           {failed && (
             <p role="alert">
               The video could not load. Try refreshing or download the MP4
@@ -196,7 +273,7 @@ function LessonView({
                 Transcript <ChevronDown />
               </summary>
               <div className="transcript" lang={code}>
-                {cues.map((cue) => (
+                {cues.map((cue, index) => (
                   <button
                     key={cue.startTime}
                     onClick={() => {
@@ -208,7 +285,14 @@ function LessonView({
                     }}
                   >
                     <time>{lengthLabel(cue.startTime)}</time>
-                    {cue.text}
+                    <span>
+                      {cue.text}
+                      {translated && (
+                        <span lang={secondCode} className="translated-line">
+                          {translation.captions[index]}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -222,7 +306,8 @@ function LessonView({
         {lesson.practice?.length > 0 && (
           <Practice
             questions={lesson.practice}
-            language={code}
+            translations={translated ? translation.practice : undefined}
+            language={readingCode}
             open={practicing}
             stop={stop}
             replay={replay}
@@ -709,6 +794,11 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 Watch the whiteboard fill in as you listen. Pause, replay a
                 tricky step or open the transcript to jump to a particular
                 explanation.
+              </p>
+              <p>
+                Use the language button beside Practice for translated subtitles
+                and questions. Open the transcript to read each line in both
+                languages. The voice and board stay in the original language.
               </p>
               <p>
                 Choose Practice above a lesson to answer two questions in its

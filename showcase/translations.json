@@ -1,0 +1,238 @@
+{
+  "neurons": {
+    "language": "Hindi",
+    "sourceSha256": "194d0085483dd1960c8dd77ffba8708f74f63efb2cb3039f53a21acf783a6ae5",
+    "captions": [
+      "बिना छुए दो न्यूरॉन कैसे बात करते हैं?",
+      "संदेश भेजने वाले न्यूरॉन का लंबा तंतु ऐक्सॉन कहलाता है।",
+      "विद्युत संकेत इसके सिरे तक दौड़ता है।",
+      "इस सिरे को टर्मिनल कहते हैं।",
+      "विद्युत आवेग इस खाली जगह को पार नहीं कर सकता। इसलिए टर्मिनल एक रासायनिक संदेशवाहक की मदद लेता है।",
+      "टर्मिनल को कुछ छोड़ने की ज़रूरत क्यों पड़ती है?",
+      "आवेग से चैनल खुलते हैं और कैल्शियम टर्मिनल में प्रवेश करता है।",
+      "कैल्शियम की वजह से छोटी थैलियाँ झिल्ली से मिल जाती हैं।",
+      "इन्हें पुटिकाएँ कहते हैं।",
+      "कैल्शियम के आते ही पुटिकाएँ झिल्ली से मिलती हैं और बीच की खाली जगह में न्यूरोट्रांसमीटर छोड़ती हैं।",
+      "रसायन के पार पहुँचने पर क्या होता है?",
+      "न्यूरोट्रांसमीटर दूसरे न्यूरॉन के रिसेप्टर से जुड़ता है।",
+      "दूसरे संकेतों के साथ मिलकर यह नए आवेग की संभावना बढ़ा सकता है।",
+      "दूसरा न्यूरॉन कई संकेतों को जोड़ता है।"
+    ],
+    "practice": [
+      {
+        "question": "इन दो न्यूरॉनों के बीच की खाली जगह को पार करके संदेश कौन ले जाता है?",
+        "choices": [
+          "सीधे पार जाने वाला विद्युत आवेग",
+          "पहले न्यूरॉन से निकला रसायन",
+          "दूसरे न्यूरॉन से अलग हुआ रिसेप्टर"
+        ],
+        "explanation": "विद्युत आवेग ऐक्सॉन के सिरे तक पहुँचता है। वहाँ से एक रासायनिक संदेशवाहक संदेश को खाली जगह के पार ले जाता है।"
+      },
+      {
+        "question": "आवेग आ गया, लेकिन कैल्शियम टर्मिनल में प्रवेश नहीं कर पाया। अब किस चरण में रुकावट आएगी?",
+        "choices": [
+          "ऐक्सॉन में आवेग का आगे बढ़ना",
+          "दूसरे न्यूरॉन का बाकी संकेतों को जोड़ना",
+          "पुटिकाओं का टर्मिनल की झिल्ली से मिलना"
+        ],
+        "explanation": "कैल्शियम की वजह से पुटिकाएँ झिल्ली से मिलती हैं। कैल्शियम का प्रवेश रुकने पर टर्मिनल के लिए न्यूरोट्रांसमीटर छोड़ना मुश्किल हो जाता है।"
+      }
+    ]
+  },
+  "photosynthesis": {
+    "language": "English",
+    "sourceSha256": "91bcf0c278e10145609b7f9428a155d37c1c63c7219295cbb6c15d92f4275535",
+    "captions": [
+      "The leaf captures sunlight and uses water and carbon dioxide to make food.",
+      "Making food inside a leaf is a remarkable process.",
+      "The green pigment in the leaf helps it do this.",
+      "Sunlight provides the energy to split water and make food.",
+      "Sunlight plays a key role here.",
+      "This energy is what lets the plant make its own food."
+    ],
+    "practice": [
+      {
+        "question": "What does a leaf use to make food with the help of sunlight?",
+        "choices": [
+          "Water and carbon dioxide",
+          "Water and oxygen",
+          "Oxygen and carbon dioxide"
+        ],
+        "explanation": "The leaf captures energy from sunlight. It uses that energy to make food from water and carbon dioxide."
+      },
+      {
+        "question": "If half a leaf is in the shade, what does that half receive less of?",
+        "choices": [
+          "Water from the roots",
+          "Energy from sunlight",
+          "Carbon dioxide from the air"
+        ],
+        "explanation": "Less light reaches the shaded part of the leaf, so it has less energy to make food."
+      }
+    ]
+  },
+  "blue-sky": {
+    "language": "English",
+    "sourceSha256": "c589e1eb4d0c91100c4ad8b7794cc7cb0861ca4c87eb9cc044bea141045d19a1",
+    "captions": [
+      "White sunlight contains blue light.",
+      "Air molecules scatter this light in all directions.",
+      "Tiny air molecules scatter blue light especially well.",
+      "So when we look up, blue light reaches our eyes.",
+      "Air molecules scatter blue light more than red light.",
+      "That’s why the sky looks mostly blue.",
+      "Even with the Sun behind us, the sky around us looks blue.",
+      "The daytime sky looks blue because blue light scatters."
+    ],
+    "practice": [
+      {
+        "question": "Where does the blue light in the sky come from?",
+        "choices": [
+          "Air molecules make blue light.",
+          "The sky reflects the blue of the ocean.",
+          "The Sun’s white light already contains blue light."
+        ],
+        "explanation": "Sunlight contains blue light. Air molecules scatter it in all directions."
+      },
+      {
+        "question": "If equal amounts of red and blue light pass through the air, which scatters more?",
+        "choices": [
+          "Blue light",
+          "Red light",
+          "Both scatter equally"
+        ],
+        "explanation": "Air molecules scatter blue light more than red light. That’s why blue light reaches our eyes from many directions in the daytime sky."
+      }
+    ]
+  },
+  "refraction": {
+    "language": "Hindi",
+    "sourceSha256": "23ef9006b24f35e4015cf7c05f84398ab58e06251f8cec30700ac3e6205288a1",
+    "captions": [
+      "पानी के पारदर्शी गिलास में धातु का चम्मच है।",
+      "सतह पर चम्मच टूटा हुआ दिखता है।",
+      "डूबे हुए हिस्से से प्रकाश पानी और हवा से होकर गुज़रता है।",
+      "हमें लगता है कि प्रकाश कहीं और से आ रहा है।",
+      "पानी में जाते ही प्रकाश धीमा हो जाता है।",
+      "गति बदलने से किरण सतह पर मुड़ जाती है।",
+      "इस मोड़ से चम्मच की छवि ऊपर दिखती है।",
+      "इसलिए डूबा हुआ हिस्सा ऊपर उठा हुआ लगता है।"
+    ],
+    "practice": [
+      {
+        "question": "पानी की सतह पर चम्मच मुड़ा हुआ क्यों दिखता है?",
+        "choices": [
+          "पानी के दबाव से धातु मुड़ जाती है।",
+          "प्रकाश की गति बदलती है और किरण सतह पर मुड़ती है।",
+          "सतह पर चम्मच के ऊपरी आधे हिस्से का प्रतिबिंब बनता है।"
+        ],
+        "explanation": "पानी और हवा में प्रकाश की गति अलग होती है। सतह को तिरछा पार करते समय किरण की दिशा बदलती है, इसलिए चम्मच अपनी असली जगह से हटा हुआ दिखता है।"
+      },
+      {
+        "question": "साफ़ पानी वाले तालाब के किनारे से नीचे देखने पर तली में पड़ा सिक्का कहाँ दिखेगा?",
+        "choices": [
+          "असली गहराई से ज़्यादा नीचे",
+          "अपनी असली गहराई पर",
+          "असलियत से ज़्यादा सतह के पास"
+        ],
+        "explanation": "प्रकाश के मुड़ने से चम्मच का डूबा हुआ हिस्सा ऊपर उठा हुआ दिखता है। इसी वजह से सिक्का भी कम गहराई पर दिखता है।"
+      }
+    ]
+  },
+  "rain": {
+    "language": "English",
+    "sourceSha256": "5b473e281e2edef0e705f7eafec247ae9f84636f263d47aee7172510693ce812",
+    "captions": [
+      "The water vapor in the cloud cools and turns into tiny droplets.",
+      "The droplets join together and grow larger.",
+      "They get heavy enough to start falling.",
+      "Droplets grow when they collide and stick together.",
+      "As they get heavier, they fall.",
+      "That’s how growing droplets produce rain."
+    ],
+    "practice": [
+      {
+        "question": "What forms first when water vapor in a cloud cools?",
+        "choices": [
+          "Tiny water droplets",
+          "Large raindrops",
+          "Bubbles of water vapor"
+        ],
+        "explanation": "As water vapor cools, it first forms tiny droplets. They merge to form bigger drops."
+      },
+      {
+        "question": "What happens when two small water droplets collide and stick together?",
+        "choices": [
+          "The new drop is larger but weighs less.",
+          "The new drop is larger and heavier.",
+          "Its size and weight stay the same."
+        ],
+        "explanation": "The water from both droplets forms one drop. As more droplets join it, the drop gets heavy enough to fall as rain."
+      }
+    ]
+  },
+  "shadows": {
+    "language": "English",
+    "sourceSha256": "41f7a21fb1de5c51bcef1268e069f70cdfade2c7c98ff6e111a0f10a2d4a6f80",
+    "captions": [
+      "Imagine a lamp placed in front of a wall.",
+      "Light from the lamp travels in straight lines.",
+      "A student steps in front of the light and blocks it.",
+      "Now the light can’t reach that part of the wall.",
+      "Here, light travels in a straight line.",
+      "So part of the wall behind the student stays dark.",
+      "That dark area forms a shadow.",
+      "And we can see the shadow clearly on the wall."
+    ],
+    "practice": [
+      {
+        "question": "Why is there a dark spot on the wall behind the student?",
+        "choices": [
+          "The lamp dims as its light gets closer to the student.",
+          "That part of the wall absorbs more light.",
+          "The student blocks light from reaching that part."
+        ],
+        "explanation": "Light from the lamp travels in straight lines. The student stands in its path, so light can’t reach the wall directly behind them."
+      },
+      {
+        "question": "If the student steps completely out of the light, what happens where the shadow was?",
+        "choices": [
+          "Light reaches that part of the wall again.",
+          "The shadow gets even darker.",
+          "The shadow stays the same."
+        ],
+        "explanation": "When the student steps aside, the path is clear. Light from the lamp reaches the wall again."
+      }
+    ]
+  },
+  "raindrop": {
+    "language": "English",
+    "sourceSha256": "9a90c15184c5fadb4d4d360e97affe2ba18ed3b863e879f153594d1c6e1af0b8",
+    "captions": [
+      "A single raindrop.",
+      "A ray of sunlight enters the drop.",
+      "The ray bends and reflects off the back of the drop.",
+      "Then the ray finds its way out of the drop."
+    ],
+    "practice": [
+      {
+        "question": "After the ray enters the drop, which surface does it reflect off?",
+        "choices": [
+          "The surface where it entered",
+          "The back surface of the drop",
+          "The surface of a nearby drop"
+        ],
+        "explanation": "The ray bends as it enters the drop. It hits the back surface and reflects back into the drop."
+      },
+      {
+        "question": "Just after the ray reflects off the back of the drop, which way would you draw the next arrow?",
+        "choices": [
+          "Back into the drop",
+          "Straight out through the back surface",
+          "Along the back surface"
+        ],
+        "explanation": "Reflection sends the ray back into the drop. It travels farther inside before leaving at a different point."
+      }
+    ]
+  }
+}

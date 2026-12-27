@@ -10,6 +10,16 @@ Select **Practice** above the player. Answer two questions in the lesson languag
 
 [practice.json](practice.json) contains editorial questions for each public lesson. Each answer index starts at zero. The inclusive `from` and `to` indexes reference entries in `captions_ms` from [lessons.json](lessons.json). The packager resolves those to start and end milliseconds before writing the public catalog. When replacing a movie, review the questions against its narration and confirm that every range still plays the explanation. The player reuses the existing video and cancels a timed replay when you pause, seek, switch questions or close the panel. The transcript still plays continuously from the selected line.
 
+## Bilingual study
+
+Use the **English** or **हिन्दी** button beside Practice to switch subtitles, questions and feedback together. Open Transcript for both versions of each line. Selecting either line plays the same moment. Switching back preserves the current answer and score. The MP4 download contains the original board and narration. The website loads optional subtitles from a separate WebVTT file.
+
+The static build uses [translations.json](translations.json) and works offline. It derives both caption tracks from the same timings and uses one answer key. A source hash ties each translation to its original language, timed captions and practice questions. Review the translation again whenever those inputs change.
+
+To prepare new copy, run `uv run --frozen python -m showcase.translate` to count source characters without sending a request. For a paid draft, set `SARVAM_API_KEY` privately and add `--max-characters N`, replacing N with your approved character budget. The cap applies to the full input before cache hits. [Sarvam Translate](https://docs.sarvam.ai/api-reference/text/translate-text) processes each caption, question, choice and explanation separately. The tool saves the draft and request receipts under the ignored `runs/gallery-translation/` directory. It reuses completed results and stops on uncertain results.
+
+Compare the draft against the source for technical meaning, natural phrasing, answer order and reading time before copying edited text into the public manifest. Translations can include stray commentary or incorrect terminology. Keep the receipts private. Neither building nor visiting the gallery calls Sarvam.
+
 ## Build and check
 
 Use Node 24, Python 3.12, uv and Chrome. Place the exact MP4s in [lessons.json](lessons.json) relative to the ignored `outputs/` folder. The list defines the display names, native captions in milliseconds and poster frames. Only the first scene of the Hindi example is published.

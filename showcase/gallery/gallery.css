@@ -546,6 +546,60 @@ details[open] summary svg:last-child {
   color: var(--quiet);
   font-variant-numeric: tabular-nums;
 }
+.translated-line {
+  display: block;
+  margin-top: 4px;
+  color: #475a78;
+  line-height: 1.6;
+}
+.lesson-tools .translation-toggle {
+  margin-left: auto;
+  min-height: 38px;
+  border-radius: 12px;
+}
+.translation-toggle[aria-pressed="true"] {
+  color: white;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.translation-toggle[aria-pressed="true"] svg:last-child {
+  color: #ffca49;
+}
+.study-language {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  color: #495970;
+  font-size: 13px;
+}
+.study-language svg {
+  width: 16px;
+}
+@media (max-width: 470px) {
+  .film video:not(:fullscreen)::cue {
+    font-size: 13px;
+  }
+  .watch .lesson-tools {
+    gap: 7px;
+  }
+  .lesson-tools .action {
+    gap: 6px;
+    padding: 0 9px;
+  }
+  .lesson-tools .back {
+    width: 35px;
+    height: 38px;
+  }
+  .lesson-tools .back span {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .lesson-tools .practice-toggle span {
+    display: none;
+  }
+}
 .footnote {
   font-size: 12px;
   margin: 15px 0 22px;

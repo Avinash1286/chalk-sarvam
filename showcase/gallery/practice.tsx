@@ -9,11 +9,14 @@ import {
   X,
 } from "lucide-react";
 
-export type Question = {
+export type QuestionText = {
   question: string;
   choices: string[];
-  answer: number;
   explanation: string;
+};
+
+export type Question = QuestionText & {
+  answer: number;
   startMs: number;
   endMs: number;
 };
@@ -91,6 +94,7 @@ export type Language = keyof typeof copy;
 
 export function Practice({
   questions,
+  translations,
   language,
   open,
   stop,
@@ -98,6 +102,7 @@ export function Practice({
   onComplete,
 }: {
   questions: Question[];
+  translations?: QuestionText[];
   language: Language;
   open: boolean;
   stop: () => void;
@@ -111,7 +116,10 @@ export function Practice({
   const [position, setPosition] = useState(0);
   const [missed, setMissed] = useState<Question[]>([]);
   const [choice, setChoice] = useState<number | null>(null);
+  // Rounds and retries retain the same original objects and grading keys.
+  // A language switch replaces only the words the learner sees.
   const current = round[position];
+  const display = translations?.[questions.indexOf(current)] ?? current;
   const answered = choice !== null;
   const score = questions.length - missed.length;
   useEffect(() => {
@@ -162,16 +170,16 @@ export function Practice({
             ))}
           </div>
           <h2 className="practice-question" tabIndex={-1} ref={heading}>
-            {current.question}
+            {display.question}
           </h2>
           <div className="practice-choices">
-            {current.choices.map((text, i) => {
+            {display.choices.map((text, i) => {
               const correct = answered && i === current.answer;
               const wrong = choice === i && !correct;
               return (
                 <button
                   className="practice-choice"
-                  key={text}
+                  key={i}
                   aria-disabled={answered}
                   aria-pressed={choice === i}
                   tabIndex={answered ? -1 : 0}
@@ -202,9 +210,9 @@ export function Practice({
                   {choice === current.answer ? labels.right : labels.wrong}
                 </strong>
                 {choice !== current.answer && (
-                  <b>{current.choices[current.answer]}</b>
+                  <b>{display.choices[current.answer]}</b>
                 )}
-                <p>{current.explanation}</p>
+                <p>{display.explanation}</p>
               </div>
             )}
           </div>

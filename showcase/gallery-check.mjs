@@ -168,6 +168,86 @@ async function checkToast(page, width) {
   }
 }
 
+async function checkTranslation(page, lesson, width, video) {
+  const toggle = page.locator("[data-translation]");
+  const translated = lesson.translation;
+  const hindi = lesson.language === "English";
+  const code = hindi ? "hi" : "en";
+  assert.equal(translated.language, hindi ? "Hindi" : "English");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  const player = await video.elementHandle();
+  const original = await player.evaluate((v) => ({
+    label: v.textTracks[0].label,
+    time: v.currentTime,
+    cues: Array.from(v.textTracks[0].cues, (c) => [
+      c.startTime,
+      c.endTime,
+      c.text,
+    ]),
+  }));
+  assert.equal(original.label, lesson.language);
+  assert.equal(original.cues.length, translated.captions.length);
+  await toggle.press("Enter");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  await page.waitForFunction(
+    (v) => v.textTracks[1]?.mode === "showing" && v.textTracks[1].cues?.length,
+    player,
+  );
+  assert.equal(await page.locator("video").count(), 1);
+  const track = await player.evaluate((v) => ({
+    playing:
+      v.isConnected &&
+      !v.paused &&
+      !v.muted &&
+      v.textTracks[0].mode !== "showing",
+    time: v.currentTime,
+    src: new URL(v.querySelectorAll("track")[1].src).pathname,
+    language: v.textTracks[1].language,
+    label: v.textTracks[1].label,
+    cues: Array.from(v.textTracks[1].cues, (c) => [
+      c.startTime,
+      c.endTime,
+      c.text,
+    ]),
+  }));
+  assert(track.playing && track.time >= original.time);
+  assert.equal(track.src, "/media/" + lesson.slug + "." + code + ".vtt");
+  assert.equal(track.language, code);
+  assert(
+    track.label === translated.language ||
+      (hindi && /हिन्दी|हिंदी/.test(track.label)),
+  );
+  assert.deepEqual(
+    track.cues,
+    original.cues.map(([start, end], i) => [
+      start,
+      end,
+      translated.captions[i],
+    ]),
+  );
+  const rows = page.locator(".transcript button");
+  const lines = rows.locator(".translated-line");
+  assert.deepEqual(await lines.allTextContents(), translated.captions);
+  const texts = await rows.allTextContents();
+  original.cues.forEach(([, , text], i) => assert(texts[i].includes(text)));
+  await checkLayout(page, "translation-" + lesson.slug, width);
+  await lines.nth(1).click();
+  await page.waitForFunction(
+    ({ v, start }) =>
+      !v.paused && !v.seeking && Math.abs(v.currentTime - start) < 1,
+    { v: player, start: original.cues[1][0] },
+  );
+  await toggle.press("Space");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  assert(
+    await player.evaluate(
+      (v) => v.isConnected && !v.paused && v.textTracks[1].mode !== "showing",
+    ),
+  );
+  await lines.first().waitFor({ state: "hidden" });
+  await player.dispose();
+}
+
 async function checkPractice(page, lesson, width, video) {
   assert.equal(lesson.practice.length, 2);
   const [first, second] = lesson.practice;
@@ -239,6 +319,26 @@ async function checkPractice(page, lesson, width, video) {
   await paused();
   await answer(first, false);
   await checkLayout(page, "practice-" + lesson.slug, width);
+  // Switching text after an answer must preserve the choice, score and replay cue.
+  const translation = page.locator("[data-translation]");
+  for (const q of [lesson.translation.practice[0], first]) {
+    await translation.press("Enter");
+    await paused();
+    assert.equal(
+      await panel.locator(".practice-question").textContent(),
+      q.question,
+    );
+    const options = await choices.allTextContents();
+    q.choices.forEach((choice, i) => assert(options[i].includes(choice)));
+    assert.equal(
+      await choices.nth((first.answer + 1) % 3).getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(await feedback.getAttribute("data-correct"), "false");
+    assert((await feedback.textContent()).includes(q.explanation));
+    if (q !== first)
+      await checkLayout(page, "translated-practice-" + lesson.slug, width);
+  }
   await replay(first);
   if (timed) {
     await page.waitForFunction((v) => v.paused, player, {
@@ -258,14 +358,18 @@ async function checkPractice(page, lesson, width, video) {
   }
   await advance.click();
   await paused();
-  await answer(second, true);
+  await translation.press("Enter");
+  await answer({ ...second, ...lesson.translation.practice[1] }, true);
   await replay(second);
   await advance.click();
   await paused();
   await result.waitFor();
   assert.equal(await result.getAttribute("data-score"), "1");
   await panel.locator("[data-retry]").click();
-  await answer(first, true);
+  await answer({ ...first, ...lesson.translation.practice[0] }, true);
+  await translation.press("Enter");
+  assert.equal(await feedback.getAttribute("data-correct"), "true");
+  assert((await feedback.textContent()).includes(first.explanation));
   await advance.click();
   await result.waitFor();
   assert.equal(await result.getAttribute("data-score"), "2");
@@ -376,6 +480,7 @@ async function checkLesson(page, lesson, width, complete) {
         Math.abs(v.currentTime - v.textTracks[0].cues[0].startTime) < 1.5
       );
     });
+    await checkTranslation(page, lesson, width, video);
   }
   await checkPractice(page, lesson, width, video);
   await page.goBack();
@@ -389,7 +494,7 @@ async function checkLesson(page, lesson, width, complete) {
   console.log(
     width + "px",
     lesson.slug,
-    "1080p, decoded audio, seek, range, practice, replay, retry and back passed",
+    "1080p, decoded audio, seek, range, bilingual captions, practice, replay, retry and back passed",
   );
 }
 
@@ -516,6 +621,30 @@ try {
     }
     assert.deepEqual(errors, []);
   }
+  // A missing translation file must not make the existing lesson unusable.
+  const samplePath = "/lesson/" + sample.slug;
+  const suffix = sample.translation.language === "English" ? "en" : "hi";
+  await page.route("**/media/" + sample.slug + "." + suffix + ".vtt", (route) =>
+    route.abort(),
+  );
+  await page.goto(samplePath);
+  await page.locator("summary").click();
+  await page.locator("[data-translation]").click();
+  await page.getByText(/Subtitles couldn/).waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.locator(".translated-line").first().click();
+  await page.waitForFunction(
+    () => document.querySelector("video").currentTime > 0.5,
+  );
+  await page.locator("[data-practice-toggle]").click();
+  assert.equal(
+    await page.locator(".practice-question").textContent(),
+    sample.translation.practice[0].question,
+  );
+  assert.deepEqual(errors, []);
+  console.log(
+    "Missing subtitles handled. Playback, transcript and practice available.",
+  );
   console.log(
     "Gallery passed. No backend, external requests or microphone access.",
   );

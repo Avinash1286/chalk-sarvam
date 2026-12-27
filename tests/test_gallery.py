@@ -8,7 +8,15 @@ import pytest
 from PIL import Image
 
 from chalk.encode import encode_video
-from showcase.gallery import HERE, PUBLIC_FIELDS, build, practice_for, webvtt
+from showcase.gallery import (
+    HERE,
+    PUBLIC_FIELDS,
+    build,
+    practice_for,
+    source_digest,
+    translation_for,
+    webvtt,
+)
 
 
 @pytest.fixture
@@ -33,17 +41,89 @@ def questions():
     ]
 
 
-def test_manifest_has_reviewable_native_cues():
+def translated_copy(item, questions):
+    return {
+        "language": "English",
+        "sourceSha256": source_digest(item, questions),
+        "captions": ["A drop."],
+        "practice": [{k: q[k] for k in ("question", "choices", "explanation")} for q in questions],
+    }
+
+
+def test_manifest_has_reviewable_bilingual_cues():
     lessons = json.loads((HERE / "lessons.json").read_bytes())
     practice = json.loads((HERE / "practice.json").read_bytes())
+    translations = json.loads((HERE / "translations.json").read_bytes())
     assert len({row["slug"] for row in lessons}) == len(lessons)
-    assert practice.keys() == {row["slug"] for row in lessons}
+    assert practice.keys() == translations.keys() == {row["slug"] for row in lessons}
     for item in lessons:
         assert all(item[field] for field in PUBLIC_FIELDS)
         assert len(bytes.fromhex(item["sha256"])) == 32
         track = webvtt(item["captions_ms"], item.get("stop_sample", 24_000 * 300) / 24_000)
         assert track.count(" --> ") == len(item["captions_ms"])
-        assert len(practice_for(item, practice[item["slug"]])) == 2
+        slug = item["slug"]
+        assert len(practice_for(item, practice[slug])) == 2
+        copy = translation_for(item, practice[slug], translations[slug])
+        assert copy["language"] == ("Hindi" if item["language"] == "English" else "English")
+        assert len(copy["captions"]) == len(item["captions_ms"])
+        assert len(copy["practice"]) == 2
+
+
+@pytest.mark.parametrize("change", ["timing", "caption", "choice", "answer", "replay"])
+def test_translation_rejects_source_drift(questions, change):
+    item = {"slug": "ray", "language": "Hindi", "captions_ms": [[5, 90, "बूंद।"]]}
+    entry = translated_copy(item, questions)
+    if change == "timing":
+        item["captions_ms"][0][1] -= 1
+    elif change == "caption":
+        item["captions_ms"][0][2] = "एक बूंद।"
+    elif change == "choice":
+        questions[0]["choices"].reverse()
+    elif change == "answer":
+        questions[0]["answer"] = 1
+    else:
+        questions[0]["to"] = 1
+    with pytest.raises(ValueError, match="source changed"):
+        translation_for(item, questions, entry)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"private": "unreviewed"},
+        {"language": "Hindi"},
+        {"captions": []},
+        {"captions": ["one", "two"]},
+        {"captions": ["a\nb"]},
+        {"captions": ["a --> b"]},
+        {"captions": ["<b>markup"]},
+        {"captions": [None]},
+        {"practice": []},
+    ],
+)
+def test_translation_rejects_bad_copy(change, questions):
+    item = {"slug": "ray", "language": "Hindi", "captions_ms": [[5, 90, "बूंद।"]]}
+    entry = translated_copy(item, questions)
+    with pytest.raises(ValueError, match="ray"):
+        translation_for(item, questions, {**entry, **change})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"choices": ["abc", " def ", "DEF"]},
+        {"explanation": " "},
+        {"question": "<i>unsafe</i>"},
+        {"answer": 1},
+        {"from": 0},
+    ],
+)
+def test_translation_cannot_override_grading_or_replay(change, questions):
+    item = {"slug": "ray", "language": "Hindi", "captions_ms": [[5, 90, "बूंद।"]]}
+    entry = translated_copy(item, questions)
+    entry["practice"][0].update(change)
+    with pytest.raises(ValueError, match="ray question 1"):
+        translation_for(item, questions, entry)
 
 
 def test_practice_uses_exact_inclusive_captions(questions):
@@ -95,11 +175,18 @@ def test_requires_two_questions(questions):
             practice_for(item, invalid)
 
 
-def test_missing_or_extra_practice_lesson_fails_before_packaging(tmp_path, questions):
+@pytest.mark.parametrize("field", ["practice", "translations"])
+def test_missing_or_extra_lesson_fails_before_packaging(tmp_path, questions, field):
     out = tmp_path / "media"
-    for practice in ({}, {"ray": questions, "other": questions}, []):
+    item = {"slug": "ray", "language": "Hindi", "captions_ms": [[5, 90, "बूंद।"]]}
+    copies = {
+        "practice": {"ray": questions},
+        "translations": {"ray": translated_copy(item, questions)},
+    }
+    for invalid in ({}, {"ray": {}, "other": {}}, []):
+        copies[field] = invalid
         with pytest.raises(ValueError, match="exactly the reviewed lessons"):
-            build([{"slug": "ray"}], tmp_path, out, practice=practice)
+            build([item], tmp_path, out, **copies)
     assert not out.exists()
 
 
@@ -121,15 +208,16 @@ def test_invalid_caption_fails(cues):
 
 def test_reject_unreviewed_media(tmp_path, questions):
     out = tmp_path / "public"
-    item = {"slug": "safe", "source": "lesson.mp4", "sha256": "0" * 64}
+    item = {"slug": "safe", "language": "Hindi", "source": "lesson.mp4", "sha256": "0" * 64}
+    copies = {"practice": {"safe": questions}, "translations": {"safe": {}}}
     (tmp_path / "lesson.mp4").write_bytes(b"not the approved movie")
     for change in ({"slug": "../outside"}, {"source": "../lesson.mp4"}, {}):
         with pytest.raises(ValueError):
-            build([{**item, **change}], tmp_path, out, practice={"safe": questions})
+            build([{**item, **change}], tmp_path, out, **copies)
     assert not list(out.iterdir())
     (out / "unlisted.txt").touch()
     with pytest.raises(ValueError, match="Unexpected gallery"):
-        build([item], tmp_path, out, practice={"safe": questions})
+        build([item], tmp_path, out, **copies)
 
 
 def packets(path, kind):
@@ -162,13 +250,31 @@ def test_gallery_copies_only_approved_data_and_cuts_complete_packets(tmp_path, q
     }
     lessons = [item, dict(item, slug="short", stop_frame=12, stop_sample=11520)]
     practice = {"full": questions, "short": questions}
+    translations = {row["slug"]: translated_copy(row, questions) for row in lessons}
     with pytest.raises(ValueError, match="two practice"):
-        build(lessons, tmp_path, out, practice={**practice, "short": []})
+        build(lessons, tmp_path, out, practice={**practice, "short": []}, translations=translations)
+    with pytest.raises(ValueError, match="per caption"):
+        build(
+            lessons,
+            tmp_path,
+            out,
+            practice=practice,
+            translations={**translations, "short": {**translations["short"], "captions": []}},
+        )
     assert not list(out.iterdir())
-    build(lessons, tmp_path, out, practice=practice)
+    build(lessons, tmp_path, out, practice=practice, translations=translations)
     full, short = json.loads((out / "catalog.json").read_bytes())
-    assert full.keys() == short.keys() == {*PUBLIC_FIELDS, "captioned", "seconds", "practice"}
+    assert (
+        full.keys()
+        == short.keys()
+        == {*PUBLIC_FIELDS, "captioned", "seconds", "practice", "translation"}
+    )
     assert full["practice"] == short["practice"] == practice_for(item, questions)
+    assert (
+        full["translation"]
+        == short["translation"]
+        == {key: translations["short"][key] for key in ("language", "captions", "practice")}
+    )
     assert (full["seconds"], short["seconds"]) == (1, 0.48)
     assert (out / "full.mp4").read_bytes() == src.read_bytes()
     clip = out / "short.mp4"
@@ -180,3 +286,8 @@ def test_gallery_copies_only_approved_data_and_cuts_complete_packets(tmp_path, q
     with Image.open(out / "short.jpg") as poster:
         assert poster.size == (960, 540)
     assert "00:00:00.010 --> 00:00:00.400\nबूंद।" in (out / "short.vtt").read_text("utf8")
+    for slug in ("full", "short"):
+        native = (out / f"{slug}.vtt").read_text("utf8")
+        companion = (out / f"{slug}.en.vtt").read_text("utf8")
+        assert companion == native.replace("बूंद।", "A drop.")
+        assert not (out / f"{slug}.hi.vtt").exists()

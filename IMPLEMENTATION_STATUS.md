@@ -253,3 +253,13 @@ The complete local replay of the 29.04-second Bengali sky lesson had no post-sta
 - [x] Include the new gallery tests in the local release suite. See [publishing instructions](showcase/README.md) for the separate production check.
 
 Installed Chrome 159 tested the static build at 1440, 375 and 320 CSS pixels. All 14 questions were exercised on desktop. The neuron lesson also passed on both phone widths. A replay of its first explanation paused at 20.644 seconds for a caption ending at 20.634 seconds in one local trial. The saved Bengali lesson played to the end with zero recorded waits, resets or dropped frames. The browser checked both prompt boxes in all 14 languages. Generate, Enter and the microphone showed the availability notice with no backend requests or microphone access. These checks used existing video files. They do not measure fresh generation or establish translation quality.
+
+## Stage 11
+
+- [x] Prepare 54 caption lines and 14 practice questions with Sarvam Translate. Edit the drafts against the source, including an incorrect raindrop translation and extra commentary in a Tamil answer choice. No independent native-speaker audit has been performed.
+- [x] Add Hindi subtitles and practice to the two English recordings and English text to the other five recordings. Retain all original audio, drawings, timing and answer keys. Keep question selection and scores when switching languages.
+- [x] Verify one active player, synchronized subtitles, bilingual transcript seeking and practice in signed-out Chrome 159. The local gallery passed on seven lessons at 1440 pixels and the neuron lesson at 375 and 320 pixels. A complete 29.04-second Bengali playback recorded no waits after startup, resets or dropped frames. These are saved-media checks.
+- [x] Keep generation private. Both public prompt boxes showed the availability notice without any backend or microphone requests. The public build includes only static files.
+- [x] Handle a missing translated track on the track element itself. Keep the original video, bilingual transcript and translated practice usable and check the fallback in Chrome.
+
+The private translation run recorded 124 successful HTTP 200 responses for 6,581 source characters. At [Sarvam's published rate](https://docs.sarvam.ai/api/getting-started/pricing) of ₹2 per thousand characters, the estimate is ₹13.16 before taxes or credits. The actual invoice was not checked. The [translation guide](showcase/README.md#bilingual-study) explains how to count characters, prepare a draft and review it before publication.

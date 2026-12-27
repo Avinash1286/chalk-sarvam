@@ -12,6 +12,7 @@ from .sarvam import ENDPOINT
 
 TTS = "https://api.sarvam.ai/text-to-speech"
 STT = "https://api.sarvam.ai/speech-to-text"
+TRANSLATE = "https://api.sarvam.ai/translate"
 
 
 def digest(data: bytes) -> str:
@@ -54,7 +55,7 @@ def exchange(
     body: dict,
     audio: bytes | None = None,
 ) -> bytes:
-    if url not in (ENDPOINT, TTS, STT) or (url == STT) != (audio is not None):
+    if url not in (ENDPOINT, TTS, STT, TRANSLATE) or (url == STT) != (audio is not None):
         raise RunError("Invalid Sarvam operation.")
     if not key or not key.isascii() or not key.isprintable() or " " in key:
         raise RunError("Configure SARVAM_API_KEY in the environment or local .env.")
