@@ -110,6 +110,11 @@ def notes_guidance(mode: StudyMode) -> str:
         "unsupported details and apparent mistakes. Never guess missing symbols. Present "
         "any illustrative analogy explicitly as an illustration. No personal details, "
         "source IDs, page numbers, file names or citations in the narration or artwork. "
+        "Keep experimental controls explicit. A comparison alone cannot justify an "
+        "invented cause. For a single moving object in several positions, keep its pivot "
+        "and every fixed landmark in exactly the same place and label the starting state. "
+        "For a comparison, illustrate what stays fixed first. Do not infer how fast "
+        "something moves from distance alone. "
         "Teach in the requested language even when excerpts are in another script. "
         + _STUDY_MODES[mode]
     )

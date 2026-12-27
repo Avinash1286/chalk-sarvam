@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import type Hls from "hls.js";
+import { StudyGuide } from "./StudyGuide";
 import { BookOpen } from "lucide-react";
 import { newSession } from "./live/lesson";
 import { Moment } from "./live/ReviewPanel";
@@ -343,6 +344,24 @@ export function ScenePlayer({
             <BookOpen size={16} /> Pause &amp; review
           </button>
         )
+      )}
+      {job.study && (
+        <StudyGuide
+          videoRef={videoRef}
+          job={job}
+          locked={Boolean(review || issue)}
+          onSeek={(seconds) => {
+            const video = videoRef.current;
+            if (
+              !video ||
+              held.current ||
+              video.readyState < video.HAVE_METADATA
+            )
+              return;
+            positioned.current = true;
+            video.currentTime = seconds;
+          }}
+        />
       )}
       {startControl && !issue && !review && (
         <button

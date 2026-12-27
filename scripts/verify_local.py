@@ -229,14 +229,6 @@ def check_backend(src, run):
     check_ports()
     # --once waits for --start after a successful deployment and shuts down the backend on exit.
     # Require a completion marker as well so an interrupted child cannot report success.
-    checks = [
-        "uv run --frozen python scripts/local.py",
-        "uv run --frozen python -m scripts.check_sessions --expiry",
-        "uv run --frozen python -m scripts.check_library",
-        "uv run --frozen python -m scripts.check_control",
-        "npm run test:chrome",
-        """node -e "require('fs').writeFileSync('.verified', 'ok', {flag:'wx'})" """.strip(),
-    ]
     # On Windows the CLI detaches the shell. Keep its output even if a check fails.
     log = src.parent / "integration.log"
     try:
@@ -254,7 +246,7 @@ def check_backend(src, run):
             "--local-backend-version",
             BACKEND,
             "--start",
-            " && ".join(f"{check} >> ../integration.log 2>&1" for check in checks),
+            "uv run --frozen python scripts/check_integration.py",
         )
     finally:
         if log.exists():
@@ -300,6 +292,9 @@ def main():
         print(f"Verifying {commit} in a clean export.", flush=True)
         local = ROOT / ".local"
         local.mkdir(exist_ok=True)
+        if shutil.disk_usage(local).free < 3 * 1024**3:
+            # Keep a private random directory, while leaving room for runtime jobs.
+            local = None
         with verification_directory(local) as tmp:
             src = tmp / "src"
             archive = tmp / "source.zip"

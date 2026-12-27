@@ -166,3 +166,7 @@ Open **Key concepts** and set the source language. Review the flagged page count
 After **Key concepts** is ready, choose **Attach notes**. Set the lesson language independently, choose Quick overview, Teach me, Exam revision or Deep dive, then press Generate. The question is optional. For specific coverage choose a page interval or tick concepts. The default overview uses up to 28 concepts spread across the selected range and up to three excerpts per concept. For a long document, choose a chapter or a narrower selection when accuracy matters.
 
 Only the gateway resolves those selections to the owner's saved excerpts. Lesson generation sends the relevant content to Sarvam and sends board prompts to Pruna. Each scene records which concepts it uses. Review the explanation against the original. PDF deletion and lesson deletion are separate, and a generated lesson can still contain details from its sources. See [retention](RETENTION.md) for the separate worker cleanup procedure.
+
+### Follow the source while watching
+
+Open **Sources** below the player. Choose a timestamp to seek or select a page to read the evidence. Turn off **Follow playback** to pin one scene. Digital highlights use exact normalized text matches and scanned pages use measured blocks when available. Compare with the original when a source is imprecise. These are scene-level references, not proof that every explanation or illustration is correct.

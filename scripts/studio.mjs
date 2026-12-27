@@ -498,6 +498,20 @@ async function lesson(index) {
   assert.equal(range.status(), 206);
   assert.ok(file.subarray(0, 512).equals(await range.body()));
   run.downloadBytes = file.length;
+  if (!live && index === 0) {
+    step = "source-pages";
+    await button("Sources").click();
+    await button(/Seek to scene 1 at/).click();
+    await button("Page 1").click();
+    await page.getByRole("img", {name:"PDF page 1"}).waitFor();
+    await button("Close source page").click();
+    await button(/Seek to scene 2 at/).click();
+    await button("Page 2").click();
+    await page.getByRole("img", {name:"PDF page 2"}).waitFor();
+    await button("Close source page").click();
+    await button("Sources").click();
+    assert.equal(await page.locator("video").count(), 1);
+  }
   assert.deepEqual(report.errors, []);
   await write();
   return { id, url };
@@ -768,6 +782,7 @@ async function gallery(items) {
   await signIn("Visitor");
   await page.getByText("No chats yet. Start one above.").waitFor();
   assert.equal((await page.request.get(items[0].url)).status(), 404);
+  assert.equal((await page.request.get(base + "/v1/jobs/" + items[0].id + "/sources")).status(), 404);
   assert.equal(await page.getByLabel("Target length").inputValue(), "60");
 }
 try {

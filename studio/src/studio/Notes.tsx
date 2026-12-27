@@ -261,6 +261,9 @@ export function NotesDialog({
     setError("");
     try {
       await request(path(item), "DELETE");
+      window.dispatchEvent(
+        new CustomEvent("chalk-document-removed", { detail: item.id }),
+      );
       if (attached?.id === item.id) onChange(null);
       setSelected(null);
     } catch {

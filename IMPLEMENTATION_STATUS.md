@@ -332,3 +332,9 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - A live mixed PDF on a pendulum used local text on page one and Document AI on page two. Analysis took 7.828 s including 7.234 s to get through OCR. Both concept links resolved to their intended pages.
 - An initial non-streaming planning call timed out at 180.112 s. Its outcome remains unknown. For a separate, focused question, the updated planner used SSE and bounded the concept array by available IDs. Planning completed in 1.683 s. One script correction, two drawings. Local first encoded segment 13.703 s, final MP4 20.687 s from generation with saved analysis. These are worker times, not browser or cloud numbers. This comparison does not isolate the effect of streaming.
 - The offline Chrome run now generates its English lesson using an analyzed PDF and checks both scene references. Its Hindi companion uses the regular voice workflow.
+
+## Stage 16D · Follow the source
+
+- Source timestamps use the same frame boundary as playback. Switch between following the current scene and keeping a page pinned. Seek only into the published prefix. The source endpoint requires the owner's Studio session or bearer token.
+- Highlight unique PDF text matches or measured OCR blocks. Ambiguous matches show the original page and the excerpt without a guessed rectangle. Mobile Chrome verified both highlight paths with test data.
+- The saved live sample played for 27.08 s in local Chrome, with no waiting events during playback, decoded audio and 13 dropped frames. Review found multiple apparent pivots on the opening board and an unsupported implication about path length. Updated guidance to keep fixed points in place and avoid inferring causes from distance. We have not regenerated the sample or approved it for publication.

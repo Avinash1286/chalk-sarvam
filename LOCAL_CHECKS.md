@@ -19,7 +19,7 @@ uv run --no-project --python 3.12 python scripts/verify_local.py
 
 ## What runs
 
-Git sends the hook each ref it intends to update. The gate exports each distinct new commit to a private temporary directory under the ignored .local folder. Branch deletions have no new code to test. Uncommitted edits, untracked scripts and the checkout's environment files stay outside the export. Commit your fixes before retrying.
+Git sends the hook each ref it intends to update. The gate exports each distinct new commit to a private temporary directory under the ignored .local folder or, when the project volume has less than 3 GiB free, the system temporary directory. Branch deletions have no new code to test. Uncommitted edits, untracked scripts and the checkout's environment files stay outside the export. Commit your fixes before retrying.
 
 1. Install locked Python and Node packages in the export with uv sync --locked and npm ci.
 2. Run npm run check, the Studio authentication test, Ruff lint and format checks, the full pytest suite and an offline 60-second lesson preview.

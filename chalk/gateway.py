@@ -22,6 +22,7 @@ from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
 from .options import Generation, Preferences, catalog
 from .run import _encode
+from .sources import sources
 
 STUDIO = Path(__file__).resolve().parents[1] / "studio" / "dist"
 PLAYER = Path(__file__).parent / "player"
@@ -217,6 +218,10 @@ def create_app(env=None, *, control=None):
             if row.get("details"):
                 row["details"].pop("study", None)
         return row
+
+    @app.get("/v1/jobs/{job}/sources")
+    def references(job: str, owner: str = Depends(auth)):
+        return sources(service, owner, job)
 
     @app.get("/v1/jobs/{job}/context")
     def context(
