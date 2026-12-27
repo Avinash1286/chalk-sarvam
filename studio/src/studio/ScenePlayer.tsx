@@ -7,6 +7,7 @@ import {
 } from "react";
 import type Hls from "hls.js";
 import { BookOpen } from "lucide-react";
+import { newSession } from "./live/lesson";
 import { Moment } from "./live/ReviewPanel";
 import { hold, type Pause } from "./live/moment";
 import { loadHls, workerPath } from "./hls";
@@ -37,6 +38,7 @@ export function ScenePlayer({
   const firstBatch = useRef<FirstBatch | null>(null);
   const connection = useRef<AbortSignal | null>(null);
   const bookmark = useRef({ time: 0, playing: false });
+  const [session] = useState(newSession);
   const held = useRef<Pause | null>(null);
   const replaying = useRef(false);
   const [review, setReview] = useState<Pause | null>(null);
@@ -328,6 +330,7 @@ export function ScenePlayer({
       </div>
       {review ? (
         <Moment
+          session={session}
           jobId={job.id}
           pause={review}
           leave={leave}

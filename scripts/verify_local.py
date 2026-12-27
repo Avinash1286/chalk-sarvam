@@ -252,6 +252,25 @@ def verify(src, env):
         )
 
 
+@contextmanager
+def verification_directory(local):
+    directory = TemporaryDirectory(prefix="verify-", dir=local)
+    try:
+        yield Path(directory.name)
+    finally:
+        # Windows can briefly retain the executable handle after TerminateJobObject.
+        # Retry only cleanup of our own export. Never suppress a failed check.
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if not WINDOWS or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pre-push", action="store_true", help="Read Git's pre-push ref updates.")
@@ -260,8 +279,7 @@ def main():
         print(f"Verifying {commit} in a clean export.", flush=True)
         local = ROOT / ".local"
         local.mkdir(exist_ok=True)
-        with TemporaryDirectory(prefix="verify-", dir=local) as folder:
-            tmp = Path(folder)
+        with verification_directory(local) as tmp:
             src = tmp / "src"
             archive = tmp / "source.zip"
             subprocess.run(

@@ -6,14 +6,23 @@ import type { Cue, Region } from "./moment";
 import { Board } from "./Board";
 import type { LiveStep } from "./types";
 import { illustrate, stream, type Exchange } from "./turn";
+import {
+  historyAt,
+  remember,
+  prompts,
+  type Level,
+  type LessonSession,
+} from "./lesson";
 import "./tutor.css";
 
 export function Tutor({
+  session,
   jobId,
   cue,
   onBusy,
   selected,
 }: {
+  session: LessonSession;
   jobId: string;
   cue: Cue;
   onBusy: (active: boolean) => void;
@@ -22,7 +31,15 @@ export function Tutor({
   const current = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
   const [question, setQuestion] = useState("");
-  const [previous, setPrevious] = useState<Exchange[]>([]);
+  const [level, setLevel] = useState(session.level);
+  const [previous, setPrevious] = useState(
+    () => historyAt(session, cue.atMs).previous,
+  );
+  const inputRef = useRef<HTMLInputElement>(null);
+  function suggest(text: string) {
+    setDraft(text);
+    inputRef.current?.focus();
+  }
   const [steps, setSteps] = useState<LiveStep[]>([]);
   const [index, select] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -32,7 +49,7 @@ export function Tutor({
   const [sound] = useState(() => new LiveSound());
   const [spoken, setSpoken] = useState(false);
   const phrases = useRef<(string | undefined)[]>([]);
-  const [language, setLanguage] = useState(cue.language);
+  const [language, setLanguage] = useState(session.language ?? cue.language);
   const [answerLanguage, answeredIn] = useState(cue.language);
   const [mic, setMic] = useState<"off" | "connecting" | "listening">("off");
   const closeMic = useRef<(() => void) | null>(null);
@@ -170,9 +187,12 @@ export function Tutor({
     setProgress(0);
     setMessage("Preparing the board…");
     const received: LiveStep[] = [];
-    const history = interrupted.current
-      ? [...previous, interrupted.current].slice(-4)
-      : previous;
+    const history = historyAt(session, cue.atMs, interrupted.current);
+    const intent =
+      (Object.keys(prompts) as (keyof typeof prompts)[]).find(
+        (key) => prompts[key][1] === text,
+      ) ?? "ask";
+    const pending = interrupted.current;
     interrupted.current = {
       question: text,
       answer: "[Interrupted before the first step]",
@@ -191,7 +211,9 @@ export function Tutor({
         jobId,
         {
           question: text,
-          previous: history,
+          ...history,
+          level,
+          intent,
           atMs: cue.atMs,
           spoken: withSound,
           language,
@@ -220,12 +242,13 @@ export function Tutor({
         }
         if (event.type === "done") {
           interrupted.current = null;
-          setPrevious(
-            [
-              ...history,
-              { question: text, answer: received.map((s) => s.say).join(" ") },
-            ].slice(-4),
-          );
+          if (pending) remember(session, { ...pending, atMs: cue.atMs });
+          remember(session, {
+            question: text,
+            answer: received.map((s) => s.say).join(" "),
+            atMs: cue.atMs,
+          });
+          setPrevious(historyAt(session, cue.atMs).previous);
         }
       }
     } catch {
@@ -257,6 +280,17 @@ export function Tutor({
                 <p dir="auto">{item.answer}</p>
               </div>
             ))}
+            <button
+              type="button"
+              disabled={busy || mic !== "off"}
+              onClick={() => {
+                session.notes = [];
+                interrupted.current = null;
+                setPrevious([]);
+              }}
+            >
+              Forget questions
+            </button>
           </details>
         )}
       </div>
@@ -306,7 +340,7 @@ export function Tutor({
               className="chalk-chip"
               disabled={busy || mic !== "off"}
               onClick={() =>
-                setDraft(
+                suggest(
                   "Could you explain this step in more detail? “" +
                     step.say +
                     "”",
@@ -319,59 +353,75 @@ export function Tutor({
         </>
       )}
       {message && <p role="status">{message}</p>}
-      {cue.tutorLanguages && (
+      <div className="tutor-options">
         <label className="chalk-language">
-          Ask and answer in
+          Explanation level
           <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
             disabled={busy || mic !== "off"}
+            value={level}
+            onChange={(e) => {
+              session.level = e.target.value as Level;
+              setLevel(session.level);
+            }}
           >
-            {Object.entries(cue.tutorLanguages).map(([code, name]) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
+            <option value="beginner">Beginner</option>
+            <option value="intermediate">Intermediate</option>
+            <option value="advanced">Advanced</option>
           </select>
         </label>
-      )}
+        {cue.tutorLanguages && (
+          <label className="chalk-language">
+            Ask and answer in
+            <select
+              value={language}
+              onChange={(e) => {
+                session.language = e.target.value;
+                setLanguage(e.target.value);
+              }}
+              disabled={busy || mic !== "off"}
+            >
+              {Object.entries(cue.tutorLanguages).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
       {!busy && mic === "off" && (
         <div className="moment-row">
           {selected && (
             <button
               type="button"
               className="chalk-chip"
-              onClick={() => setDraft("What does this part do?")}
+              onClick={() => suggest("What does this part do?")}
             >
               Explain this part
             </button>
           )}
-          {step && (
+          {step && language !== answerLanguage && (
             <button
               type="button"
               className="chalk-chip"
               onClick={() =>
-                setDraft(
-                  language === answerLanguage
-                    ? "Can you explain that more simply?"
-                    : "Explain the previous answer in the new language.",
-                )
+                suggest("Explain the previous answer in the new language.")
               }
             >
-              {language === answerLanguage
-                ? "Simplify it"
-                : "Explain in " + cue.tutorLanguages?.[language]}
+              Explain in {cue.tutorLanguages?.[language]}
             </button>
           )}
-          {step && (
-            <button
-              type="button"
-              className="chalk-chip"
-              onClick={() => setDraft("Can you show me an example?")}
-            >
-              Show an example
-            </button>
-          )}
+          {(step || previous.length > 0) &&
+            Object.values(prompts).map(([label, text]) => (
+              <button
+                key={label}
+                type="button"
+                className="chalk-chip"
+                onClick={() => suggest(text)}
+              >
+                {label}
+              </button>
+            ))}
         </div>
       )}
       <div className="moment-row">
@@ -415,6 +465,7 @@ export function Tutor({
       >
         <input
           type="text"
+          ref={inputRef}
           aria-label="Ask about this moment"
           placeholder={
             previous.length ? "Ask a follow-up…" : "What’s happening here?"

@@ -542,6 +542,12 @@ async function gallery(items) {
             label: "Blue arrow",
             box: [0.1, 0.2, 0.8, 0.4],
           },
+          {
+            id: "s01:t002",
+            kind: "text",
+            label: "Velocity",
+            box: [0.12, 0.22, 0.21, 0.35],
+          },
         ],
       },
     }),
@@ -549,11 +555,12 @@ async function gallery(items) {
   const requests = [];
   await page.route(tutorUrl, (route) => {
     requests.push(route.request().postDataJSON());
-    const events = [1, 2, 3].map((i) => ({
+    const check = requests.at(-1).intent === "check";
+    const events = (check ? [1] : [1, 2, 3]).map((i) => ({
       type: "step",
       step: {
         heading: "Motion " + i,
-        say: "Left to right.",
+        say: check ? "Which direction will it move?" : "Left to right.",
         draw: [
           {
             kind: "arrow",
@@ -573,7 +580,12 @@ async function gallery(items) {
   });
   await button("Pause & review").click();
   const ask = page.getByLabel("Ask about this moment");
-  await button("Point to Blue arrow").click();
+  await button("Point to Velocity").click();
+  const chooser = page.getByRole("dialog", {
+    name: "Which part did you mean?",
+  });
+  await chooser.getByRole("button", { name: /Blue arrow/ }).click();
+  await page.getByLabel("Explanation level").selectOption("advanced");
   await page.getByLabel("Ask and answer in").selectOption("hi-IN");
   await button("Explain this part").click();
   assert.equal(await ask.inputValue(), "What does this part do?");
@@ -584,6 +596,7 @@ async function gallery(items) {
   await button(/1 · Motion/).click();
   assert.equal(requests[0].language, "hi-IN");
   assert.equal(requests[0].region, "s01:g001");
+  assert.equal(requests[0].level, "advanced");
   await button("Replay this step").click();
   await button("Stop answer").click();
   assert.equal(requests.length, 1);
@@ -595,12 +608,24 @@ async function gallery(items) {
     await page.locator(".chalk-steps [aria-pressed=true]").count(),
     1,
   );
-  await ask.fill("What about the second arrow?");
+  await button("Close review and stay paused").click();
+  await button("Pause & review").click();
+  await page.getByText("Recent questions", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByLabel("Explanation level").inputValue(),
+    "advanced",
+  );
+  await button("Test me").click();
+  assert.match(await ask.inputValue(), /understanding/);
   await button("Ask Chalk").click();
-  await page.locator(".chalk-live-board").waitFor();
+  await page
+    .getByText("Which direction will it move?", { exact: true })
+    .waitFor();
+  assert.equal(await page.locator(".chalk-steps button").count(), 1);
   await button("Stop answer").click();
   assert.equal(requests.length, 2);
   assert.equal(requests[1].language, "en-IN");
+  assert.equal(requests[1].intent, "check");
   assert.equal(requests[1].region, undefined);
   assert.equal(requests[1].previous[0].question, "Which way?");
   await page.unroute(reviewUrl);

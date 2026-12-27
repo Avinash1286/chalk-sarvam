@@ -60,3 +60,18 @@
   border-left: 2px solid #dfb450;
   margin: 0.5rem;
 }
+
+.tutor-options {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem 1.25rem;
+  flex-wrap: wrap;
+}
+.tutor-options label {
+  flex: 1 1 13rem;
+  min-width: 0;
+  justify-content: space-between;
+}
+.tutor-options select {
+  max-width: 100%;
+}

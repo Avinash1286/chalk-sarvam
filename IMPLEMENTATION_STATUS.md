@@ -295,3 +295,11 @@ The private translation run recorded 124 successful HTTP 200 responses for 6,581
 - [x] Reuse the reviewed 15-second preview in the gallery. Deep-link to the calcium cue at 24.208 s.
 - [x] Explore two prepared follow-ups in English or Hindi. Restore the original step and resume on the same player.
 - [x] Extend signed-out Chrome checks for the preview, both branches, language switching, playback, history and public network isolation.
+
+Production verification for Stage 13: all 35 public assets matched the release bytes on Vercel. Chrome 159 checked 1440, 375 and 320 px, with no external API requests or microphone access. Full playback of the 29.04 s Bengali sky example recorded zero post-start waits, zero resets and four dropped frames on production. All five private route probes returned 404.
+
+## Stage 14 · Adaptive private tutoring
+
+- [x] Let learners choose the depth and switch between explaining, simplifying, an example, asking why, changing a condition and predicting an outcome. Stream one to four steps.
+- [x] Keep up to eight exchanges per player, omit future exchanges on rewind and offer explicit clearing. Ask the learner which part they meant when regions overlap.
+- [x] Test overlap, session memory, pause and continue, levels and prompt selection in Chrome. Live Sarvam 105B with a saved neuron MP4, a representative cue at 26 s and a local test session produced a three-step beginner answer (first visible ink 0.908 s after POST, finished 8.057 s after the test began) followed by a one-step prediction question. Playback continued at 1.25×. This is a single private text test, not video generation latency. An earlier test gave a statement instead of a question, prompting a dedicated quiz instruction and one-step schema.

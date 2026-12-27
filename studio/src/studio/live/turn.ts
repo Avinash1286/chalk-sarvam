@@ -1,10 +1,14 @@
 import type { LiveStep } from "./types";
+import type { Level, Intent } from "./lesson";
 export type Exchange = { question: string; answer: string };
 export type Ask = {
   language: string;
   region?: string;
   question: string;
   previous: Exchange[];
+  memory: Exchange[];
+  level: Level;
+  intent: Intent;
   atMs: number;
   spoken?: boolean;
 };

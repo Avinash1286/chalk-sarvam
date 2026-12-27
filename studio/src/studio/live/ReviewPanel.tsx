@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, RotateCcw, Square, X } from "lucide-react";
 import { readCue } from "../api";
+import type { LessonSession } from "./lesson";
 import { Tutor } from "./Tutor";
 import { clock, type Cue, type Pause, type Region } from "./moment";
 import { Point } from "./Point";
 import "./moment.css";
 
 export function Moment({
+  session,
   jobId,
   pause,
   leave,
   replaying,
 }: {
+  session: LessonSession;
   jobId: string;
   pause: Pause;
   leave: (resume: boolean) => void;
@@ -136,7 +139,13 @@ export function Moment({
               locked={busy}
             />
           )}
-          <Tutor jobId={jobId} cue={cue} onBusy={setBusy} selected={selected} />
+          <Tutor
+            session={session}
+            jobId={jobId}
+            cue={cue}
+            onBusy={setBusy}
+            selected={selected}
+          />
         </div>
       )}
       <div className="moment-row">

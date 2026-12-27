@@ -62,3 +62,42 @@
   border-radius: 1rem;
   font-size: 0.79rem;
 }
+.point-choice {
+  width: min(24rem, 92vw);
+  max-height: 80dvh;
+  margin: auto;
+  padding: 1rem;
+  border-radius: 1rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+.point-choice::backdrop {
+  background: #11192b57;
+}
+.point-choice[open] {
+  display: grid;
+  gap: 0.65rem;
+}
+.moment .point-choice button:has(.point-map) {
+  justify-content: flex-start;
+  text-align: start;
+  gap: 0.8rem;
+}
+.point-choice small {
+  display: block;
+  color: var(--muted-foreground);
+}
+.point-map {
+  position: relative;
+  flex: none;
+  width: 3.5rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  background: var(--secondary);
+  outline: 1px solid var(--border);
+}
+.point-map span {
+  position: absolute;
+  border: 1px solid #185ab3;
+  background: #5faaff45;
+}
