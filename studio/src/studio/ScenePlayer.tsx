@@ -6,6 +6,9 @@ import {
   useState,
 } from "react";
 import type Hls from "hls.js";
+import { BookOpen } from "lucide-react";
+import { Moment } from "./live/ReviewPanel";
+import { hold, type Pause } from "./live/moment";
 import { loadHls, workerPath } from "./hls";
 import { fileUrl, mediaUrl } from "./api";
 import type { VideoJob } from "./api";
@@ -34,6 +37,25 @@ export function ScenePlayer({
   const firstBatch = useRef<FirstBatch | null>(null);
   const connection = useRef<AbortSignal | null>(null);
   const bookmark = useRef({ time: 0, playing: false });
+  const held = useRef<Pause | null>(null);
+  const replaying = useRef(false);
+  const [review, setReview] = useState<Pause | null>(null);
+  function pauseHere() {
+    const video = videoRef.current!;
+    playback?.claim();
+    held.current = hold(video, job.published_seconds);
+    setOpening(false);
+    setReview(held.current);
+  }
+  function leave(resume: boolean) {
+    const pause = held.current;
+    if (!pause) return;
+    replaying.current = false;
+    pause.release();
+    held.current = null;
+    setReview(null);
+    if (resume) void pause.video.play().catch(() => setStartControl("manual"));
+  }
   // A person already watching can play through ENDLIST as the download becomes ready.
   const [openedLive] = useState(() =>
     Boolean(job.preview_url && job.status !== "ready"),
@@ -76,13 +98,17 @@ export function ScenePlayer({
 
   const isCurrent = useEffectEvent(
     (intent: SubmittedPlayback) =>
-      intent === playback && intent.video.isConnected && !document.hidden,
+      !held.current &&
+      intent === playback &&
+      intent.video.isConnected &&
+      !document.hidden,
   );
   const tryStart = useEffectEvent(() => {
     const video = videoRef.current!;
     const signal = connection.current;
     firstBatch.current = observePublication(firstBatch.current, job);
     if (
+      held.current ||
       !playback ||
       document.hidden ||
       !signal ||
@@ -115,6 +141,7 @@ export function ScenePlayer({
   ]);
 
   const onPlay = useEffectEvent(() => {
+    if (held.current && !replaying.current) return videoRef.current!.pause();
     positioned.current = true;
     setOpening(false);
     playback?.claim();
@@ -184,7 +211,8 @@ export function ScenePlayer({
     let recoveredMedia = false;
     const saved = bookmark.current;
     const restore = () => {
-      if (saved.time > 0) video.currentTime = saved.time;
+      if (held.current) held.current.restore();
+      else if (saved.time > 0) video.currentTime = saved.time;
       else if (
         nativeHls.current &&
         video.seekable.length &&
@@ -193,7 +221,7 @@ export function ScenePlayer({
         // Native players may initially position an EVENT playlist at its live edge.
         video.currentTime = video.seekable.start(0);
       }
-      if (saved.playing) {
+      if (!held.current && saved.playing) {
         void video.play().catch(() => {
           if (!disposed) setStartControl("manual");
         });
@@ -298,7 +326,22 @@ export function ScenePlayer({
           </div>
         ) : null}
       </div>
-      {startControl && !issue && (
+      {review ? (
+        <Moment
+          jobId={job.id}
+          pause={review}
+          leave={leave}
+          replaying={replaying}
+        />
+      ) : (
+        !issue &&
+        job.published_seconds > 0 && (
+          <button className="moment-launch" type="button" onClick={pauseHere}>
+            <BookOpen size={16} /> Pause &amp; review
+          </button>
+        )
+      )}
+      {startControl && !issue && !review && (
         <button
           type="button"
           onClick={playWithSound}

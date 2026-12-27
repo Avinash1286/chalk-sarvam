@@ -130,6 +130,7 @@ export async function publish(
   index: number,
   data: FileRef,
   existing?: FileRef,
+  cueMaps?: Doc<"files">["cueMaps"],
 ) {
   if (existing && (existing.sha256 !== data.sha256 || existing.size !== data.size)) {
     throw new ConvexError(409);
@@ -149,5 +150,5 @@ export async function publish(
   if (await binding(ctx, data.storageId)) throw new ConvexError(409);
   // Only discard an unbound duplicate of this exact owner's committed file.
   if (existing) await ctx.storage.delete(data.storageId);
-  else await ctx.db.insert("files", { job, index, data });
+  else await ctx.db.insert("files", { job, index, data, cueMaps });
 }

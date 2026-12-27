@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from .encode import FPS, SAMPLE_RATE
 from .grounding import nearby
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .regions import Board
 from .run import RunError
 
@@ -85,3 +86,62 @@ def schedule(board: Board, track: dict, start: int, assignment: dict, anchors: d
         )
         members[rid] = ids
     return count, events, members
+
+
+def scene_map(scene: dict, track: dict, summary: dict, size: tuple[int, int], settings) -> dict:
+    """Only the renderable board and aligned narration, on the lesson clock."""
+    start = scene["start_sample"]
+
+    def audio_ms(sample):
+        return ((start + sample) * 1000 + SAMPLE_RATE - 1) // SAMPLE_RATE
+
+    def frame_ms(local):
+        return (summary["start_frame"] + local) * 1000 // FPS
+
+    cues = []
+    indexes = {}
+    for cue in track["cues"]:
+        words = [
+            {"atMs": audio_ms(w["start_sample"]), "text": w["text"]}
+            for w in track.get("words", [])
+            if cue["start_sample"] <= w["start_sample"] < cue["end_sample"]
+        ]
+        indexes[cue["beat_id"]] = len(cues)
+        cues.append(
+            dict(
+                startMs=audio_ms(cue["start_sample"]),
+                endMs=audio_ms(cue["end_sample"]),
+                words=words,
+            )
+        )
+
+    events = {
+        pid: event for event in summary["events"] for pid in summary["members"][event["region_id"]]
+    }
+    regions = []
+    for part in summary["parts"]:
+        event = events[part["id"]]
+        # A single trace can draw several disconnected parts in sequence.
+        # Wait for its end before offering any box as a complete object.
+        # Lettering is instantaneous, so its start and end are identical.
+        region = dict(
+            id=f"{scene['id']}:{part['id']}",
+            atMs=frame_ms(event["end_frame"]),
+            kind=part["kind"],
+            box=[round(p / axis, 6) for p, axis in zip(part["box"], size * 2, strict=True)],
+        )
+        if part["kind"] == "text":
+            region.update(text=part["text"], title=part["title"])
+        else:
+            region["cue"] = indexes[event["beat_id"]]
+        regions.append(region)
+    language = settings.get("language") if isinstance(settings, dict) else None
+    return dict(
+        scene=int(scene["id"][1:]),
+        language=language
+        if isinstance(language, str) and language in LANGUAGES
+        else DEFAULT_LANGUAGE,
+        startMs=frame_ms(0),
+        cues=cues,
+        regions=regions,
+    )

@@ -506,6 +506,30 @@ async function gallery(items) {
   await page.waitForFunction(
     () => document.querySelector("video").currentTime > 2.5,
   );
+  step = "pause-and-review";
+  const video = page.locator("video");
+  await video.evaluate((v) => {
+    v.playbackRate = 1.25;
+  });
+  const context = page.waitForResponse((r) =>
+    r.url().includes("/context?atMs="),
+  );
+  await button("Pause & review").click();
+  const cue = await (await context).json();
+  const saved = await video.evaluate((v) => v.currentTime);
+  assert.ok(Math.abs(cue.atMs - saved * 1000) < 2);
+  assert.ok(await video.evaluate((v) => v.paused && !v.controls));
+  await button(/^Continue from/).click();
+  await page.waitForFunction(
+    (t) => document.querySelector("video").currentTime > t + 0.15,
+    saved,
+  );
+  assert.ok(await video.evaluate((v) => v.controls && v.playbackRate === 1.25));
+  assert.equal(await video.getAttribute("src"), items[1].url);
+  await button("Pause & review").click();
+  await button("Close review and stay paused").click();
+  assert.ok(await video.evaluate((v) => v.paused && v.controls));
+  report.review = true;
   await button("Delete").click();
   await button("Cancel").click();
   await page.getByRole("alertdialog").waitFor({ state: "hidden" });

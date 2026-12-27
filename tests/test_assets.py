@@ -194,6 +194,7 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
         def __init__(self):
             self.events = []
             self.files = []
+            self.maps = []
 
         def chunks(self, source):
             yield json.dumps({"topic": QUESTION, "seconds": 60}).encode()
@@ -205,6 +206,7 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
         def call(self, op, **body):
             assert body["lease"] == "ours"
             if op == "segment":
+                self.maps.append(body["cueMaps"])
                 published.set()
             if op == "start":
                 assert ("checkpoint" in body) == ("start" in self.events)
@@ -225,12 +227,24 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
     (checkpoint,) = (data for data, kind in store.files if kind == "application/zip")
     assert Image.open(io.BytesIO(store.files[4][0])).size == (640, 360)
     assert store.files[3][0][4:8] == b"ftyp"
+    # Scene 2 starts inside the first TS segment, before the last board exists.
+    assert [[m["startMs"] for m in maps] for maps in store.maps] == [[0, 2000], [4000]]
+    second = store.maps[0][1]
+    assert second["scene"] == 2 and second["language"] == "en-IN"
+    assert second["cues"][1]["words"][0] == {"atMs": 2750, "text": "Gravity"}
+    graphic = next(r for r in second["regions"] if r["kind"] == "graphic")
+    assert graphic["id"] == "s02:g001"
+    left, top, right, bottom = graphic["box"]
+    assert 0 <= left < right <= 1 and 0 <= top < bottom <= 1
+    assert 2000 < graphic["atMs"] < 4000 and graphic["atMs"] % 40 == 0
+    assert QUESTION not in json.dumps(store.maps) and "composition" not in json.dumps(store.maps)
     counts = providers.calls.copy()
     # A replacement host needs only the committed bundle. All paid work stays off.
     replay = Store()
     replay.chunks = lambda source: iter([checkpoint])
     assert worker.process(replay, {**job, "checkpoint": True, "attempt": 2, "title": "Orbit"}, {})
     assert replay.files == [f for f in store.files if f[1] != "application/zip"]
+    assert replay.maps == store.maps
     assert providers.calls == counts
     # A second attempt must stop at the immutable plan reservation.
     assert not worker.process(store, job, settings)

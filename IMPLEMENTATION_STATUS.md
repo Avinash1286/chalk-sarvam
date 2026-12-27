@@ -263,3 +263,9 @@ Installed Chrome 159 tested the static build at 1440, 375 and 320 CSS pixels. Al
 - [x] Handle a missing translated track on the track element itself. Keep the original video, bilingual transcript and translated practice usable and check the fallback in Chrome.
 
 The private translation run recorded 124 successful HTTP 200 responses for 6,581 source characters. At [Sarvam's published rate](https://docs.sarvam.ai/api/getting-started/pricing) of ₹2 per thousand characters, the estimate is ₹13.16 before taxes or credits. The actual invoice was not checked. The [translation guide](showcase/README.md#bilingual-study) explains how to count characters, prepare a draft and review it before publication.
+
+## Stage 12A · Pause and review
+
+- [x] Save the exact player position and speed, replay the current phrase to that position and resume on the original media element.
+- [x] Publish private cue maps with scene segments and project visible words and completed regions at the requested time in Convex.
+- [x] Cover owner isolation, absent maps, partially published scenes, player state, and the Studio Chrome review flow. No AI calls are required for a review.

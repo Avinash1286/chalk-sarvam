@@ -95,3 +95,9 @@ npm run test:chrome -- --fresh --seconds 30 --topic "Why the sky is blue" --topi
 ~~~
 
 The runner creates one new job per topic in sequence and stops at the first test error. It uses installed Chrome in headless mode with audio enabled. It saves a timestamped private report and screenshots in the ignored outputs/studio-fresh/ directory. The click starts the clock. The report distinguishes the first poll observing publication, the first TS response, playback, completion observed by Studio and playback end. A successful run can miss the 30-second goal. Check under30s, waitsMs, resets, dropped frames and runningObservedAfterPlay for every lesson. Never use a saved playback or a resume to estimate fresh startup.
+
+## Pause and review
+
+Use **Pause & review** on the growing preview or a saved lesson. The review shows the current spoken phrase and earlier lines from this scene. Replay stops at your bookmark. Close leaves playback paused. Continue restores the original playhead and rate.
+
+The private endpoint `GET /v1/jobs/{id}/context?atMs=26000` takes whole milliseconds from the beginning of the video. It returns only started words and fully revealed regions from the active scene. Boxes use fractions of the full frame in left, top, right, bottom order. Access requires an owner session or owner API token. A video playback ticket cannot read this data. Newly rendered scenes attach their cue map to their first segment. Older imports or maps over 120 KiB fall back to lesson and scene information without guessing at narration or geometry.

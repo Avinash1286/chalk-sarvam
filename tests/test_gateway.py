@@ -68,6 +68,11 @@ async def studio(anyio_backend, session_store):
             )
         if path == "/internal/cancel":
             row["status"] = "cancelled"
+        if path == "/internal/context":
+            assert body == {"owner": OWNER, "id": "123", "atMs": 1500}
+            if not row["segments"]:
+                return httpx.Response(409)
+            return httpx.Response(200, json={"scene": 1, "atMs": 1500})
         return httpx.Response(200, json=row)
 
     control = Control(ENV, "gateway", transport=httpx.MockTransport(send))
@@ -107,6 +112,7 @@ async def test_tickets_scope_and_cancellation(studio):
     assert (await client.get(ticket)).status_code == 200
     assert (await client.get(ticket)).status_code == 401
     assert (await client.get(JOB)).status_code == 200
+    assert (await client.get(JOB + "/context?atMs=1500")).status_code == 401
     assert (await client.get("/v1/jobs/456")).status_code == 401
     assert (await client.delete(JOB)).status_code == 401
     assert (
@@ -117,6 +123,23 @@ async def test_tickets_scope_and_cancellation(studio):
     assert (await client.get(JOB + "/lesson.mp4")).status_code == 404
     assert (await client.get(JOB + "/index.m3u8")).status_code == 410
     assert (await client.post(JOB + "/tickets", headers=AUTH)).status_code == 410
+
+
+@pytest.mark.anyio
+async def test_context_requires_owner_and_a_published_pause_point(studio):
+    client, row, calls = studio
+    url = JOB + "/context?atMs="
+    assert (await client.get(url + "1500")).status_code == 401
+    assert (await client.get(url + "-1", headers=AUTH)).status_code == 422
+    assert (await client.get(url + "1.2", headers=AUTH)).status_code == 422
+    assert not calls
+    other = {"Authorization": "Bearer " + "b" * 40}
+    assert (await client.get(url + "1500", headers=other)).status_code == 404
+    assert (await client.get(url + "1500", headers=AUTH)).status_code == 409
+    row["segments"] = [3]
+    response = await client.get(url + "1500", headers=AUTH)
+    assert response.json() == {"scene": 1, "atMs": 1500}
+    assert response.headers["cache-control"] == "private, no-store"
 
 
 @pytest.mark.anyio

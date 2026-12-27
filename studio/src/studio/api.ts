@@ -1,3 +1,15 @@
+import type { Cue } from "./live/moment";
+
+export function readCue(id: string, atMs: number, signal: AbortSignal) {
+  return fetchStudio<Cue>(
+    "jobs/" + encodeURIComponent(id) + "/context?atMs=" + atMs,
+    {
+      method: "GET",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    },
+  );
+}
+
 export type Preferences = {
   revision: number;
   seconds: number;

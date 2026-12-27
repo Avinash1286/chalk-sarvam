@@ -43,7 +43,7 @@ function route(name: string, role: Role, target: Target) {
         return reply(403, { error: "forbidden" });
       }
       // Only short dictation clips travel inline. Lesson media uses direct storage.
-      const limit = name === "dictate" ? 1_120_000 : 16_384;
+      const limit = name === "dictate" ? 1_120_000 : name === "segment" ? 131_072 : 16_384;
       if (Number(request.headers.get("content-length")) > limit) {
         return reply(413, { error: "too_large" });
       }
@@ -94,6 +94,7 @@ route("revokeSessions", "gateway", { mutation: internal.sessions.revokeSessions 
 route("session", "gateway", { query: internal.sessions.session });
 route("create", "gateway", { mutation: internal.jobs.create });
 route("status", "gateway", { query: internal.jobs.status });
+route("context", "gateway", { query: internal.jobs.context });
 route("library", "gateway", { query: internal.jobs.library });
 route("preferences", "gateway", { query: internal.jobs.preferences });
 route("savePreferences", "gateway", { mutation: internal.jobs.savePreferences });

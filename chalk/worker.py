@@ -21,6 +21,7 @@ from .assets import build
 from .bundle import pack, unpack
 from .control import Control, ControlError, settings
 from .dictation import start_dictation
+from .encode import GOP
 from .options import Generation
 from .render import render
 from .run import RunError, submit
@@ -79,7 +80,9 @@ def generate(env, raw, root, run_id, check, start_stream):
             pruna_key=pruna,
             voice=options.voice,
             quality=options.quality,
-            opening=lambda clock, slots: start_stream(plan.title, clock, slots),
+            opening=lambda clock, slots: start_stream(
+                plan.title, {**clock, "settings": {"language": options.language}}, slots
+            ),
         )
         return plan.title
 
@@ -100,18 +103,28 @@ def _publisher(service, lease, check):
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="publish") as pool:
         pending = deque()
 
-        def send(index, data, duration):
+        scenes = {}
+
+        def on_scene(start_frame, cue_map):
+            scenes.setdefault(start_frame // GOP, []).append(cue_map)
+
+        def send(index, data, duration, maps):
             check()
             file = service.upload(data, "video/mp2t")
-            service.call("segment", **lease, index=index, duration=duration, file=file)
+            # Keep even unusually dense imported scenes under the 128 KiB
+            # control transport limit. Playback can proceed without a map.
+            extra = {}
+            if maps and len(json.dumps(maps, ensure_ascii=False).encode()) <= 120 * 1024:
+                extra["cueMaps"] = maps
+            service.call("segment", **lease, index=index, duration=duration, file=file, **extra)
 
         def queue(index, data, duration):
             check()
             if len(pending) >= 2:
                 pending.popleft().result()
-            pending.append(pool.submit(send, index, data, duration))
+            pending.append(pool.submit(send, index, data, duration, scenes.pop(index, [])))
 
-        yield queue
+        yield queue, on_scene
         for sent in pending:
             sent.result()
 
@@ -140,7 +153,7 @@ def process(service, job, env, threads=2):
                 )
 
             with (
-                _publisher(service, lease, check) as queue,
+                _publisher(service, lease, check) as (queue, on_scene),
                 ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview") as preview,
             ):
                 video = None
@@ -155,6 +168,7 @@ def process(service, job, env, threads=2):
                         threads=threads,
                         live=(clock, slots),
                         on_segment=queue,
+                        on_scene=on_scene,
                     )
 
                 if fresh:
@@ -193,6 +207,7 @@ def process(service, job, env, threads=2):
                         review_path=review,
                         threads=threads,
                         on_segment=queue,
+                        on_scene=on_scene,
                     )
             check()
             reason = "storage_failed"

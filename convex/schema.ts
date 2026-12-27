@@ -33,6 +33,28 @@ export const options = {
 };
 export const details = v.object({ topic: v.string(), ...options });
 
+// A segment owns only maps for scenes that begin inside that segment.
+// Keep prompts, images and storage handles out of this projection.
+export const cueMaps = v.optional(v.array(v.object({
+  scene: v.number(),
+  language: languageCode,
+  startMs: v.number(),
+  cues: v.array(v.object({
+    startMs: v.number(),
+    endMs: v.number(),
+    words: v.array(v.object({ atMs: v.number(), text: v.string() })),
+  })),
+  regions: v.array(v.object({
+    id: v.string(),
+    atMs: v.number(),
+    kind: v.union(v.literal("text"), v.literal("graphic")),
+    box: v.array(v.number()),
+    text: v.optional(v.string()),
+    title: v.optional(v.boolean()),
+    cue: v.optional(v.number()),
+  })),
+})));
+
 export default defineSchema({
   ...dictationTables,
   ...sessionTables,
@@ -85,6 +107,7 @@ export default defineSchema({
     // -4 is a verified render bundle for generation recovery. -3 is the poster, -2 is private input, -1 is the final movie, nonnegative values are HLS.
     index: v.number(),
     data: fileRef,
+    cueMaps,
   })
     .index("by_job_index", ["job", "index"])
     .index("by_storage", ["data.storageId"]),

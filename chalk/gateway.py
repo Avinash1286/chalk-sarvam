@@ -5,7 +5,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -16,6 +16,7 @@ from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .dictation import install_dictation
 from .languages import DEFAULT_LANGUAGE
+from .live_context import context_at
 from .options import Generation, Preferences, catalog
 from .run import _encode
 
@@ -195,6 +196,14 @@ def create_app(env=None, *, control=None):
     @app.get("/v1/jobs/{job}")
     def status(job: str, owner: str = Depends(viewer)):
         return service.call("status", id=job, owner=owner)
+
+    @app.get("/v1/jobs/{job}/context")
+    def context(
+        job: str,
+        at_ms: int = Query(alias="atMs", ge=0, le=2**53 - 1),
+        owner: str = Depends(auth),
+    ):
+        return context_at(service, owner, job, at_ms)
 
     @app.delete("/v1/jobs/{job}")
     def cancel(job: str, owner: str = Depends(auth)):

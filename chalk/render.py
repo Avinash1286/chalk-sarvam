@@ -3,6 +3,7 @@
 import json
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from io import BytesIO
@@ -17,7 +18,7 @@ from PIL import Image
 from . import speech, vision
 from .animation import ImageSceneError, ImageSceneRenderer, analysis_scope
 from .assets import ARTIFACTS, _exclusive, bind_scene
-from .cues import frame, schedule
+from .cues import frame, scene_map, schedule
 from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
 from .grounding import apply_review, host_for, local_assignment, word_anchors
 from .paid import digest
@@ -223,7 +224,8 @@ def _render_scene(assets, scene, work, cache, review, key, client):
         parts=board.parts,
         checks=check,
     )
-    return renderer, summary, dict(signature=signature, assignment=assignment, anchors=anchors)
+    selection = dict(signature=signature, assignment=assignment, anchors=anchors)
+    return renderer, summary, selection, track, board.pixels.shape[1::-1]
 
 
 def render(
@@ -235,6 +237,7 @@ def render(
     client: httpx.Client | None = None,
     key: str = "",
     on_segment: SegmentHandler | None = None,
+    on_scene: Callable[[int, dict], None] | None = None,
     live: tuple[dict, dict[str, Future[dict]]] | None = None,
 ) -> dict:
     run = run_directory(root, run_id)
@@ -279,11 +282,11 @@ def render(
                     scene = bind_scene(scene, committed[sid].result())
                     _verify_scene(assets, scene, pcm)
                 begin = time.perf_counter()
-                renderer, summary, selection = _render_scene(
+                renderer, summary, selection, track, size = _render_scene(
                     assets, scene, work, cache, review.get(sid), key, client
                 )
                 summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
-                return renderer, summary, selection
+                return renderer, summary, selection, track, size
 
             def frames(ahead=None):
                 # While streaming, trace just the next board during this board's
@@ -291,12 +294,19 @@ def render(
                 scenes = lesson["scenes"]
                 pending = None
                 for i, scene in enumerate(scenes):
-                    renderer, summary, selection = pending.result() if pending else prepare(scene)
+                    prepared = pending.result() if pending else prepare(scene)
+                    renderer, summary, selection, track, size = prepared
+                    del prepared
                     pending = None
                     if ahead and i + 1 < len(scenes):
                         pending = ahead.submit(prepare, scenes[i + 1])
                     reports.append(summary)
                     selections[scene["id"]] = selection
+                    if on_scene:
+                        on_scene(
+                            summary["start_frame"],
+                            scene_map(scene, track, summary, size, lesson.get("settings")),
+                        )
                     yield from renderer.frames()
                     del renderer
 

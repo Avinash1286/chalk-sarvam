@@ -127,7 +127,7 @@ function JobResponse({
         </span>
         {(done || job.preview_url) && (
           <ScenePlayer
-            key={playback?.key ?? "library"}
+            key={job.id + ":" + (playback?.key ?? "library")}
             job={job}
             playback={playback}
           />

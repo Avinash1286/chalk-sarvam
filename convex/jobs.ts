@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { details, failure, fileRef, kind, options } from "./schema";
+import { cueMaps, details, failure, fileRef, kind, options } from "./schema";
 import { findFile, publish, readFile } from "./storage";
 
 const LEASE_MS = 45_000;
@@ -177,6 +177,56 @@ function summary(job: Doc<"jobs">) {
 export const status = internalQuery({
   args: ownerArgs,
   handler: async (ctx, args) => summary(await owned(ctx, args)),
+});
+
+export const context = internalQuery({
+  args: { ...ownerArgs, atMs: v.number() },
+  handler: async (ctx, args) => {
+    const job = await owned(ctx, args);
+    if (job.status === "cancelled") throw new ConvexError(404);
+    const { atMs } = args;
+    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new ConvexError(400);
+    const published = Math.round(duration(job) * 1000);
+    if (!published || atMs > published || (atMs === published && job.status !== "complete")) {
+      throw new ConvexError(409);
+    }
+
+    // Match the renderer's first frame at or after each absolute audio cut (25 fps).
+    // One indexed lookup suffices even when paused midway through a long scene.
+    const cuts = (job.sceneEnds ?? []).slice(0, -1).map((s) => Math.ceil(s * 25 - 1e-8) * 40);
+    const previous = cuts.filter((ms) => ms <= atMs);
+    const scene = previous.length + 1;
+    const start = previous.at(-1) ?? 0;
+    let end = 0;
+    const index = job.segments.findIndex((seconds) => {
+      end += seconds;
+      return Math.round(end * 1000) > start;
+    });
+    const file = await ctx.db
+      .query("files")
+      .withIndex("by_job_index", (q) => q.eq("job", job._id).eq("index", index))
+      .unique();
+    const map = file?.cueMaps?.find((m) => m.scene === scene && m.startMs === start);
+    const spoken = (map?.cues ?? []).filter((c) => c.startMs <= atMs);
+    const phrases = spoken.map((c) =>
+      c.words.filter((w) => w.atMs <= atMs).map((w) => w.text).join(" "),
+    );
+    const visible = (map?.regions ?? []).filter((r) => r.atMs <= atMs);
+    return {
+      atMs,
+      title: job.title || "Saved lesson",
+      language: job.details?.language ?? map?.language ?? "en-IN",
+      scene,
+      heading: visible.find((r) => r.title)?.text ?? "",
+      phrase: phrases.at(-1) ?? "",
+      history: phrases.slice(0, -1),
+      startMs: spoken.at(-1)?.startMs ?? map?.startMs ?? atMs,
+      endMs: Math.min(spoken.at(-1)?.endMs ?? map?.startMs ?? atMs, published),
+      regions: visible.map(({ id, kind, text, cue, box }) => ({
+        id, kind, box, label: text ?? phrases[cue ?? -1] ?? "",
+      })),
+    };
+  },
 });
 
 // A worker may retire local copies only after a terminal generation. Do not
@@ -372,7 +422,7 @@ export const start = internalMutation({
 });
 
 export const segment = internalMutation({
-  args: { ...leaseArgs, index: v.number(), duration: v.number(), file: fileRef },
+  args: { ...leaseArgs, index: v.number(), duration: v.number(), file: fileRef, cueMaps },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
     const index = args.index;
@@ -385,7 +435,7 @@ export const segment = internalMutation({
       await publish(ctx, job._id, index, args.file, prior);
     } else {
       if (duration(job) + args.duration > job.totalSeconds + EPSILON) throw new ConvexError(409);
-      await publish(ctx, job._id, index, args.file);
+      await publish(ctx, job._id, index, args.file, undefined, args.cueMaps);
       await ctx.db.patch("jobs", job._id, {
         segments: [...job.segments, args.duration],
         updatedAt: Date.now(),

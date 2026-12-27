@@ -65,7 +65,8 @@ class Control:
         self.client.close()
 
     def call(self, op, **body):
-        attempts = 3 if op in {"status", "file", "heartbeat", "start", "segment", "create"} else 1
+        retryable = {"status", "context", "file", "heartbeat", "start", "segment", "create"}
+        attempts = 3 if op in retryable else 1
         for attempt in range(attempts):
             try:
                 response = self.client.post(
