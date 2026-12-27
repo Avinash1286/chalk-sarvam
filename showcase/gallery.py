@@ -248,6 +248,9 @@ def build(
 
 
 if __name__ == "__main__":
+    from showcase.build import reviewed_clip
+
+    clip = reviewed_clip()
     items = json.loads((HERE / "lessons.json").read_bytes())
     practice = json.loads((HERE / "practice.json").read_bytes())
     translations = json.loads((HERE / "translations.json").read_bytes())
@@ -258,4 +261,7 @@ if __name__ == "__main__":
         practice=practice,
         translations=translations,
     )
+    public = HERE / "gallery-dist"
+    (public / "preview.mp4").write_bytes(clip)
+    (public / "preview.vtt").write_bytes((HERE / "captions.vtt").read_bytes())
     print(f"Packaged {len(items)} gallery lessons with bilingual captions and practice questions.")

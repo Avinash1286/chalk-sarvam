@@ -12,12 +12,17 @@ STATIC = {"index.html", "style.css", "player.js", "captions.vtt", "favicon.svg"}
 PUBLIC = STATIC | {"lesson.mp4", "poster.jpg"}
 
 
-def build():
+def reviewed_clip() -> bytes:
     if not CLIP.is_file():
         raise SystemExit("Download the public demo first. See showcase/README.md.")
     video = CLIP.read_bytes()
     if hashlib.sha256(video).hexdigest() != SHA256:
         raise SystemExit("The clip differs from the reviewed 15-second demo.")
+    return video
+
+
+def build():
+    video = reviewed_clip()
     out = HERE / "dist"
     out.mkdir(exist_ok=True)
     if out.resolve() != out or any(

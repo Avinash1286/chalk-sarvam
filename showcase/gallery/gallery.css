@@ -836,3 +836,102 @@ dialog::backdrop {
     font-size: 15px;
   }
 }
+
+.welcome,
+.welcome-links,
+.welcome a,
+.welcome button,
+.tour a {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.welcome {
+  margin: 0 0 22px;
+  padding: 20px 24px;
+  border-radius: 18px;
+  background: var(--ink);
+  color: white;
+  justify-content: space-between;
+}
+.welcome h2,
+.tour h2 {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+}
+.welcome p {
+  color: #d7dfef;
+  font-size: 13px;
+  margin-top: 4px;
+  max-width: 42ch;
+}
+.welcome-links {
+  gap: 8px 18px;
+}
+.welcome a,
+.welcome button,
+.tour a {
+  font-weight: 610;
+  gap: 8px;
+  min-height: 42px;
+  font-size: 13px;
+}
+.welcome button,
+.tour a {
+  background: #ffc445;
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 9px 14px;
+  width: fit-content;
+}
+.welcome button:hover,
+.tour a:hover {
+  background: #ffda86;
+}
+.welcome button span {
+  border-left: 1px solid #89633080;
+  padding-left: 9px;
+}
+.welcome a:hover {
+  text-decoration: underline;
+}
+.welcome :focus-visible {
+  outline: 2px solid white;
+  outline-offset: 4px;
+}
+dialog:has(.tour) {
+  width: min(760px, 95vw);
+}
+.tour h2 {
+  margin: 0 34px 16px 0;
+}
+.tour video {
+  width: 100%;
+  max-height: 52dvh;
+  aspect-ratio: 16/9;
+  display: block;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+.tour p {
+  margin: 16px 0 12px;
+}
+@media (max-width: 600px) {
+  .welcome {
+    padding: 16px;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .welcome-links {
+    gap: 4px 12px;
+  }
+  .tour h2 {
+    font-size: 17px;
+  }
+  dialog:has(.tour) .panel {
+    padding: 16px;
+  }
+}

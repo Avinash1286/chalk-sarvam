@@ -22,7 +22,7 @@ Compare the draft against the source for technical meaning, natural phrasing, an
 
 ## Build and check
 
-Use Node 24, Python 3.12, uv and Chrome. Place the exact MP4s in [lessons.json](lessons.json) relative to the ignored `outputs/` folder. The list defines the display names, native captions in milliseconds and poster frames. Only the first scene of the Hindi example is published.
+Use Node 24, Python 3.12, uv and Chrome. Include the reviewed 15-second preview linked below under `outputs/checkpoint/`. Place the exact MP4s in [lessons.json](lessons.json) relative to the ignored `outputs/` folder. The list defines the display names, native captions in milliseconds and poster frames. Only the first scene of the Hindi example is published.
 
 ~~~sh
 npm ci

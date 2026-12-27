@@ -65,6 +65,52 @@ async function gallery(page, lessons, width) {
   assert.equal(await cards.count(), lessons.length);
 }
 
+async function checkTour(page, width) {
+  await page.locator(".welcome button").click();
+  const clip = page.locator("dialog video");
+  await page.waitForFunction(
+    () => document.querySelector("dialog video")?.currentTime > 0.05,
+  );
+  assert(
+    await clip.evaluate(
+      (v) =>
+        v.duration > 14 &&
+        v.duration < 16 &&
+        v.textTracks[0].mode === "showing",
+    ),
+  );
+  await checkLayout(page, "tour", width);
+  const handle = await clip.elementHandle();
+  await page.locator(".tour a").click();
+  const board = page.locator("[data-board-example]");
+  await board.waitFor();
+  assert(await handle.evaluate((v) => v.paused && !v.isConnected));
+  const step = board.locator("[data-board-step]").nth(1);
+  await step.click();
+  for (const branch of ["release", "firing"]) {
+    await board.locator("[data-board-followup=" + branch + "]").click();
+    await board.locator("[data-board-language]").click();
+    assert.equal(
+      await board.getAttribute("lang"),
+      branch === "release" ? "hi" : "en",
+    );
+    await checkLayout(page, "tour-" + branch, width);
+  }
+  await board.locator("[data-board-original]").click();
+  assert.equal(await step.getAttribute("aria-pressed"), "true");
+  assert(
+    await page
+      .locator("video")
+      .evaluate((v) => v.paused && Math.abs(v.currentTime - 24.208) < 0.01),
+  );
+  await board.locator("[data-board-resume]").click();
+  await page.waitForFunction(
+    () => document.querySelector("video").currentTime > 24.3,
+  );
+  await page.goBack();
+  await page.locator(".welcome").waitFor();
+  console.log(width + "px preview, bilingual follow-ups and resume passed");
+}
 function card(page, lesson) {
   return page.locator('a[data-lesson][href="/lesson/' + lesson.slug + '"]');
 }
@@ -663,6 +709,7 @@ try {
     await page.setViewportSize({ width, height: width < 500 ? 740 : 900 });
     await page.goto("/");
     await gallery(page, lessons, width);
+    await checkTour(page, width);
     await checkLanguages(page, lessons, width, false);
     await checkToast(page, width);
     const openMenu = async () => {

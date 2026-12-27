@@ -6,7 +6,7 @@
 
 Browse seven narrated examples in six languages without signing in. Open a lesson and choose **Practice** to check your understanding. Each question has a short explanation and a replay button that plays just the part of the video that explains the answer. You can retry the questions you missed or start over. [Gallery build and Chrome checks](showcase/README.md)
 
-**Try the [guided board example](https://chalk-sarvam.vercel.app/lesson/neurons).** Open “What if calcium can’t get in?” under the video. Step through the drawing, select हिन्दी to read the same explanation in Hindi, then resume the original recording at your saved time. This example runs in the browser without a microphone or model call.
+**See how it works** plays a captioned preview. [Try the guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided) to compare blocked and open calcium channels and explore how inputs trigger a signal. Step through the drawing, select हिन्दी to read the same explanation in Hindi, then resume the original recording at your saved time. This example runs in the browser without a microphone or model call.
 
 **In [private Studio](STUDIO.md#ask-chalk-on-the-live-board)**, choose Pause & review. Select a visible drawing or label and ask a question in English, Hindi, Bengali, Marathi, Tamil or Telugu. Chalk draws the answer on a separate board. You can interrupt, replay a step, change the response language or ask a follow-up. The original video stays intact. Voice mode uses Saaras v4, Sarvam 105B and Bulbul v4 Flash. It requires an enabled private worker.
 

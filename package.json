@@ -8,7 +8,7 @@
     "dev": "vite studio",
     "build": "tsc --noEmit -p studio && vite build studio",
     "build:gallery-ui": "tsc --noEmit -p showcase/gallery && vite build showcase/gallery",
-    "build:gallery": "npm run build:gallery-ui && uv run --frozen python showcase/gallery.py",
+    "build:gallery": "npm run build:gallery-ui && uv run --frozen python -m showcase.gallery",
     "test:gallery": "node showcase/gallery-check.mjs",
     "test:studio": "node --experimental-strip-types --test studio/tests/*.test.mjs",
     "test:control": "node --test tests/*.test.mjs",

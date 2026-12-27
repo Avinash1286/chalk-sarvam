@@ -90,16 +90,19 @@ function LessonView({
   lesson,
   next,
   start,
+  guided,
   onComplete,
 }: {
   lesson: Lesson;
   next: Lesson;
   start: boolean;
+  guided: boolean;
   onComplete: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [cues, setCues] = useState<VTTCue[]>([]);
   const [failed, setFailed] = useState(false);
+  const [openBoard, setOpenBoard] = useState(guided);
   const [practicing, setPracticing] = useState(false);
   const [translated, setTranslated] = useState(false);
   const [translationFailed, setTranslationFailed] = useState(false);
@@ -190,6 +193,7 @@ function LessonView({
             aria-controls="practice"
             onClick={() => {
               stop();
+              setOpenBoard(false);
               setPracticing(!practicing);
             }}
           >
@@ -231,7 +235,13 @@ function LessonView({
             </video>
           </div>
           {lesson.slug === "neurons" && !failed && !practicing && (
-            <Example video={video} stop={stop} hi={translated} />
+            <Example
+              video={video}
+              stop={stop}
+              hi={translated}
+              openOnMount={openBoard}
+              onSwitchLanguage={switchLanguage}
+            />
           )}
           {translated && (
             <p role="status" className="study-language">
@@ -483,18 +493,30 @@ function Popup({
   );
 }
 
+const guidedPath = "/lesson/neurons#guided";
+function readPath() {
+  return (
+    location.pathname +
+    (location.hash === "#ask" ||
+    location.pathname + location.hash === guidedPath
+      ? location.hash
+      : "")
+  );
+}
+
 function StudioGallery({ lessons }: { lessons: Lesson[] }) {
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(readPath);
   const [completed, setCompleted] = useState(new Set<string>());
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("");
   const [promptLanguage, setPromptLanguage] =
     useState<PromptLanguage>("English");
   const [collapsed, setCollapsed] = useState(false);
-  const [popup, setPopup] = useState<"menu" | "about" | null>(null);
+  const [popup, setPopup] = useState<"menu" | "about" | "preview" | null>(null);
   const [toast, setToast] = useState(0);
   const main = useRef<HTMLElement>(null);
-  const selected = lessons.find((l) => urlFor(l) === path);
+  const guided = path === guidedPath;
+  const selected = lessons.find((l) => urlFor(l) === path.split("#")[0]);
   const [start, setStart] = useState(false);
   const chat = path === "/#ask";
   const languages = [...new Set(lessons.map((l) => l.language))].sort();
@@ -517,7 +539,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   useEffect(() => {
     const read = () => {
       setStart(false);
-      setPath(location.pathname + (location.hash === "#ask" ? "#ask" : ""));
+      setPath(readPath());
       setPopup(null);
       setToast(0);
     };
@@ -562,7 +584,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
       return;
     e.preventDefault();
     const to = a.pathname + a.hash;
-    setStart(to.startsWith("/lesson/"));
+    setStart(to.startsWith("/lesson/") && to !== guidedPath);
     if (to !== path) history.pushState(null, "", to);
     setPopup(null);
     setToast(0);
@@ -657,7 +679,8 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
       <main ref={main} tabIndex={-1} className="scrollbar-thin">
         {selected ? (
           <LessonView
-            key={selected.slug}
+            key={path}
+            guided={guided}
             start={start}
             lesson={selected}
             next={lessons[(lessons.indexOf(selected) + 1) % lessons.length]}
@@ -733,6 +756,26 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 That lesson isn’t available. Explore the gallery below.
               </p>
             )}
+            {!query && !language && (
+              <section className="welcome" aria-label="Explore Chalk AI">
+                <div>
+                  <h2>See an idea take shape</h2>
+                  <p>
+                    Watch a drawing unfold, then try a question in English or
+                    Hindi.
+                  </p>
+                </div>
+                <div className="welcome-links">
+                  <button type="button" onClick={() => setPopup("preview")}>
+                    <Play fill="currentColor" /> See how it works{" "}
+                    <span>15s</span>
+                  </button>
+                  <a href={guidedPath}>
+                    Try the guided board <ArrowRight />
+                  </a>
+                </div>
+              </section>
+            )}
             <div className="cards">
               {filtered.map((l) => (
                 <Card
@@ -783,9 +826,41 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
         <Popup
           key={popup}
           onClose={() => setPopup(null)}
-          label={popup === "about" ? "About Chalk AI" : "Navigation"}
+          label={
+            popup === "about"
+              ? "About Chalk AI"
+              : popup === "preview"
+                ? "Lesson preview"
+                : "Navigation"
+          }
         >
-          {popup === "menu" ? (
+          {popup === "preview" ? (
+            <div className="tour">
+              <h2>Why is the sky blue?</h2>
+              <video
+                aria-label="15-second whiteboard preview"
+                controls
+                autoPlay
+                playsInline
+                src="/preview.mp4"
+              >
+                <track
+                  default
+                  kind="captions"
+                  label="English"
+                  srcLang="en"
+                  src="/preview.vtt"
+                />
+              </video>
+              <p>
+                Next, pause a neuron lesson and explore a prepared answer one
+                step at a time.
+              </p>
+              <a href={guidedPath}>
+                Try the guided board <ArrowRight />
+              </a>
+            </div>
+          ) : popup === "menu" ? (
             <>
               {brand}
               {nav}
