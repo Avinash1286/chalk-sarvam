@@ -233,3 +233,13 @@ The 16 trials and synthetic input recordings produced 66 metered Sarvam 105B res
 ### Release checks
 
 The [pre-push suite](LOCAL_CHECKS.md) runs from a clean export of the outgoing commit. It includes the production build, Studio, Convex and Python tests, real local session expiry, lease replacement, private delivery, and Chrome playback of an English typed lesson and a dictated Hindi fixture. The fixtures use real codecs and deterministic audio probes. A failed check blocks the update.
+
+## Stage 9
+
+- [x] Build a [public gallery](https://chalk-sarvam.vercel.app/) with search, language filters, shareable lesson links and a responsive layout. The private Studio entry point is unchanged.
+- [x] Package six full 1080p videos and a 13.28-second Hindi excerpt. Verify hashes and preserve the encoded media. The Hindi excerpt stops before a misleading second ray diagram. Some generated labels, especially in Tamil and Telugu, still contain spelling errors. Each player offers captions, the spoken text with clickable times and a reminder to check diagrams.
+- [x] Keep public prompts in memory. Clicking the microphone or submitting by button or Enter presents a notice with a way back to Gallery.
+- [x] Run the site in signed-out Chrome 159 at widths of 1440, 375 and 320 pixels. Check all seven lesson URLs, native captions, transcript seeking, decoded audio, 1080p video, MP4 byte ranges, back navigation, mobile navigation, search, filters and generation restrictions. Chrome recorded no microphone access, external traffic or backend requests.
+- [x] Include the public build and playback tests in the [local release checks](LOCAL_CHECKS.md).
+
+The complete local replay of the 29.04-second Bengali sky lesson had no post-start waits, playback resets or dropped frames. These are saved-video playback checks. See [Stage 8](#stage-8) for fresh-generation measurements and the [public release guide](showcase/README.md) for the deployed-site check.

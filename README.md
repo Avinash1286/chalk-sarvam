@@ -2,6 +2,10 @@
 
 **Learn a New Skill · Sarvam Year-End Hackathon**
 
+**[Explore the public gallery](https://chalk-sarvam.vercel.app/)** · [Watch How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons)
+
+Browse seven narrated examples in six languages without signing in. Open the transcript and pick a phrase to replay a step. The public site plays saved lessons and offers MP4 downloads. New lesson generation and voice recording are private. [Gallery build and Chrome checks](showcase/README.md)
+
 Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule. As the tutor explains scattering, the whiteboard fills in the path of the blue light. Chalk turns a question into a narrated lesson you can pause, replay and download.
 
 [Watch the 15-second demo](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md) · [Chrome benchmarks](IMPLEMENTATION_STATUS.md#stage-6) · [Release notes](RELEASE.md)

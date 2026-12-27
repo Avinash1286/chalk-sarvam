@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -123,6 +124,30 @@ def process_tree(proc):
                 os.killpg(proc.pid, signal.SIGKILL)
 
 
+def copy_gallery_media(src):
+    """Copy only the outgoing gallery's selected movies into the clean checkout."""
+    lessons = json.loads((src / "showcase/lessons.json").read_bytes())
+    if not isinstance(lessons, list) or not lessons:
+        raise SystemExit("The public gallery must list at least one lesson.")
+    files = []
+    for lesson in lessons:
+        name = lesson["source"]
+        if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.mp4", name):
+            raise SystemExit("Invalid public movie path.")
+        path = Path("outputs") / name
+        for base in (ROOT, src):
+            if (base / path).resolve() != base / path:
+                raise SystemExit("Public movie paths cannot use links.")
+        files.append(path)
+    if not any((ROOT / path).exists() for path in files):
+        return False
+    # Missing members of a partial set fail here. The gallery builder checks each digest.
+    for path in files:
+        (src / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, src / path)
+    return True
+
+
 def verify(src, env):
     def run(*command):
         print("+", *command, flush=True)
@@ -170,7 +195,15 @@ def verify(src, env):
         run(*UV, "python", "showcase/build.py")
         run("node", "showcase/check.mjs")
     else:
-        print("No approved clip found. Skipping only the showcase media checks.", flush=True)
+        print("No approved clip found. Skipping the 15-second demo playback check.", flush=True)
+
+    run("node", "--check", "showcase/gallery-check.mjs")
+    if copy_gallery_media(src):
+        run(NPM, "run", "build:gallery")
+        run("node", "showcase/gallery-check.mjs")
+    else:
+        run(NPM, "run", "build:gallery-ui")
+        print("No gallery movies found. Skipping gallery packaging and playback.", flush=True)
 
     check_ports()
     # --once waits for --start after a successful deployment and shuts down the backend on exit.

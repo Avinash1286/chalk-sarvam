@@ -1,4 +1,31 @@
-# Public lesson preview
+# Public gallery
+
+[Open the live gallery](https://chalk-sarvam.vercel.app/) or [watch a lesson](https://chalk-sarvam.vercel.app/lesson/blue-sky). Search by title, subject or language. Select a drawing to play the lesson, use the player's CC control for captions or choose a line of the transcript to replay that explanation. The Share button copies a direct link.
+
+The standalone React app reads only a public catalog on the same origin. The composer keeps typed text in the page and displays a notice for Enter, Generate and the microphone. The site has no account, worker or generation endpoints. Its permissions policy blocks microphone access. Only publish lessons intended for anyone to watch, save and share.
+
+## Build and check
+
+Use Node 24, Python 3.12, uv and Chrome. Place the exact MP4s in [lessons.json](lessons.json) relative to the ignored `outputs/` folder. The list defines the display names, native captions in milliseconds and poster frames. Only the first scene of the Hindi example is published.
+
+~~~sh
+npm ci
+uv sync --locked
+npm run build:gallery
+npm run test:gallery -- --screenshots
+~~~
+
+The build verifies source hashes and validates tracks and captions before writing the catalog. Without the source movies, run `npm run build:gallery-ui` to check the frontend and test playback against the live site. The UI-only build has no movies and must not be deployed.
+
+~~~sh
+node showcase/gallery-check.mjs https://chalk-sarvam.vercel.app
+~~~
+
+## Publish
+
+Deploy only the contents of `showcase/gallery-dist` to the standalone Vercel project `chalk-sarvam`. The build copies [vercel.json](gallery/public/vercel.json) for direct lesson routes and security headers. Keep the repository root, Studio, private libraries and source media directories out of the upload. After publishing, repeat the HTTPS check above.
+
+## Standalone 15-second preview
 
 This standalone page plays the 15-second whiteboard excerpt about blue skies. It includes English captions, a transcript, a brief description of the drawing and a link to the Chrome measurements. The demo has no account access or generation endpoints.
 

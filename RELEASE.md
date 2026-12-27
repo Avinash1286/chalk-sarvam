@@ -1,4 +1,8 @@
-# Chalk AI 0.8.0
+# Chalk AI public gallery
+
+Stage 9 adds a [public gallery](https://chalk-sarvam.vercel.app/) alongside the private Studio. See the [public release guide](showcase/README.md) for the separate static build, media checks and deployment. This release does not change the private API.
+
+## Private Studio 0.8.0
 
 **Learn a New Skill** · [Watch the 15-second demonstration](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md)
 

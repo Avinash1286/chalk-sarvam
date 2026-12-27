@@ -1,0 +1,142 @@
+[
+  {
+    "slug": "neurons",
+    "title": "How Neurons Communicate",
+    "language": "English",
+    "native": "English",
+    "topic": "Biology",
+    "source": "How-neurons-communicate-stage4.mp4",
+    "sha256": "767489fe9f222f22ac3cfc82bf10ff06c7d94796ae1d287d22710851f5e9cd67",
+    "poster_frame": 519,
+    "captions_ms": [
+      [16, 3312, "How do two brain cells talk when they are not touching?"],
+      [3573, 7249, "The sending neuron has a long fiber called an axon."],
+      [7889, 10528, "Its electrical signal races to the end."],
+      [10825, 12529, "That end is the terminal."],
+      [12790, 20634, "The impulse arrives at the gap but cannot jump across, so the sending terminal must use a chemical messenger."],
+      [20785, 23939, "Why does the terminal need to release anything?"],
+      [24208, 29004, "Calcium enters the terminal when the impulse opens channels."],
+      [29236, 33655, "This calcium causes tiny sacs to fuse with the membrane."],
+      [33978, 36179, "These sacs are vesicles."],
+      [36418, 44823, "Calcium entering the terminal causes vesicles to fuse and release neurotransmitters into the gap."],
+      [45027, 47608, "What happens after the chemical crosses?"],
+      [48115, 52194, "The neurotransmitter binds to receptors on the receiving neuron."],
+      [52650, 57692, "This binding can raise its chance of firing by adding to other inputs."],
+      [58085, 61254, "The receiving neuron combines many signals."]
+    ]
+  },
+  {
+    "slug": "photosynthesis",
+    "title": "How Leaves Make Food",
+    "language": "Telugu",
+    "native": "తెలుగు",
+    "topic": "Biology",
+    "source": "stage8-verified/Telugu.mp4",
+    "sha256": "5c996fef6a673841fe3a7ca33f22b59ac380690e2b4e9620491670c3942fff23",
+    "poster_frame": 399,
+    "captions_ms": [
+      [9, 6832, "ఆకు సూర్యరశ్మిని గ్రహించి, నీరు మరియు కార్బన్ డయాక్సైడ్ ఉపయోగించి ఆహారాన్ని తయారు చేస్తుంది."],
+      [6963, 10932, "ఆకులో ఆహారం తయారీ అనేది ఒక అద్భుతమైన ప్రక్రియ."],
+      [11123, 15922, "ఆకు తన పచ్చదనం వల్ల ఈ ముఖ్యమైన పనిని సులభంగా చేస్తుంది."],
+      [16006, 22762, "సూర్యరశ్మి శక్తిని అందించి, నీటిని విడగొట్టి, ఆహారాన్ని తయారు చేయడానికి శక్తిని ఇస్తుంది."],
+      [22910, 25716, "సూర్యరశ్మి పాత్ర ఇక్కడ చాలా కీలకం."],
+      [25846, 30498, "ఈ శక్తి వల్లే మొక్క తన ఆహారాన్ని తానే తయారు చేసుకోగలుగుతుంది."]
+    ]
+  },
+  {
+    "slug": "blue-sky",
+    "title": "Why Is the Sky Blue?",
+    "language": "Bengali",
+    "native": "বাংলা",
+    "topic": "Physics",
+    "source": "stage8-verified/Bengali.mp4",
+    "sha256": "0dde8996c29d0e89439cf2e29a9734b9eb1c1885e087a308bc47175c048b8cb3",
+    "poster_frame": 358,
+    "captions_ms": [
+      [17, 3058, "সূর্য থেকে আসা সাদা আলোতে নীল রং থাকে।"],
+      [3244, 7512, "এই আলো বাতাসের অণুগুলোতে ধাক্কা খেয়ে চারদিকে ছড়িয়ে পড়ে।"],
+      [7624, 11363, "বাতাসের অণুগুলো ছোট হওয়ায় নীল আলোকে বেশি ছড়িয়ে দেয়।"],
+      [11471, 14255, "ফলে আকাশের দিকে তাকালে নীল আলো চোখে আসে।"],
+      [14341, 18602, "বাতাসের অণুগুলো লাল আলোর চেয়ে নীল আলোকে বেশি ছড়িয়ে দেয়।"],
+      [18720, 21380, "তাই আকাশের রঙ মূলত নীলই দেখা যায়।"],
+      [21516, 25058, "সূর্য আমাদের পেছনে থাকলে চারপাশের আকাশ নীল দেখায়।"],
+      [25206, 28990, "দিনের বেলা আকাশ নীল দেখায় কারণ নীল আলো ছড়িয়ে পড়ে।"]
+    ]
+  },
+  {
+    "slug": "refraction",
+    "title": "Why a Spoon Looks Bent in Water",
+    "language": "English",
+    "native": "English",
+    "topic": "Physics",
+    "source": "stage8-verified/English.mp4",
+    "sha256": "44f109f1880b26285936ba2c262bd81e9ee047083a5fd1591681bd43e441ce0f",
+    "poster_frame": 318,
+    "captions_ms": [
+      [75, 3090, "A metal spoon rests in a clear glass of water."],
+      [3467, 5903, "The spoon appears broken near the surface line."],
+      [6198, 9575, "Light from the submerged part travels through water and air."],
+      [9817, 12568, "That light reaches your eye from a shifted place."],
+      [12754, 15354, "Light slows down when it enters the water."],
+      [15798, 19666, "The speed change makes the ray bend sharply at the surface."],
+      [20048, 23458, "This bend pushes the image upward to a higher spot."],
+      [23640, 26688, "So the submerged section looks displaced upward."]
+    ]
+  },
+  {
+    "slug": "rain",
+    "title": "How Rain Forms",
+    "language": "Tamil",
+    "native": "தமிழ்",
+    "topic": "Earth science",
+    "source": "stage8-verified/Tamil.mp4",
+    "sha256": "3860be5b449246f236f5fdd977c267ae4d5f3f01c689a3ed593bbf839e04bc25",
+    "poster_frame": 352,
+    "captions_ms": [
+      [14, 4853, "மேகத்தில் உள்ள நீராவி குளிர்ந்து சிறிய துளிகளாக மாறுகிறது."],
+      [4853, 10030, "இந்தத் துளிகள் ஒன்றோடு ஒன்று சேர்ந்து பெரிதாக வளர்கின்றன."],
+      [10261, 13952, "அவை மிகவும் கனமாகி கீழே விழத் தொடங்குகின்றன."],
+      [14167, 19377, "துளிகள் ஒன்றோடு ஒன்று மோதி ஒட்டிக்கொள்ளும் போது பெரியதாகின்றன."],
+      [19591, 23063, "அவற்றின் எடை அதிகரிப்பதால் கீழே விழுகின்றன."],
+      [23287, 27398, "இந்த வளர்ச்சி செயல்முறை தான் மழை தோற்றத்திற்கு காரணம்."]
+    ]
+  },
+  {
+    "slug": "shadows",
+    "title": "How Shadows Form",
+    "language": "Marathi",
+    "native": "मराठी",
+    "topic": "Physics",
+    "source": "stage8-verified/Marathi.mp4",
+    "sha256": "b02b39e0262a1d29fa11a6de3dc9776fdafa09eb6ca7c733066fdd6fabe363c1",
+    "poster_frame": 364,
+    "captions_ms": [
+      [60, 3979, "कल्पना करा की एक दिवा भिंतीसमोर लावला आहे."],
+      [4180, 7533, "त्या दिव्याचा प्रकाश सरळ रेषेत पुढे जातो."],
+      [7763, 11321, "त्या प्रकाशाला एका विद्यार्थ्याने मध्येच अडवले."],
+      [11450, 14411, "मग भिंतीच्या त्या भागाला प्रकाश मिळाला नाही."],
+      [14622, 17232, "प्रकाश नेहमी सरळ मार्गानेच चालतो."],
+      [17463, 21507, "म्हणून त्या विद्यार्थ्याच्या मागे भिंतीवर अंधार राहतो."],
+      [21682, 25542, "त्या अंधारामुळे तिथे सावलीची यंत्रणा तयार होते."],
+      [25702, 29177, "आणि ती सावली स्पष्टपणे भिंतीवर दिसते."]
+    ]
+  },
+  {
+    "slug": "raindrop",
+    "title": "Light in a Raindrop (Excerpt)",
+    "language": "Hindi",
+    "native": "हिन्दी",
+    "topic": "Physics",
+    "source": "stage8-verified/Hindi.mp4",
+    "sha256": "1f8a346bd3ec19f13086e1ecf9af3b0dda9fbc55983c97cef59d86213f9057d7",
+    "poster_frame": 331,
+    "stop_frame": 332,
+    "stop_sample": 317927,
+    "captions_ms": [
+      [21, 1831, "एक अकेली बारिश की बूंद।"],
+      [1967, 5372, "सूर्य की एक सीधी किरण उसमें प्रवेश करती है।"],
+      [5561, 9951, "किरण अंदर मुड़कर पीछे की दीवार से टकराकर प्रतिबिंब बनाती है।"],
+      [10094, 13216, "फिर वह किरण बूंद से बाहर निकलने का रास्ता खोजती है।"]
+    ]
+  }
+]
