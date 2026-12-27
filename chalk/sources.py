@@ -5,6 +5,7 @@ import math
 from fastapi import HTTPException
 
 from .documents import snapshot
+from .study_practice import recall_practice
 
 
 def locate(page, evidence):
@@ -31,7 +32,7 @@ def locate(page, evidence):
     return {**evidence, **({"box": hits[0]} if len(hits) == 1 else {})}
 
 
-def sources(service, owner, job):
+def _linked(service, owner, job):
     lesson = service.call("status", owner=owner, id=job)
     study = (lesson.get("details") or {}).get("study")
     if not study or lesson["status"] == "cancelled":
@@ -57,4 +58,43 @@ def sources(service, owner, job):
             items.append({"id": key, "title": concept["title"], "evidence": evidence})
         scenes.append({"number": i, "startMs": start, "endMs": end, "concepts": items})
         start = end
-    return {"document": study["document"], "title": doc["title"], "scenes": scenes}
+    return {"document": study["document"], "title": doc["title"], "scenes": scenes}, data
+
+
+def sources(service, owner, job):
+    return _linked(service, owner, job)[0]
+
+
+def practice(service, owner, job):
+    """Anchor each question to its first taught scene, within the selected pages."""
+    linked, data = _linked(service, owner, job)
+    generated = {q["id"]: q for q in data.get("practice", [])}
+    originals = {c["id"]: c for c in data["concepts"]}
+    timing = {}
+    cards = []
+    for scene in linked["scenes"]:
+        for concept in scene["concepts"]:
+            key = concept["id"]
+            cited = concept["evidence"]
+            if key in timing or not cited:
+                continue
+            timing[key] = {"scene": scene["number"], "startMs": scene["startMs"]}
+            question = generated.get(key)
+            if (
+                question
+                and len(cited) == len(originals[key]["evidence"])
+                and any(e["page"] == question["page"] for e in cited)
+            ):
+                continue
+            # A page subset or old notes. Use the actual in-range passage
+            # for recall instead of a summary covering excluded pages.
+            cards.append(
+                {
+                    "id": key,
+                    "title": concept["title"],
+                    "summary": cited[0]["quote"],
+                    "evidence": [{"page": cited[0]["page"], "quote": cited[0]["quote"]}],
+                }
+            )
+    generated.update((q["id"], q) for q in recall_practice(cards))
+    return {"items": [{**generated[key], **stamp} for key, stamp in timing.items()]}

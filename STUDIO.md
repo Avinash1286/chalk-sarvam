@@ -159,7 +159,7 @@ Use **Attach PDF** in the private composer. Choose an unlocked PDF, switch betwe
 
 ### Read key concepts
 
-Open **Key concepts** and set the source language. Review the flagged page count before authorizing analysis. With paid processing enabled, the private worker sends these pages to [Sarvam Document AI](https://docs.sarvam.ai/doc-ai/parse/overview) and sends extracted excerpts to Sarvam 105B. It groups related ideas and links them to the PDF. Review each against the actual page. Deleting the PDF removes Chalk's stored analysis, but does not override provider retention. A failed or interrupted analysis stays stopped to avoid resubmitting a potentially paid operation.
+Open **Key concepts** and set the source language. Review the flagged page count before authorizing analysis. With paid processing enabled, the private worker sends these pages to [Sarvam Document AI](https://docs.sarvam.ai/doc-ai/parse/overview) and sends extracted excerpts to Sarvam 105B for the concept outline and practice questions. Each batch of up to five concepts can incur an additional question-generation charge. It groups related ideas and links them to the PDF. Review each against the actual page. Deleting the PDF removes Chalk's stored analysis, but does not override provider retention. A failed or interrupted analysis stays stopped to avoid resubmitting a potentially paid operation.
 
 ### Generate from a document
 
@@ -176,3 +176,9 @@ Open **Sources** below the player. Choose a timestamp to seek or select a page t
 With live tutoring enabled, pause and ask a question about a lesson from notes. Try naming a page. The tutor can consult other pages of the same PDF, including pages outside the lesson range. The displayed numbers identify passages supplied to the model. Check the original before relying on a claim.
 
 Short documents use local matching. For documents over 12 pages or 18,000 characters, the worker can send the question and at most 24 short passages to Sarvam Token Factory for semantic ranking with `embeddinggemma-2`. Up to four excerpts go to the live model. An embedding failure is reported and uses local matching without resubmission. Removing the PDF removes this lookup, while previously generated lessons and saved conversation history may still contain material from it.
+
+### Study by chapter and practice
+
+In an attached PDF, expand **Study by chapter** to choose a small group of related concepts in reading order. Chapters are study groups created from the outline. Selecting one replaces any page filters. Review the selection and press Generate when ready. Each new lesson uses credits. Use **Continue studying these notes** to pick up the next group, or open a completed lesson that already covers it.
+
+After a lesson finishes, choose **Practice** below the player. Answer questions, replay the explanation and retry the items you missed. Questions follow the original excerpt language. If an older analysis lacks questions, practice generation failed, or the chosen pages omit some evidence, Chalk builds a recall exercise from the included passages. Opening practice does not submit a new request to an AI provider. Private answers stay in the open player. Use **Sources** to check a question against the original.

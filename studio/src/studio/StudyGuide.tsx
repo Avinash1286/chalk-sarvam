@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { FileText, X } from "lucide-react";
+import { Practice } from "./Practice";
+import { ListChecks, FileText, X } from "lucide-react";
 import { ApiError, request, type VideoJob } from "./api";
 import { clock } from "./live/moment";
 import { PdfPage } from "./PdfPage";
@@ -17,8 +18,9 @@ type Props = {
   onSeek: (seconds: number) => void;
 };
 
-export function StudyGuide(props: Props) {
-  const [panel, setPanel] = useState<"sources" | null>(null);
+export function StudyGuide(props: Props & { onPractice: () => void }) {
+  const [panel, setPanel] = useState<"sources" | "practice" | null>(null);
+  const [practiced, setPracticed] = useState(false);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -30,8 +32,27 @@ export function StudyGuide(props: Props) {
         >
           <FileText size={16} aria-hidden /> Sources
         </button>
+        {props.job.status === "ready" && (
+          <button
+            type="button"
+            className="moment-launch"
+            aria-expanded={panel === "practice"}
+            onClick={() => {
+              if (panel === "practice") {
+                setPanel(null);
+                return;
+              }
+              props.onPractice();
+              setPracticed(true);
+              setPanel("practice");
+            }}
+          >
+            <ListChecks size={16} aria-hidden /> Practice
+          </button>
+        )}
       </div>
       {panel === "sources" && <Sources {...props} />}
+      {practiced && <Practice {...props} visible={panel === "practice"} />}
     </div>
   );
 }

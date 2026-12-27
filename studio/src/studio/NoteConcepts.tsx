@@ -137,7 +137,8 @@ export function NoteConcepts({
         Find the ideas that connect these pages
       </h3>
       <p className="mt-2 leading-relaxed">
-        Your private worker will send the extracted text to Sarvam 105B.{" "}
+        Your private worker will send the extracted text to Sarvam 105B to
+        identify concepts and create practice questions.{" "}
         {flagged === 0
           ? "No pages are flagged for optical character recognition."
           : flagged === 1

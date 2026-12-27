@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from chalk.sources import locate, sources
+from chalk.sources import locate, practice, sources
 
 BOX = [0.2, 0.1, 0.8, 0.3]
 
@@ -70,3 +70,38 @@ def test_plain_and_cancelled_lessons():
         with pytest.raises(HTTPException) as error:
             sources(control, "owner", "job")
         assert error.value.status_code == 404
+
+
+def test_practice_uses_taught_concepts_once_and_respects_page_exclusions():
+    class Reviewed(Coordinator):
+        lesson = {**Coordinator.lesson, "sourceIds": [["c1"], ["c1", "c2"]]}
+
+        def chunks(self, ref):
+            data = json.loads(next(super().chunks(ref)))
+            data["practice"] = [
+                {"id": "c1", "question": "outside the selected range", "page": 1},
+                {
+                    "id": "c2",
+                    "question": "Practice B",
+                    "page": 2,
+                    "choices": ["A", "B", "C"],
+                    "answer": 1,
+                    "explanation": "second",
+                },
+                {"id": "c3", "question": "never taught", "page": 2},
+            ]
+            yield json.dumps(data).encode()
+
+    result = practice(Reviewed(), "owner", "job")
+    a, b = result["items"]
+    assert "outside" not in json.dumps(result)
+    assert (a["id"], a["page"], a["scene"], a["startMs"]) == ("c1", 2, 1, 0)
+    assert a["answer"] is None and a["explanation"] == "inside"
+    assert (b["id"], b["page"], b["scene"], b["startMs"]) == ("c2", 2, 2, 2040)
+    assert b["question"] == "Practice B" and b["choices"][b["answer"]] == "B"
+
+
+def test_earlier_documents_are_still_usable_for_recall():
+    items = practice(Coordinator(), "owner", "job")["items"]
+    assert [i["explanation"] for i in items] == ["inside", "second"]
+    assert all(i["page"] == 2 for i in items)

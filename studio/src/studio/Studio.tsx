@@ -63,6 +63,7 @@ import {
   useAnalysisProgress,
   type Notes,
 } from "./Notes";
+import { ContinueNotes } from "./StudyChapters";
 import { StudyOptions } from "./StudyOptions";
 import {
   attachNotes,
@@ -595,6 +596,15 @@ function Workspace({
       aria-busy={busy}
       className="rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
     >
+      {!notes && selected?.study && (
+        <ContinueNotes
+          key={selected.id}
+          study={selected.study}
+          jobs={jobs}
+          onChange={changeNotes}
+          disabled={fieldsLocked}
+        />
+      )}
       {notes && (
         <>
           <Attachment
@@ -605,6 +615,9 @@ function Workspace({
           />
           <StudyOptions
             item={notes}
+            jobs={jobs}
+            current={selected?.id}
+            onOpen={openJob}
             locked={fieldsLocked}
             issue={studyIssue}
             onChange={changeNotes}

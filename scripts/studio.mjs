@@ -510,6 +510,19 @@ async function lesson(index) {
     await page.getByRole("img", {name:"PDF page 2"}).waitFor();
     await button("Close source page").click();
     await button("Sources").click();
+    step = "note-practice";
+    await button("Practice").click();
+    const options = page.getByRole("group", { name: "Answer choices" });
+    await options.getByText("Two", { exact: true }).click();
+    await button("Replay explanation").waitFor();
+    await button("Next question").click();
+    await options.getByText("One quarter", { exact: true }).click();
+    await button("See results").click();
+    await button("Retry missed concepts").click();
+    await options.getByText("Four", { exact: true }).click();
+    await button("See results").click();
+    await page.getByText("1 of 1 correct", { exact: true }).waitFor();
+    await button("Practice").click();
     assert.equal(await page.locator("video").count(), 1);
   }
   assert.deepEqual(report.errors, []);
@@ -782,7 +795,10 @@ async function gallery(items) {
   await signIn("Visitor");
   await page.getByText("No chats yet. Start one above.").waitFor();
   assert.equal((await page.request.get(items[0].url)).status(), 404);
-  assert.equal((await page.request.get(base + "/v1/jobs/" + items[0].id + "/sources")).status(), 404);
+  for (const endpoint of ["sources", "practice"]) {
+    const url = base + "/v1/jobs/" + items[0].id + "/" + endpoint;
+    assert.equal((await page.request.get(url)).status(), 404);
+  }
   assert.equal(await page.getByLabel("Target length").inputValue(), "60");
 }
 try {

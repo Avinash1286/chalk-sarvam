@@ -348,6 +348,12 @@ export function ScenePlayer({
       {job.study && (
         <StudyGuide
           videoRef={videoRef}
+          onPractice={() => {
+            if (held.current) return;
+            playback?.claim();
+            videoRef.current?.pause();
+            setOpening(false);
+          }}
           job={job}
           locked={Boolean(review || issue)}
           onSeek={(seconds) => {

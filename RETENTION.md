@@ -40,3 +40,7 @@ A worker or gateway can stop between uploading an object and saving its file ref
 3. Every five minutes an enabled sweep considers up to 64 uploads strictly older than 24 hours. It checks the storage binding and deletes only unattached objects in one transaction. The cursor advances through a fixed time range before opening the next range. If a late publication wins the transaction, the file remains. If cleanup wins, the missing object cannot be published.
 
 User-requested deletion follows its own path. It immediately fences access and schedules batches of up to 16 linked files for removal. Completed lessons stay available until their owner deletes them. Session expiry is independent. Every five minutes a separate task removes up to 128 expired credentials, and every read enforces expiry immediately.
+
+## PDF study material
+
+A private document links its original, local text and analysis in Convex. The analysis includes page text, OCR locations where available, the outline and generated practice questions. Deleting the document revokes its read access and unlinks the analysis. Delete the resulting lessons separately if they contain sensitive material. Follow the worker cleanup instructions above for lesson files. A tutor question can send excerpts to Sarvam, and lesson generation can send details to Pruna. Local deletion cannot change those services' retention policies. The public study guide uses a separately prepared companion PDF.

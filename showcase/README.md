@@ -4,6 +4,10 @@
 
 The standalone React app reads only a public catalog on the same origin. Both prompt boxes preview 14 languages. [New chat](https://chalk-sarvam.vercel.app/#ask) shows matching recordings for six of them. Assamese, Gujarati, Kannada, Malayalam, Nepali, Odia, Punjabi and Urdu have localized prompts only. The page keeps drafts in memory and displays a notice for Enter, Generate and the microphone. The site has no account, worker or generation endpoints. Its permissions policy blocks microphone access. Only publish lessons intended for anyone to watch, save and share.
 
+## Study notes
+
+[How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons#notes) pairs a curated two-page English PDF with four timestamped concepts. The guide labels are available in English and Hindi. Each jump uses the lesson's existing player. The recording predates the PDF. The static build verifies the file hash in `gallery/vite.config.ts` and copies just that example. Keep uploaded PDFs and private analysis outside the public directory.
+
 ## Practice
 
 Select **Practice** above the player. Answer two questions in the lesson language and use Replay to revisit the explanation. Results let you retry only missed items. Once both are correct, the lesson card shows a check until you reload or leave the page. Closing and reopening the panel preserves the current round while the lesson stays open. No answers are stored on a server.

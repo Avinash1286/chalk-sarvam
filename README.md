@@ -4,6 +4,10 @@
 
 **[Explore the public gallery](https://chalk-sarvam.vercel.app/)** · [Watch How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons)
 
+**Learn from your notes** in [private Studio](STUDIO.md#read-key-concepts). Attach a PDF, check its key ideas, then choose a chapter or a question. Watch a narrated whiteboard lesson, follow the original pages, ask the tutor about an excerpt and replay the part you missed in practice.
+
+[Try the public study guide](https://chalk-sarvam.vercel.app/lesson/neurons#notes) with an existing recording and a two-page companion PDF. Pick any of four ideas to jump to its explanation. Private uploads and generation are disabled on this site.
+
 Browse seven narrated examples in six languages without signing in. Open a lesson and choose **Practice** to check your understanding. Each question has a short explanation and a replay button that plays just the part of the video that explains the answer. You can retry the questions you missed or start over. [Gallery build and Chrome checks](showcase/README.md)
 
 **See how it works** plays a captioned preview. [Try the guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided) to compare blocked and open calcium channels and explore how inputs trigger a signal. Step through the drawing, select हिन्दी to read the same explanation in Hindi, then resume the original recording at your saved time. This example runs in the browser without a microphone or model call.

@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   CircleHelp,
   Download,
+  FileText,
   Globe2,
   Images,
   Info,
@@ -40,6 +41,7 @@ import {
 } from "./promptLanguages";
 import { lengthLabel, useReplay } from "./player";
 import { Example } from "./Example";
+import { StudyGuide, notesPath } from "./StudyGuide";
 import "./gallery.css";
 import "./practice.css";
 
@@ -91,12 +93,14 @@ function LessonView({
   next,
   start,
   guided,
+  notes,
   onComplete,
 }: {
   lesson: Lesson;
   next: Lesson;
   start: boolean;
   guided: boolean;
+  notes: boolean;
   onComplete: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -235,13 +239,21 @@ function LessonView({
             </video>
           </div>
           {lesson.slug === "neurons" && !failed && !practicing && (
-            <Example
-              video={video}
-              stop={stop}
-              hi={translated}
-              openOnMount={openBoard}
-              onSwitchLanguage={switchLanguage}
-            />
+            <>
+              <StudyGuide
+                video={video}
+                stop={stop}
+                hi={translated}
+                expanded={notes}
+              />
+              <Example
+                video={video}
+                stop={stop}
+                hi={translated}
+                openOnMount={openBoard}
+                onSwitchLanguage={switchLanguage}
+              />
+            </>
           )}
           {translated && (
             <p role="status" className="study-language">
@@ -498,6 +510,7 @@ function readPath() {
   return (
     location.pathname +
     (location.hash === "#ask" ||
+    location.pathname + location.hash === notesPath ||
     location.pathname + location.hash === guidedPath
       ? location.hash
       : "")
@@ -574,6 +587,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
     if (
       !a ||
       a.hasAttribute("download") ||
+      a.target === "_blank" ||
       e.ctrlKey ||
       e.shiftKey ||
       e.altKey ||
@@ -584,7 +598,9 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
       return;
     e.preventDefault();
     const to = a.pathname + a.hash;
-    setStart(to.startsWith("/lesson/") && to !== guidedPath);
+    setStart(
+      to.startsWith("/lesson/") && to !== guidedPath && to !== notesPath,
+    );
     if (to !== path) history.pushState(null, "", to);
     setPopup(null);
     setToast(0);
@@ -681,6 +697,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
           <LessonView
             key={path}
             guided={guided}
+            notes={path === notesPath}
             start={start}
             lesson={selected}
             next={lessons[(lessons.indexOf(selected) + 1) % lessons.length]}
@@ -713,6 +730,11 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 </a>
               ))}
             </div>
+            <a href={notesPath} className="note-entry">
+              <FileText />
+              Explore sample PDF notes
+              <ArrowRight />
+            </a>
           </div>
         ) : (
           <section className="library">
@@ -770,6 +792,9 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                     <Play fill="currentColor" /> See how it works{" "}
                     <span>15s</span>
                   </button>
+                  <a href={notesPath}>
+                    <FileText /> Study notes
+                  </a>
                   <a href={guidedPath}>
                     Try the guided board <ArrowRight />
                   </a>

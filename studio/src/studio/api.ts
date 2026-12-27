@@ -56,6 +56,7 @@ type JobRecord = {
     | null;
   segments: number[];
   sceneEnds: number[];
+  sourceIds?: string[][];
   hasPoster: boolean;
   canResume: boolean;
   assetsReady: boolean;
@@ -105,6 +106,8 @@ export function asVideo(row: JobRecord) {
     language: row.details?.language ?? "en-IN",
     voice: row.details?.voice,
     study: row.details?.study,
+    sourceIds: row.sourceIds,
+    sceneEnds: ends,
     revision: row.updatedAt,
     created_at: new Date(row.createdAt).toISOString(),
     preview_url: published ? mediaPath(row.id, true) : null,

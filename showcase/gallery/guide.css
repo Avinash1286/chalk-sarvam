@@ -1,0 +1,99 @@
+.note-guide {
+  margin-top: 15px;
+  border-radius: 16px;
+  background: white;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.note-toggle,
+.note-page a,
+.note-page button,
+.chat .note-entry {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  font-weight: 600;
+  min-height: 42px;
+}
+.note-toggle {
+  width: 100%;
+  padding: 14px 16px;
+}
+.note-toggle small {
+  color: #536078;
+  font-weight: 400;
+  margin-left: auto;
+  font-size: 12px;
+}
+.note-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.note-toggle:hover span,
+.chat .note-entry:hover {
+  color: #165ab5;
+}
+.note-guide p {
+  padding: 0 16px 12px;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.note-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+  margin: 0 12px 12px;
+  gap: 12px;
+}
+.note-page {
+  background: #f5f7fb;
+  padding: 0 6px 6px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.note-page a {
+  width: fit-content;
+  padding-inline: 10px;
+  color: #086c60;
+}
+.note-page a:hover {
+  text-decoration: underline;
+}
+.note-page button {
+  background: white;
+  border-radius: 8px;
+  padding: 9px 10px;
+  width: 100%;
+  font-weight: 500;
+  gap: 7px;
+  line-height: 1.45;
+}
+.note-page button + button {
+  margin-top: 4px;
+}
+.note-page button:hover,
+.note-page button:focus-visible {
+  background: #fff2cb;
+}
+.note-page button svg {
+  width: 11px;
+}
+.note-page time {
+  flex: none;
+  white-space: nowrap;
+  color: #536078;
+  font-variant-numeric: tabular-nums;
+}
+.chat .note-entry {
+  color: #315582;
+  font-size: 13px;
+}
+@media (max-width: 380px) {
+  .note-toggle {
+    gap: 6px;
+    padding: 12px;
+    font-size: 13px;
+  }
+  .note-toggle small {
+    font-size: 11px;
+  }
+}

@@ -12,7 +12,8 @@ from dotenv import dotenv_values
 from .concepts import extract_concepts
 from .control import ControlError
 from .document_vision import parse_scans
-from .run import _encode
+from .run import RunError, _encode
+from .study_practice import create_practice
 
 
 def process_document(service, claim, key, *, transport=None):
@@ -49,9 +50,16 @@ def process_document(service, claim, key, *, transport=None):
                 data, pages, claim["language"], root, key, check=check, transport=transport
             )
             concepts = extract_concepts(pages, root, key, client, check=check)
+            try:
+                practice = create_practice(concepts, root, key, client, check=check)
+            except RunError:
+                # Retain the useful outline. The gateway can still build recall cards
+                # from in-range excerpts without another paid request.
+                practice = []
             check()
             result = service.upload(
-                _encode({"pages": pages, "concepts": concepts}), "application/json"
+                _encode({"pages": pages, "concepts": concepts, "practice": practice}),
+                "application/json",
             )
             service.call("finishDocument", **lease, analysis=result)
     except Exception as exc:

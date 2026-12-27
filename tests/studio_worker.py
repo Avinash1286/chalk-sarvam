@@ -225,6 +225,25 @@ def fixture(request):
 
 def outline(request):
     body = json.loads(request.content)
+    if body["response_format"]["json_schema"]["name"] == "notes_practice":
+        return answer(
+            {
+                "c1": {
+                    "question": "How many equal pieces form this square?",
+                    "correct": "Four",
+                    "distractors": ["Two", "Eight"],
+                    "explanation": "The square is divided into four equal parts.",
+                    "evidence": 1,
+                },
+                "c2": {
+                    "question": "What fraction is one of the four equal pieces?",
+                    "correct": "One quarter",
+                    "distractors": ["One half", "One eighth"],
+                    "explanation": "Each piece is one of four equal parts.",
+                    "evidence": 1,
+                },
+            }
+        )
     assert body["response_format"]["json_schema"]["name"] == "notes_outline"
     assert "square" in body["messages"][1]["content"]
     concepts = [

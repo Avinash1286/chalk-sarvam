@@ -1,13 +1,21 @@
+import type { VideoJob } from "./api";
+import { StudyChapters } from "./StudyChapters";
 import { inRange, modes, type Study, type StudyNotes } from "./study";
 
 export function StudyOptions({
   item,
+  jobs,
+  current,
+  onOpen,
   locked,
   issue,
   onChange,
   onReview,
 }: {
   item: StudyNotes;
+  jobs: VideoJob[];
+  current?: string;
+  onOpen: (id: string) => void;
   locked: boolean;
   issue?: string;
   onChange: (item: StudyNotes) => void;
@@ -138,6 +146,13 @@ export function StudyOptions({
           })}
         </div>
       </details>
+      <StudyChapters
+        item={item}
+        jobs={jobs}
+        onChange={onChange}
+        onOpen={onOpen}
+        current={current}
+      />
       {issue && (
         <p role="alert" className="mt-1 text-destructive">
           {issue}

@@ -65,6 +65,67 @@ async function gallery(page, lessons, width) {
   assert.equal(await cards.count(), lessons.length);
 }
 
+async function checkNotes(page, width) {
+  const path = "/lesson/neurons#notes";
+  await page.locator('.welcome a[href="' + path + '"]').click();
+  await page.waitForURL(path);
+  await page.reload();
+  const section = page.locator("#note-pages");
+  await section.waitFor();
+  const player = page.locator("video");
+  assert.equal(await player.count(), 1);
+  assert(await player.evaluate((v) => v.paused));
+  assert.equal(await page.locator("input[type=file]").count(), 0);
+  const links = section.locator("a");
+  assert.equal(await links.count(), 2);
+  for (const n of [1, 2]) {
+    const anchor = links.nth(n - 1);
+    assert.equal(
+      await anchor.getAttribute("href"),
+      "/neurons-study-notes.pdf#page=" + n,
+    );
+    assert.equal(await anchor.getAttribute("target"), "_blank");
+  }
+  if (width === 1440) {
+    const pdf = await page.request.get("/neurons-study-notes.pdf", {
+      maxRedirects: 0,
+    });
+    assert.equal(pdf.status(), 200);
+    assert.match(pdf.headers()["content-type"], /^application\/pdf/);
+    assert.equal((await pdf.body()).subarray(0, 5).toString(), "%PDF-");
+    await pdf.dispose();
+  }
+  await checkLayout(page, "notes", width);
+  const concepts = section.locator("button");
+  assert.equal(await concepts.count(), 4);
+  await page.waitForFunction(
+    () => document.querySelector("video")?.textTracks[0]?.cues?.length,
+  );
+  for (const [index, cue] of [1, 4, 6, 11].entries()) {
+    await concepts.nth(index).press("Enter");
+    await page.waitForFunction(
+      (cue) => {
+        const v = document.querySelector("video");
+        return (
+          !v.paused &&
+          !v.seeking &&
+          Math.abs(v.currentTime - v.textTracks[0].cues[cue].startTime) < 1
+        );
+      },
+      cue,
+      { timeout: 7500 },
+    );
+  }
+  await page.locator("[data-translation]").click();
+  assert.equal(await page.locator(".note-guide").getAttribute("lang"), "hi");
+  await checkLayout(page, "notes-hi", width);
+  await page.locator("[data-guide-toggle]").click();
+  await section.waitFor({ state: "hidden" });
+  await page.goBack();
+  await page.locator(".welcome").waitFor();
+  console.log(width + "px PDF companion and four timed concept jumps passed");
+}
+
 async function checkTour(page, width) {
   await page.locator(".welcome button").click();
   const clip = page.locator("dialog video");
@@ -652,6 +713,7 @@ try {
     );
     const allowed =
       asset ||
+      pathname === "/neurons-study-notes.pdf" ||
       pathname === "/media/catalog.json" ||
       pathname === "/" ||
       /^\/lesson\/[\w-]+$/.test(pathname);
@@ -710,6 +772,7 @@ try {
     await page.goto("/");
     await gallery(page, lessons, width);
     await checkTour(page, width);
+    await checkNotes(page, width);
     await checkLanguages(page, lessons, width, false);
     await checkToast(page, width);
     const openMenu = async () => {
@@ -721,6 +784,10 @@ try {
     assert.equal(
       await page.getByLabel("Prompt language").inputValue(),
       "Nepali",
+    );
+    assert.equal(
+      await page.locator(".chat .note-entry").getAttribute("href"),
+      "/lesson/neurons#notes",
     );
     await checkLanguages(page, lessons, width, true);
     await page.getByLabel("Ask a question").fill("Explain a prism");

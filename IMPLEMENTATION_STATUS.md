@@ -343,3 +343,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 
 - Added owner-scoped PDF retrieval to the live board. Explicit page references take priority. Longer documents use Sarvam Token Factory to rank a local shortlist. The tutor shows the pages used and reports a fallback or missing document.
 - A real 13-page test ranked the target page first. With short original pendulum notes the first worker drawing step arrived in 1.015 s. The response was correct but too terse. After strengthening instructions, a different question returned a first step in 1.000 s, answered in three steps and cited page two. These worker times exclude speech playback. The response gave the small-angle condition without deriving the mass cancellation, so check explanations against their source.
+
+## Stage 16F · Chapters, practice and public companion notes
+
+- Study the next group of concepts, reopen a lesson covering that group or make a different selection. Practice is limited to cited concepts and follows their first scene. It reuses the existing video for replay.
+- A live Sarvam 105B call returned two source-linked questions for the original pendulum notes. Both answers matched their cited pages. The question step took 0.798 s separately from video generation. Replaying the saved analysis against the actual scene boundaries mapped question one to page 1 at 0.000 s and question two to page 2 at 12.840 s. A failed practice call retains the outline and uses local recall without resubmission. The source link identifies evidence, and learners should check generated answers.
+- Mobile Chrome with test responses and real MP4 playback stopped at 6.964 s for a 7 s replay. The end-to-end Chrome suite uses offline providers, an isolated local Convex deployment, FastAPI and real codecs. It checks a wrong answer, a correct answer, missed-item practice and owner isolation.
+- The public neuron lesson uses a curated companion PDF and four linked explanations. There is no public upload or generation. The gallery build pins the reviewed file's hash.

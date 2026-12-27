@@ -99,11 +99,13 @@ def install_documents(app, service, env, auth):
     @app.get("/v1/documents/{document}")
     def notes(document: str, owner: str = Depends(auth)):
         row = service.call("document", owner=owner, id=document)
+        data = snapshot(service, row)
         return {
             "id": document,
             "title": row["title"],
             "status": row["status"],
-            **snapshot(service, row),
+            "pages": data["pages"],
+            **({"concepts": data["concepts"]} if "concepts" in data else {}),
         }
 
     @app.post("/v1/documents/{document}/analyze", status_code=202)
