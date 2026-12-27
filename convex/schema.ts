@@ -66,6 +66,21 @@ export default defineSchema({
   ...dictationTables,
   ...sessionTables,
   ...storageTables,
+  documents: defineTable({
+    owner: v.string(),
+    title: v.string(),
+    pages: v.number(),
+    digest: v.string(),
+  })
+    .index("by_owner", ["owner"])
+    .index("by_owner_digest", ["owner", "digest"]),
+  documentFiles: defineTable({
+    document: v.id("documents"),
+    kind: v.union(v.literal("pdf"), v.literal("parsed")),
+    data: fileRef,
+  })
+    .index("by_document_kind", ["document", "kind"])
+    .index("by_storage", ["data.storageId"]),
   resumes: defineTable({
     owner: v.string(),
     key: v.string(),

@@ -1,3 +1,4 @@
+import type { Notes } from "./Notes";
 import type { Cue } from "./live/moment";
 
 export function readCue(id: string, atMs: number, signal: AbortSignal) {
@@ -169,6 +170,18 @@ export function request<T>(
       ...(key ? { "Idempotency-Key": key } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+export function uploadNotes(file: File) {
+  return fetchStudio<Notes>("documents", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/pdf",
+      "X-Document-Title": encodeURIComponent(file.name),
+    },
+    body: file,
+    signal: AbortSignal.timeout(120000),
   });
 }
 

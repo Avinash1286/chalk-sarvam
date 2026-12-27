@@ -56,6 +56,7 @@ import {
   submit,
   type Create,
 } from "./api";
+import { Attachment, AttachButton, NotesDialog, type Notes } from "./Notes";
 import "./wbev.css";
 
 type Session = Awaited<ReturnType<typeof bootstrap>>;
@@ -231,6 +232,10 @@ function Workspace({
     };
   });
   const [topic, setTopic] = useState(pending?.body.topic || "");
+  const [notes, setNotes] = useState<Notes | null>(null);
+  const [notesDialog, setNotesDialog] = useState<{
+    initial: Notes | null;
+  } | null>(null);
   const request = { ...draft, topic };
   const [view, setView] = useState<StudioView>("chat"),
     [collapsed, setCollapsed] = useState(false),
@@ -284,6 +289,7 @@ function Workspace({
     openView("chat");
     setSelected(null);
     if (!pending) {
+      setNotes(null);
       setDraft(defaults);
       setTopic("");
       setError("");
@@ -540,13 +546,28 @@ function Workspace({
   const topicLocked = busy || Boolean(pending) || microphone.active;
   const fieldsLocked = topicLocked;
   const canSend =
-    !busy && !microphone.active && Boolean(pending || (!disabled && !issue));
+    !busy &&
+    !microphone.active &&
+    Boolean(pending || (!notes && !disabled && !issue));
   const composer = (
     <form
       onSubmit={generate}
       aria-busy={busy}
       className="rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
     >
+      {notes && (
+        <>
+          <Attachment
+            item={notes}
+            disabled={fieldsLocked}
+            onOpen={() => setNotesDialog({ initial: notes })}
+            onChange={setNotes}
+          />
+          <p className="px-3 text-xs text-muted-foreground">
+            Preview only. Detach these notes to generate from a prompt.
+          </p>
+        </>
+      )}
       <label className="sr-only" htmlFor="az-topic">
         Topic or question for your explainer video
       </label>
@@ -577,6 +598,10 @@ function Workspace({
         className="flex min-h-16 w-full resize-none rounded-md bg-transparent px-3 pt-2 pb-2 text-[15px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
       />
       <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1">
+        <AttachButton
+          disabled={fieldsLocked}
+          onOpen={() => setNotesDialog({ initial: null })}
+        />
         <span className="wb-pill !hidden !cursor-default sm:!inline-flex">
           Sarvam 105B
         </span>
@@ -867,6 +892,14 @@ function Workspace({
           )}
         </div>
       </main>
+      {notesDialog && (
+        <NotesDialog
+          initial={notesDialog.initial}
+          attached={notes}
+          onChange={setNotes}
+          onClose={() => setNotesDialog(null)}
+        />
+      )}
       {deleteTarget && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-[1px]"

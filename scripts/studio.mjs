@@ -105,6 +105,29 @@ async function setup() {
   await page.goto(base);
   step = "login";
   await signIn("Student");
+  if (!live) {
+    step = "private-notes";
+    await button("Attach PDF").click();
+    await page.locator('input[type="file"][aria-label="Upload PDF"]').setInputFiles(process.env.CHECK_NOTES);
+    await page.getByRole("img", {name:"PDF page 1"}).waitFor();
+    await button("Next page").click();
+    await page.getByRole("img", {name:"PDF page 2"}).waitFor();
+    await button("Extracted text").click();
+    await page.getByText(/A longer string increases/).waitFor();
+    await button("Attach notes").click();
+    await button("Preview notes").click();
+    await page.getByRole("img", {name:"PDF page 1"}).waitFor();
+    const library = await (await page.request.get(base + "/v1/documents")).json();
+    assert.equal(library.length, 1);
+    const file = base + "/v1/documents/" + library[0].id + "/file";
+    assert.deepEqual(await (await page.request.get(file)).body(), await readFile(process.env.CHECK_NOTES));
+    await button("Delete notes").click();
+    await button("Delete PDF").click();
+    await button("Upload PDF").waitFor();
+    await button("Close notes").click();
+    assert.equal((await page.request.get(file)).status(), 404);
+    console.log("Private PDF upload, preview, extraction, attachment and deletion passed.");
+  }
   if (fresh) {
     // A linked account can have non-default settings. Check before spending any credits.
     const settings = await page.request.get(base + "/v1/settings");

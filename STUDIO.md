@@ -152,3 +152,7 @@ In private Studio, Chrome 159 played a saved neuron lesson, paused at 26 seconds
 Each row is a single run. Chrome polled for painted pixels from outside the page. In the second run a separate in-page measurement saw the first stroke at 1.040 s from fetch and the first complete audio packet at 1.445 s. The four-step explanation took longer overall and included the link from calcium entry to messenger release. Earlier attempts gave an incomplete one-step answer. The selected-part instruction now calls for the action and its effect.
 
 During the last English interruption test the first stroke came 1.073 s after fetch. The spoken follow-up kept the original assumption and received two steps. The player resumed at 26 s and 1.25×. This used generated test speech. Physical microphone echo and independent Hindi review remain untested.
+
+## Learn from your notes
+
+Use **Attach PDF** in the private composer. Choose an unlocked PDF, switch between the original page and extracted text, and use **Attach notes** to keep it in your draft. Detaching leaves it in your library. **Delete notes** removes the original PDF and text from the private library. Printed scans, diagrams and unusual fonts may require a second reading. Upload only material you can share with this service.

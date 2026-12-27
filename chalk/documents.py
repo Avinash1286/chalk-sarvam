@@ -1,0 +1,72 @@
+"""Private PDF library. Keep storage references on the server."""
+
+import json
+import unicodedata
+from urllib.parse import unquote
+
+from fastapi import Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+
+from .pdf_notes import MAX_PDF, PdfError, parse_pdf
+from .run import _encode
+
+
+def _title(header):
+    name = unquote(header).replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if not unicodedata.category(c).startswith("C"))
+    return name.strip()[:120] or "Study notes.pdf"
+
+
+def _save_notes(service, owner, title, data):
+    try:
+        pages = parse_pdf(data)
+    except PdfError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return service.call(
+        "putDocument",
+        owner=owner,
+        title=title,
+        pages=len(pages),
+        pdf=service.upload(data, "application/pdf"),
+        parsed=service.upload(_encode(pages), "application/json"),
+    )
+
+
+def install_documents(app, service, auth):
+    @app.post("/v1/documents", status_code=201)
+    async def upload(request: Request, owner: str = Depends(auth)):
+        if request.headers.get("content-type", "").split(";")[0].lower() != "application/pdf":
+            raise HTTPException(415, "Choose a PDF document.")
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_PDF:
+                raise HTTPException(413, "Choose a smaller PDF or export a chapter.")
+            data.extend(chunk)
+        title = _title(request.headers.get("x-document-title", ""))
+        return await run_in_threadpool(_save_notes, service, owner, title, bytes(data))
+
+    @app.get("/v1/documents")
+    def library(owner: str = Depends(auth)):
+        return service.call("documents", owner=owner)
+
+    @app.get("/v1/documents/{document}")
+    def notes(document: str, owner: str = Depends(auth)):
+        row = service.call("document", owner=owner, id=document)
+        pages = json.loads(b"".join(service.chunks(row["parsed"])))
+        return {"id": document, "title": row["title"], "pages": pages}
+
+    @app.get("/v1/documents/{document}/file")
+    def original(document: str, owner: str = Depends(auth)):
+        row = service.call("document", owner=owner, id=document)
+        return Response(
+            b"".join(service.chunks(row["pdf"])),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="notes.pdf"',
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
+
+    @app.delete("/v1/documents/{document}")
+    def delete(document: str, owner: str = Depends(auth)):
+        return service.call("deleteDocument", owner=owner, id=document)

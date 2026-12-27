@@ -11,15 +11,19 @@ export const upload = internalMutation({
   handler: async (ctx) => ({ url: await ctx.storage.generateUploadUrl() }),
 });
 
-function binding(ctx: QueryCtx, id: Id<"_storage">) {
-  return ctx.db
-    .query("files")
-    .withIndex("by_storage", (q) => q.eq("data.storageId", id))
-    .first();
+async function binding(ctx: QueryCtx, id: Id<"_storage">) {
+  for (const table of ["files", "documentFiles"] as const) {
+    const linked = await ctx.db
+      .query(table)
+      .withIndex("by_storage", (q) => q.eq("data.storageId", id))
+      .first();
+    if (linked) return true;
+  }
+  return false;
 }
 
-// Only for a dedicated deployment where every retained object is registered
-// in files. Upload URLs can outlive the process that requested them, so scan
+// Only for a dedicated deployment where every retained object has a binding.
+// Upload URLs can outlive the process that requested them, so scan
 // actual object creation times, including uploads whose response was lost.
 const GRACE_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 64;
@@ -108,6 +112,10 @@ export async function findFile(ctx: QueryCtx, job: Id<"jobs">, index: number) {
 export async function readFile(ctx: QueryCtx, job: Id<"jobs">, index: number) {
   const data = await findFile(ctx, job, index);
   if (!data) throw new ConvexError(404);
+  return download(ctx, data);
+}
+
+export async function download(ctx: QueryCtx, data: FileRef) {
   const url = await ctx.storage.getUrl(data.storageId);
   if (!url) throw new ConvexError(404);
   return { url, sha256: data.sha256, size: data.size };
@@ -136,9 +144,18 @@ export async function publish(
     throw new ConvexError(409);
   }
   if (existing?.storageId === data.storageId) return;
+  if (!(await verifyUpload(ctx, data, !!existing))) return;
+  // Only discard an unbound duplicate of this exact owner's committed file.
+  if (existing) await ctx.storage.delete(data.storageId);
+  else await ctx.db.insert("files", { job, index, data, cueMaps });
+}
+
+// Call from the mutation that binds the upload. Never share a storage object
+// between owners, documents or lessons, even if the bytes are identical.
+export async function verifyUpload(ctx: MutationCtx, data: FileRef, duplicate: boolean) {
   const stored = await ctx.db.system.get("_storage", data.storageId);
   // An earlier retry can already have disposed of the duplicate upload.
-  if (!stored && existing) return;
+  if (!stored && duplicate) return false;
   if (
     !stored ||
     data.size < 1 ||
@@ -148,7 +165,5 @@ export async function publish(
     throw new ConvexError(409);
   }
   if (await binding(ctx, data.storageId)) throw new ConvexError(409);
-  // Only discard an unbound duplicate of this exact owner's committed file.
-  if (existing) await ctx.storage.delete(data.storageId);
-  else await ctx.db.insert("files", { job, index, data, cueMaps });
+  return true;
 }

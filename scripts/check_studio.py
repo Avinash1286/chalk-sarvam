@@ -130,7 +130,14 @@ def main():
         source = args.voice_input
         if args.mode == "offline":
             from tests.studio_worker import LESSONS, question_wav
+            from tests.test_pdf_notes import digital_pdf
 
+            (Path(temp) / "notes.pdf").write_bytes(
+                digital_pdf(
+                    "A pendulum swings back and forth. Gravity pulls the bob toward the bottom.",
+                    "A longer string increases the period of a small swing in the same gravity.",
+                )
+            )
             topics = list(LESSONS)
             source = Path(temp) / "question.wav"
             source.write_bytes(question_wav())
@@ -199,6 +206,7 @@ def main():
                 ["node", "scripts/studio.mjs"],
                 env={
                     **os.environ,
+                    "CHECK_NOTES": str(Path(temp) / "notes.pdf"),
                     "CHECK_PASSWORD": password,
                     "CHECK_ORIGIN": base,
                     "CHECK_MODE": args.mode,

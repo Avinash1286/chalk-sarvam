@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -172,8 +173,23 @@ def verify(src, env):
     run("node", "-e", "if (process.versions.node.split('.')[0] !== '24') process.exit(1)")
     run("uv", "sync", "--locked")
     run(NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
+    # The gallery, unit suite and Studio integration have separate outputs.
+    # Join every task and propagate failures before allowing a push.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        gallery = pool.submit(check_gallery, src, run)
+        units = pool.submit(check_python, run)
+        check_studio(src, run)
+        gallery.result()
+        units.result()
+
+
+def check_studio(src, run):
     run(NPM, "run", "check")
     run("node", "studio/tests/auth.mjs")
+    check_backend(src, run)
+
+
+def check_python(run):
     targets = ("chalk", "tests", "scripts", "showcase")
     run(*UV, "ruff", "check", *targets)
     run(*UV, "ruff", "format", "--check", *targets)
@@ -189,6 +205,9 @@ def verify(src, env):
         "--topic",
         "How does a rainbow form?",
     )
+
+
+def check_gallery(src, run):
     if (ROOT / CLIP).is_file():
         (src / CLIP).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / CLIP, src / CLIP)
@@ -205,6 +224,8 @@ def verify(src, env):
         run(NPM, "run", "build:gallery-ui")
         print("No gallery movies found. Skipping gallery packaging and playback.", flush=True)
 
+
+def check_backend(src, run):
     check_ports()
     # --once waits for --start after a successful deployment and shuts down the backend on exit.
     # Require a completion marker as well so an interrupted child cannot report success.

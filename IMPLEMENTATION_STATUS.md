@@ -310,3 +310,11 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - [x] Preserve the previous board, selected step, reply language and draft on a failed follow-up. Verify failures and cancellation in Chrome, and partial stream recovery and cleanup in offline tests.
 - [x] Compare the Hindi question against the Stage 14 baseline, then test interrupting an English answer with synthetic speech. [Method, observed timings and limitations](STUDIO.md#chrome-results-on-27-december-2026). The earlier 25-second timeout was a browser observation limit. Its exact cause remains unknown.
 - [x] Measure private worker and browser stages separately without logging lesson content. Across the Stage 14 and 15 checks, 17 completed text calls reported 25,962 input and 7,428 output tokens. Counting all input as uncached, up to 1,299 speech characters and reserving one minute per synthetic speech session gives an estimated ₹4.51 before taxes or credits at [the listed rates](https://docs.sarvam.ai/api/getting-started/pricing). This is an estimate, not a billing receipt.
+
+## Stage 16A · Private PDF library
+
+- Attach an unlocked PDF to a private Studio draft. Preview individual pages with local PDF.js, read embedded text, detach, reopen or delete it.
+- FastAPI runs the parser in a separate process. Upload limits are 100 MiB, 1,000 pages, 8 MiB of extracted text and 30 seconds of parsing. Flags identify pages that may need visual reading.
+- Convex stores each owner's original and snapshot with verified hashes. The picker lists the latest 100 documents. Identical content reuses the first entry within that account.
+- Seven parser tests, 14 Convex tests and 39 Studio tests passed in development. The full gate also checks upload, two-page preview, extraction and deletion in Chrome. Independent suites run concurrently and all must pass.
+- Attaching a file makes no paid request. Public visitors have no upload route.

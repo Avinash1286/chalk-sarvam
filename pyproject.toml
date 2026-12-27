@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.14,<2",
     "pyjwt[crypto]>=2.12,<3",
     "websockets>=15,<17",
+    "pypdf>=6.10,<8",
 ]
 
 [dependency-groups]

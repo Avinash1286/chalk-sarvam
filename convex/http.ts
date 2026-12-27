@@ -84,6 +84,10 @@ function route(name: string, role: Role, target: Target) {
 }
 
 route("upload", "either", { mutation: internal.storage.upload });
+route("putDocument", "gateway", { mutation: internal.documents.putDocument });
+route("document", "either", { query: internal.documents.document });
+route("documents", "gateway", { query: internal.documents.documents });
+route("deleteDocument", "gateway", { mutation: internal.documents.deleteDocument });
 route("dictate", "gateway", { mutation: internal.dictation.dictate });
 route("dictationStatus", "gateway", { query: internal.dictation.dictationStatus });
 route("claimDictation", "worker", { mutation: internal.dictation.claimDictation });

@@ -15,6 +15,7 @@ from .cognito import Cognito
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .dictation import install_dictation
+from .documents import install_documents
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .live_context import context_at
 from .live_gateway import enabled, install_live
@@ -109,6 +110,7 @@ def create_app(env=None, *, control=None):
                 return hashlib.sha256(token.encode()).hexdigest()
         raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
+    install_documents(app, service, auth)
     install_dictation(app, service, env, auth)
     install_live(app, service, env, auth)
     gateway_listen(app, service, env, accounts, hosted)
