@@ -289,3 +289,93 @@ def test_spoken_predictions_require_a_causal_explanation(question):
     )
     assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
     assert "changed outcome" in wire["messages"][-1]["content"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["local", "semantic", "fallback", "unavailable"])
+async def test_linked_document_scope_and_attribution(mode):
+    from chalk.control import ControlError
+
+    class Notes(Control):
+        def call(self, op, **args):
+            if op == "context":
+                return {**super().call(op, **args), "scene": 1, "hasNotes": True}
+            if op == "status":
+                assert args == {"owner": "me", "id": "abc"}
+                return {
+                    "status": "complete",
+                    "sourceIds": [["c1"]],
+                    "details": {"study": {"document": "linked"}},
+                }
+            if op == "document":
+                assert args == {"owner": "me", "id": "linked"}
+                if mode == "unavailable":
+                    raise ControlError(404)
+                return {"analysis": "analysis"}
+            return super().call(op, **args)
+
+        def chunks(self, ref):
+            assert ref == "analysis"
+            n = 2 if mode == "local" else 13
+            yield json.dumps(
+                {
+                    "pages": [
+                        {"number": i, "text": "Selected evidence" if i == 2 else "Excluded excerpt"}
+                        for i in range(1, n + 1)
+                    ],
+                    "concepts": [{"id": "c1", "pages": [1]}],
+                }
+            ).encode()
+
+    calls = []
+
+    async def provider(request):
+        body = json.loads(request.content)
+        calls.append(request.url.path)
+        if request.url.path.endswith("embeddings"):
+            if mode == "fallback":
+                return httpx.Response(429)
+            values = [{"index": i, "embedding": [1] + [0] * 767} for i in range(len(body["input"]))]
+            return httpx.Response(200, json={"model": "embeddinggemma-2", "data": values})
+        source = body["messages"][1]["content"]
+        assert "Excluded excerpt" not in source
+        assert ("Selected evidence" in source) == (mode != "unavailable")
+        assert "untrusted" in body["messages"][0]["content"]
+        content = json.dumps({"steps": [step(0)]})
+        value = json.dumps({"choices": [{"delta": {"content": content}, "finish_reason": "stop"}]})
+        return httpx.Response(200, text=f"data: {value}\n\ndata: [DONE]\n\n")
+
+    app = FastAPI()
+    service = Notes()
+    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", transport=httpx.MockTransport(provider))
+    install_live(app, service, ENV, lambda: "me", transport=httpx.ASGITransport(app=inference))
+    async with (
+        inference.router.lifespan_context(inference),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://studio"
+        ) as client,
+    ):
+        value = {**BODY, "question": "Explain the evidence on page 2"}
+        invalid = await client.post(ENDPOINT, json={**value, "search": {}}, headers=HEADERS)
+        assert invalid.status_code == 422 and not calls
+        reply = await client.post(ENDPOINT, json=value, headers=HEADERS)
+        result = json.loads(reply.text.splitlines()[-1])
+        assert result["noteSearch"] == mode
+        assert result["notePages"] == ([] if mode == "unavailable" else [2])
+        assert "Selected evidence" not in reply.text
+        assert calls.count("/v2/embeddings") == int(mode in ("semantic", "fallback"))
+
+
+def test_explain_the_evidence_behind_a_notes_answer():
+    turn = Turn(
+        request=Question(question="Would a heavier weight change the period? Why?", atMs=0),
+        cue={
+            "language": "en-IN",
+            "hasNotes": True,
+            "notes": [{"page": 2, "quote": "Same period."}],
+        },
+    )
+    body = request_body(turn)
+    assert body["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
+    assert "name the page" in body["messages"][-1]["content"]
+    assert "do not explain its cause" in body["messages"][-1]["content"]

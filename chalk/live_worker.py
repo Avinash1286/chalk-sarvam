@@ -14,6 +14,7 @@ from .control import settings
 from .live_board import Turn, answer
 from .live_gateway import TurnResponse
 from .live_voice import speak, worker_listen
+from .semantic_notes import SemanticUnavailable, retrieve
 
 
 def worker(secret: str, key: str, *, transport=None):
@@ -44,6 +45,22 @@ def worker(secret: str, key: str, *, transport=None):
                     clock = asyncio.get_running_loop().time
                     start = clock()
                     timings = {}
+                    attribution = {}
+                    if turn.cue.get("hasNotes"):
+                        mode, excerpts = "unavailable", []
+                        if turn.search is not None:
+                            try:
+                                excerpts = await retrieve(
+                                    turn.search, turn.request.question, app.state.client, key
+                                )
+                                mode = "semantic" if turn.search["large"] else "local"
+                            except SemanticUnavailable as exc:
+                                mode, excerpts = "fallback", exc.matches
+                        turn.cue["notes"] = excerpts
+                        attribution = {
+                            "noteSearch": mode,
+                            "notePages": [e["page"] for e in excerpts],
+                        }
                     source = answer(app.state.client, key, turn)
                     if turn.request.spoken:
                         source = speak(source, key, turn.request.language or turn.cue["language"])
@@ -55,7 +72,7 @@ def worker(secret: str, key: str, *, transport=None):
                             elif event["type"] == "audio" and event.get("pcm"):
                                 timings.setdefault("firstAudioMs", elapsed)
                             elif event["type"] == "done":
-                                event = {**event, "timings": timings}
+                                event = {**event, "timings": timings, **attribution}
                             yield json.dumps(event, ensure_ascii=False) + "\n"
             except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
                 yield '{"type":"error"}\n'

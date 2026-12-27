@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useId, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Square, PenLine, Mic, MicOff, Volume2 } from "lucide-react";
 import { LiveSound } from "./sound";
 import { echo, listen } from "./listen";
 import type { Cue, Region } from "./moment";
 import { Board } from "./Board";
 import type { LiveStep } from "./types";
-import { illustrate, stream, type Exchange } from "./turn";
+import { answerNotes, illustrate, stream, type Exchange } from "./turn";
 import {
   historyAt,
   remember,
@@ -31,6 +31,8 @@ export function Tutor({
   const current = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
   const [question, setQuestion] = useState("");
+  const [consulted, setConsulted] = useState("");
+  const noteHint = useId();
   const [level, setLevel] = useState(session.level);
   const [previous, setPrevious] = useState(
     () => historyAt(session, cue.atMs).previous,
@@ -249,6 +251,7 @@ export function Tutor({
             window.clearTimeout(waiting);
             answeredIn(language);
             setQuestion(text);
+            setConsulted("");
             phrases.current = [];
           }
           received.push(event.step);
@@ -277,6 +280,7 @@ export function Tutor({
           lead = 0;
         }
         if (event.type === "done") {
+          setConsulted(answerNotes(event));
           interrupted.current = null;
           if (pending) remember(session, { ...pending, atMs: cue.atMs });
           remember(session, {
@@ -367,6 +371,14 @@ export function Tutor({
           <p className="chalk-answer" lang={answerLanguage} aria-live="polite">
             {step.say}
           </p>
+          {consulted && (
+            <p
+              role="status"
+              className="rounded-lg bg-muted px-3 py-2 text-xs leading-relaxed"
+            >
+              {consulted}
+            </p>
+          )}
           <div className="moment-row">
             <button
               type="button"
@@ -498,6 +510,16 @@ export function Tutor({
           : "Voice mode sends speech to Sarvam and asks each question automatically."}
       </small>
       {notice && <p role="status">{notice}</p>}
+      {cue.hasNotes && (
+        <p
+          id={noteHint}
+          className="rounded-lg border-l-4 border-amber-400 bg-muted px-3 py-2 text-sm"
+        >
+          Ask about your PDF by page number or key term. Try “How does page 1
+          connect to this drawing?” Chalk can send relevant passages to Sarvam
+          to answer.
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -508,6 +530,7 @@ export function Tutor({
           type="text"
           ref={inputRef}
           aria-label="Ask about this moment"
+          aria-describedby={cue.hasNotes ? noteHint : undefined}
           placeholder={
             previous.length ? "Ask a follow-up…" : "What’s happening here?"
           }

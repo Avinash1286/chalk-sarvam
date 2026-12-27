@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { stream } from "../src/studio/live/turn.ts";
+import { answerNotes, stream } from "../src/studio/live/turn.ts";
 
-function simulate(t, frames) {
+function simulate(t, frames, signal = new AbortController().signal) {
   let requests = 0;
   const body = new ReadableStream({
     start(controller) {
@@ -22,7 +22,7 @@ function simulate(t, frames) {
     return new Response(body);
   });
   t.after(() => assert.equal(requests, 1));
-  return stream("lesson", { question: "Why?" }, new AbortController().signal);
+  return stream("lesson", { question: "Why?" }, signal);
 }
 const first = { type: "step", step: { heading: "पानी" }, audioPending: true };
 const audio = { type: "audio", pcm: "AAE=" };
@@ -67,3 +67,48 @@ for (const [reason, events] of Object.entries({
   test("no retry on " + reason, async (t) => {
     await assert.rejects(Array.fromAsync(simulate(t, events)));
   });
+
+test("finished note searches disclose only the pages consulted for this answer", async (t) => {
+  const result = { ...done, noteSearch: "semantic", notePages: [7, 2, 7] };
+  const parts = await Array.fromAsync(simulate(t, [first, audio, result]));
+  assert.deepEqual(parts.at(-1), result);
+  assert.match(answerNotes(parts.at(-1)), /pages 7, 2 of your PDF/);
+  assert.match(
+    answerNotes({ ...done, noteSearch: "local", notePages: [12] }),
+    /page 12 of your PDF/,
+  );
+  assert.equal(answerNotes(done), "");
+});
+test("missing pages and semantic fallback never imply an unsupported citation", () => {
+  assert.match(
+    answerNotes({ ...done, noteSearch: "fallback", notePages: [2] }),
+    /Semantic search was unavailable.*local matches.*page 2/,
+  );
+  assert.match(
+    answerNotes({ ...done, noteSearch: "fallback", notePages: [] }),
+    /local matches.*No matching passage/,
+  );
+  assert.match(
+    answerNotes({ ...done, noteSearch: "local", notePages: [] }),
+    /No matching passage/,
+  );
+  const unavailable = answerNotes({
+    ...done,
+    noteSearch: "unavailable",
+    notePages: [91],
+  });
+  assert.match(unavailable, /PDF is unavailable/);
+  assert.doesNotMatch(unavailable, /91/);
+});
+test("an interruption cannot attach a buffered completion to a replacement board", async (t) => {
+  const interrupted = new AbortController();
+  const parts = simulate(
+    t,
+    [first, audio, { ...done, notePages: [3] }],
+    interrupted.signal,
+  );
+  await parts.next();
+  await parts.next();
+  interrupted.abort();
+  await assert.rejects(parts.next(), { name: "AbortError" });
+});

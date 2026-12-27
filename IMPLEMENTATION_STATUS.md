@@ -338,3 +338,8 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Source timestamps use the same frame boundary as playback. Switch between following the current scene and keeping a page pinned. Seek only into the published prefix. The source endpoint requires the owner's Studio session or bearer token.
 - Highlight unique PDF text matches or measured OCR blocks. Ambiguous matches show the original page and the excerpt without a guessed rectangle. Mobile Chrome verified both highlight paths with test data.
 - The saved live sample played for 27.08 s in local Chrome, with no waiting events during playback, decoded audio and 13 dropped frames. Review found multiple apparent pivots on the opening board and an unsupported implication about path length. Updated guidance to keep fixed points in place and avoid inferring causes from distance. We have not regenerated the sample or approved it for publication.
+
+## Stage 16E · Ask questions about a source
+
+- Added owner-scoped PDF retrieval to the live board. Explicit page references take priority. Longer documents use Sarvam Token Factory to rank a local shortlist. The tutor shows the pages used and reports a fallback or missing document.
+- A real 13-page test ranked the target page first. With short original pendulum notes the first worker drawing step arrived in 1.015 s. The response was correct but too terse. After strengthening instructions, a different question returned a first step in 1.000 s, answered in three steps and cited page two. These worker times exclude speech playback. The response gave the small-angle condition without deriving the mass cancellation, so check explanations against their source.

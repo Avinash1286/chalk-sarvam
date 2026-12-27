@@ -12,8 +12,10 @@ from fastapi.responses import StreamingResponse
 
 from .accounts import Key, browser_write
 from .control import ControlError
+from .documents import snapshot
 from .live_board import Question, Turn
 from .live_context import context_at
+from .semantic_notes import prepare_search
 
 WORKER = "http://127.0.0.1:8794"
 
@@ -63,6 +65,26 @@ async def finish(service, receipt, usage):
         pass
 
 
+def note_search(service, owner, job, question, scene):
+    lesson = service.call("status", owner=owner, id=job)
+    study = (lesson.get("details") or {}).get("study")
+    if not study or lesson["status"] == "cancelled":
+        raise HTTPException(404, "Lesson unavailable.")
+    try:
+        doc = service.call("document", owner=owner, id=study["document"])
+        data = snapshot(service, doc)
+    except ControlError as exc:
+        if exc.status == 404:
+            return None
+        raise
+    ids = lesson.get("sourceIds", [])
+    current = set(ids[scene - 1]) if 0 < scene <= len(ids) else set()
+    pages = [p for c in data["concepts"] if c["id"] in current for p in c["pages"]]
+    # A selected lesson range limits narration. An explicit tutor question
+    # can draw on a different page from the same owner's linked document.
+    return prepare_search(data["pages"], question, pages)
+
+
 def install_live(app, service, env, auth, *, transport=None):
     @app.post("/v1/jobs/{job}/tutor")
     async def tutor(
@@ -77,7 +99,12 @@ def install_live(app, service, env, auth, *, transport=None):
             if not part:
                 raise HTTPException(409, "That part is unavailable at this time.")
             cue = {**cue, "selected": part}
-        turn = Turn(cue=cue, request=question)
+        search = None
+        if cue.get("hasNotes"):
+            search = await run_in_threadpool(
+                note_search, service, owner, job, question.question, cue["scene"]
+            )
+        turn = Turn(cue=cue, request=question, search=search)
         receipt = await admit(service, owner, job, key)
         headers = {"Authorization": "Bearer " + env["CHALK_LIVE_SECRET"]}
 
@@ -113,7 +140,20 @@ def install_live(app, service, env, auth, *, transport=None):
                                 and type(v) in (int, float)
                                 and 0 <= v <= 90000
                             }
-                            yield json.dumps({"type": "done", "timings": times}) + "\n"
+                            result = {"type": "done", "timings": times}
+                            if cue.get("hasNotes") and event.get("noteSearch") in (
+                                "local",
+                                "semantic",
+                                "fallback",
+                                "unavailable",
+                            ):
+                                pages = [
+                                    p
+                                    for p in event.get("notePages", [])
+                                    if type(p) is int and p > 0
+                                ]
+                                result.update(notePages=pages[:4], noteSearch=event["noteSearch"])
+                            yield json.dumps(result) + "\n"
                             return
                         else:
                             break

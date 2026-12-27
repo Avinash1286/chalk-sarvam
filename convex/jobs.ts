@@ -260,6 +260,7 @@ export const context = internalQuery({
       heading: visible.find((r) => r.title)?.text ?? "",
       phrase: phrases.at(-1) ?? "",
       history: phrases.slice(0, -1),
+      ...(job.details?.study ? { hasNotes: true } : {}),
       startMs: spoken.at(-1)?.startMs ?? map?.startMs ?? atMs,
       endMs: Math.min(spoken.at(-1)?.endMs ?? map?.startMs ?? atMs, published),
       regions: visible.map(({ id, kind, text, cue, box }) => ({

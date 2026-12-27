@@ -12,10 +12,45 @@ export type Ask = {
   atMs: number;
   spoken?: boolean;
 };
+type Completed = {
+  type: "done";
+  timings?: { firstStepMs?: number; firstAudioMs?: number };
+  notePages?: number[];
+  noteSearch?: "local" | "semantic" | "fallback" | "unavailable";
+};
+
+// Report pages consulted for the entire completed answer. A page here
+// doesn't imply every statement or every drawing came from that page.
+export function answerNotes({ notePages, noteSearch }: Completed): string {
+  if (noteSearch === "unavailable")
+    return "The original PDF is unavailable. Chalk answered without looking up your notes.";
+  if (!noteSearch && !notePages) return "";
+  const fallback =
+    noteSearch === "fallback"
+      ? "Semantic search was unavailable. Chalk checked local matches. "
+      : "";
+  const pages = [
+    ...new Set(
+      (notePages ?? []).filter((n) => Number.isSafeInteger(n) && n > 0),
+    ),
+  ];
+  if (!pages.length)
+    return (
+      fallback +
+      "No matching passage was found in your notes. Try a page number or a key term."
+    );
+  return (
+    fallback +
+    "Chalk consulted " +
+    (pages.length === 1 ? "page " : "pages ") +
+    pages.join(", ") +
+    " of your PDF for this answer."
+  );
+}
 export type Part =
   | { type: "step"; step: LiveStep; pcm?: string; audioPending?: boolean }
   | { type: "audio"; pcm?: string }
-  | { type: "done"; timings?: { firstStepMs?: number; firstAudioMs?: number } }
+  | Completed
   | { type: "error" };
 export async function* stream(
   jobId: string,
@@ -56,6 +91,8 @@ export async function* stream(
       const rows = (pending + value).split("\n");
       pending = rows.pop()!;
       for (const line of rows) {
+        // A final event may already be in memory when the listener interrupts.
+        signal.throwIfAborted();
         const item: Part = JSON.parse(line);
         if (item.type === "error") throw Error("Unavailable");
         if (waiting !== (item.type === "audio"))

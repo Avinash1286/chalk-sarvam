@@ -170,3 +170,9 @@ Only the gateway resolves those selections to the owner's saved excerpts. Lesson
 ### Follow the source while watching
 
 Open **Sources** below the player. Choose a timestamp to seek or select a page to read the evidence. Turn off **Follow playback** to pin one scene. Digital highlights use exact normalized text matches and scanned pages use measured blocks when available. Compare with the original when a source is imprecise. These are scene-level references, not proof that every explanation or illustration is correct.
+
+### Ask about the PDF
+
+With live tutoring enabled, pause and ask a question about a lesson from notes. Try naming a page. The tutor can consult other pages of the same PDF, including pages outside the lesson range. The displayed numbers identify passages supplied to the model. Check the original before relying on a claim.
+
+Short documents use local matching. For documents over 12 pages or 18,000 characters, the worker can send the question and at most 24 short passages to Sarvam Token Factory for semantic ranking with `embeddinggemma-2`. Up to four excerpts go to the live model. An embedding failure is reported and uses local matching without resubmission. Removing the PDF removes this lookup, while previously generated lessons and saved conversation history may still contain material from it.
