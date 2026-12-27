@@ -87,6 +87,7 @@ name = "chalk-sarvam"
 version = "0.8.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "av" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -111,6 +112,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4,<5" },
     { name = "av", specifier = ">=16,<19" },
     { name = "fastapi", specifier = ">=0.120,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },

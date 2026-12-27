@@ -97,6 +97,11 @@ def test_targeted_followup_keeps_lesson_memory_separate(intent, instruction, lev
         assert (
             wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["maxItems"] == 1
         )
+    if intent == "simplify":
+        assert "everyday words" in messages[-1]["content"]
+        assert (
+            wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["maxItems"] == 2
+        )
     assert memory[0]["question"] not in system
     assert json.loads(messages[1]["content"]) == {
         "paused_lesson": turn.cue,
@@ -180,7 +185,8 @@ async def test_proxy_and_stream(ending, count):
         assert "private" not in response.text and ENV["CHALK_LIVE_SECRET"] not in response.text
         assert len(attempts) == 1
         events = list(map(json.loads, response.text.splitlines()))
-        assert events[-1] == {"type": "done" if ending == "stop" else "error"}
+        assert events[-1]["type"] == ("done" if ending == "stop" else "error")
+        assert "usage" not in events[-1]
         if ending == "stop":
             assert events[:-1] == [{"type": "step", "step": step(i)} for i in range(count)]
             assert service.calls[-1][1]["inputTokens"] == 230
@@ -204,6 +210,7 @@ def test_question_points_only_at_trusted_parts_and_retains_the_original_language
     )
     wire = request_body(turn)
     last = wire["messages"][-1]["content"]
+    assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
     assert "Calcium" in last and "What if entry is blocked?" in last
     assert "Hindi" in last and "Devanagari" in last
     assert turn.cue["language"] == "bn-IN"
@@ -234,3 +241,51 @@ async def test_unseen_or_unknown_region_cannot_spend():
         assert (
             await client.post(ENDPOINT, json={**BODY, "language": "xx"}, headers=HEADERS)
         ).status_code == 422
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["pcm", "fallback", "missing", "unexpected"])
+async def test_gateway_pairs_timing_and_audio_without_leaking_provider_data(case):
+    service = Control()
+    app = FastAPI()
+
+    async def upstream(request):
+        rows = [{"type": "step", "step": step(1), "audioPending": True}]
+        if case == "unexpected":
+            rows.insert(0, {"type": "audio", "pcm": "AAAA"})
+        if case != "missing":
+            rows.append({"type": "audio", "pcm": "AAAA"} if case == "pcm" else {"type": "audio"})
+        rows.append(
+            {
+                "type": "done",
+                "usage": {"prompt_tokens": 7, "completion_tokens": 9},
+                "timings": {"firstStepMs": 50, "firstAudioMs": 80, "secret": 11},
+            }
+        )
+        return httpx.Response(200, text="".join(json.dumps(row) + "\n" for row in rows))
+
+    install_live(app, service, ENV, lambda: "me", transport=httpx.MockTransport(upstream))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://studio"
+    ) as client:
+        response = await client.post(ENDPOINT, json={**BODY, "spoken": True}, headers=HEADERS)
+    events = list(map(json.loads, response.text.splitlines()))
+    if case in ("pcm", "fallback"):
+        assert [item["type"] for item in events] == ["step", "audio", "done"]
+        assert events[0]["audioPending"]
+        assert ("pcm" in events[1]) == (case == "pcm")
+        assert events[-1] == {"type": "done", "timings": {"firstStepMs": 50, "firstAudioMs": 80}}
+        assert service.calls[-1][1]["outcome"] == "complete"
+    else:
+        assert events[-1] == {"type": "error"}
+        assert service.calls[-1][1]["outcome"] == "interrupted"
+    assert [op for op, _ in service.calls] == ["context", "admitTutor", "finishTutor"]
+
+
+@pytest.mark.parametrize("question", ["What if the force stops?", "अगर बल हट जाए तो क्या होगा?"])
+def test_spoken_predictions_require_a_causal_explanation(question):
+    wire = request_body(
+        Turn(request={**BODY, "spoken": True, "question": question}, cue={"language": "en-IN"})
+    )
+    assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
+    assert "changed outcome" in wire["messages"][-1]["content"]

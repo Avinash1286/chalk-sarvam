@@ -111,6 +111,9 @@ export function Tutor({
   function cancel() {
     current.current?.abort();
     sound.stop();
+    // A replay can be stopped before its first animation frame. Keep the
+    // selected, already received step legible without advancing to a new one.
+    setProgress(1);
     recent.current.until = Math.min(
       recent.current.until,
       performance.now() + 800,
@@ -140,12 +143,16 @@ export function Tutor({
     pcm: string | undefined,
     withSound: boolean,
     signal: AbortSignal,
+    drawn = 0,
   ) {
-    setProgress(0);
+    setProgress(drawn);
+    const advance = (fraction: number) => {
+      if (!signal.aborted) setProgress(drawn + (1 - drawn) * fraction);
+    };
     if (withSound && pcm) {
       recent.current = { text: step.say, until: Infinity };
       try {
-        await sound.play(pcm, setProgress);
+        await sound.play(pcm, advance);
         return;
       } catch {
         if (signal.aborted) return;
@@ -154,7 +161,7 @@ export function Tutor({
       }
     }
     if (withSound) notify("Audio unavailable. Following the text.");
-    await illustrate(step, signal, setProgress);
+    await illustrate(step, signal, advance);
   }
   async function replayStep() {
     if (current.current || !steps[index]) return;
@@ -176,16 +183,30 @@ export function Tutor({
     const turn = new AbortController();
     const { signal } = turn;
     current.current = turn;
-    answeredIn(language);
-    setQuestion(text);
+    // Keep the last drawing and its replay audio until a replacement step arrives.
     setDraft("");
     setBusy(true);
     notify("");
-    setSteps([]);
-    phrases.current = [];
-    select(0);
-    setProgress(0);
     setMessage("Preparing the board…");
+    const waiting = window.setTimeout(() => {
+      if (!signal.aborted)
+        setMessage(
+          "Still waiting for Chalk. Your place in the lesson is saved.",
+        );
+    }, 4500);
+    let lead = 0,
+      frame = 0;
+    function startOutline() {
+      const began = performance.now();
+      function tick(now: number) {
+        if (signal.aborted) return;
+        // Only start the outline. Finish on the audio clock without restarting it.
+        lead = Math.min(0.08, Math.max(0, now - began) / 5000);
+        setProgress(lead);
+        if (lead < 0.08) frame = requestAnimationFrame(tick);
+      }
+      frame = requestAnimationFrame(tick);
+    }
     const received: LiveStep[] = [];
     const history = historyAt(session, cue.atMs, interrupted.current);
     const intent =
@@ -224,6 +245,12 @@ export function Tutor({
         if (signal.aborted) return;
         if (event.type === "step") {
           const active = received.length;
+          if (active === 0) {
+            window.clearTimeout(waiting);
+            answeredIn(language);
+            setQuestion(text);
+            phrases.current = [];
+          }
           received.push(event.step);
           interrupted.current = {
             question: text,
@@ -238,7 +265,16 @@ export function Tutor({
             requestAnimationFrame(() =>
               section.current?.scrollIntoView({ block: "nearest" }),
             );
-          await present(event.step, event.pcm, withSound, signal);
+          if (event.audioPending) {
+            if (!active) startOutline();
+          } else await present(event.step, event.pcm, withSound, signal);
+        }
+        if (event.type === "audio") {
+          cancelAnimationFrame(frame);
+          const active = received.length - 1;
+          phrases.current[active] = event.pcm;
+          await present(received[active], event.pcm, withSound, signal, lead);
+          lead = 0;
         }
         if (event.type === "done") {
           interrupted.current = null;
@@ -258,9 +294,14 @@ export function Tutor({
             ? "The answer stopped early. You can ask a follow-up."
             : "Chalk couldn’t reach the tutor. Your video is still paused.",
         );
-        if (!received.length) setDraft(text);
+        if (!received.length) {
+          interrupted.current = pending;
+          setDraft((d) => d || text);
+        } else setProgress(1);
       }
     } finally {
+      window.clearTimeout(waiting);
+      cancelAnimationFrame(frame);
       if (current.current === turn) cancel();
     }
   }

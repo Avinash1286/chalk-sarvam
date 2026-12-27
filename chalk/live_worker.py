@@ -3,16 +3,16 @@
 import asyncio
 import json
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 
 import httpx
 import uvicorn
 from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
 
 from .control import settings
 from .live_board import Turn, answer
+from .live_gateway import TurnResponse
 from .live_voice import speak, worker_listen
 
 
@@ -41,15 +41,26 @@ def worker(secret: str, key: str, *, transport=None):
         async def events():
             try:
                 async with asyncio.timeout(90):
-                    events = answer(app.state.client, key, turn)
+                    clock = asyncio.get_running_loop().time
+                    start = clock()
+                    timings = {}
+                    source = answer(app.state.client, key, turn)
                     if turn.request.spoken:
-                        events = speak(events, key, turn.request.language or turn.cue["language"])
-                    async for event in events:
-                        yield json.dumps(event, ensure_ascii=False) + "\n"
+                        source = speak(source, key, turn.request.language or turn.cue["language"])
+                    async with aclosing(source):
+                        async for event in source:
+                            elapsed = round((clock() - start) * 1000)
+                            if event["type"] == "step":
+                                timings.setdefault("firstStepMs", elapsed)
+                            elif event["type"] == "audio" and event.get("pcm"):
+                                timings.setdefault("firstAudioMs", elapsed)
+                            elif event["type"] == "done":
+                                event = {**event, "timings": timings}
+                            yield json.dumps(event, ensure_ascii=False) + "\n"
             except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
                 yield '{"type":"error"}\n'
 
-        return StreamingResponse(events(), media_type="application/x-ndjson")
+        return TurnResponse(events(), media_type="application/x-ndjson")
 
     return app
 

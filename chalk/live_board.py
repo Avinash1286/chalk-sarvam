@@ -188,6 +188,18 @@ Use the obstruction symbol only in counterfactual scenarios. Keep the explanatio
 about real ion movement, fusion and messenger release. A student listening without
 the diagram should understand the causal link from the speech alone."""
         )
+    if turn.request.intent == "simplify":
+        schema["properties"]["steps"]["maxItems"] = 2
+    # Spoken questions arrive without a shortcut intent. A prediction still needs
+    # the causal link as well as the outcome, even at beginner level.
+    prediction = turn.request.question.casefold().startswith(
+        ("what if ", "what happens if ", "अगर ", "यदि ", "যদি ", "जर ", "ஒருவேளை ", "ఒకవేళ ")
+    )
+    connected = turn.request.intent in ("why", "what_if") or (
+        turn.request.intent == "ask" and (prediction or bool(turn.cue.get("selected")))
+    )
+    if connected:
+        schema["properties"]["steps"]["minItems"] = 2
     context = {"paused_lesson": turn.cue}
     if turn.request.memory:
         context["earlier_highlights"] = [item.model_dump() for item in turn.request.memory]
@@ -213,18 +225,43 @@ the diagram should understand the causal link from the speech alone."""
             + json.dumps(region, ensure_ascii=False)
             + ". Anchor 'this' to the selected label and its location in the paused lesson. "
             "Use the nearby labels and narration to show its role in the same scene. "
-            "If multiple objects fit, ask which one I mean.\n" + focus
+            "If multiple objects fit, ask which one I mean. If I ask how this part helps, "
+            "trace the causal path from the part through its action to the visible result. "
+            "Naming it or showing its location alone does not answer how it works.\n" + focus
         )
     if turn.request.language:
         focus += f"\nUse only {profile.name} ({profile.script} script) for all headings, speech and labels."
         if turn.request.language == "hi-IN":
-            focus += "\nसरल बोलचाल की हिन्दी में समझाएँ। हर शीर्षक और नाम भी देवनागरी में लिखें।"
+            focus += (
+                "\nसरल बोलचाल की हिन्दी में समझाएँ। शीर्षक, चित्र के नाम और बोले गए सभी शब्द "
+                "देवनागरी में लिखें। अंग्रेज़ी के अक्षर न लिखें। कठिन शब्द का मतलब भी समझाएँ।"
+            )
+            if visual_key(title):
+                focus += " जैसे, वेसिकल यानी रासायनिक संदेशवाहक से भरी छोटी थैली।"
+    if connected:
+        focus += (
+            "\nUse two to four steps. First answer directly. Show the immediate cause and "
+            "then its downstream effect. Explain the link between them in speech. "
+            "For identification, name the part and show its relation to its surroundings. "
+            "If unclear, compare two possible meanings and ask which one I mean."
+        )
+    if prediction and turn.request.intent == "ask":
+        focus += (
+            "\nStart your first spoken sentence with the changed outcome. "
+            "Do not repeat my question. Explain what still works and what breaks."
+        )
     if turn.request.intent == "check":
         focus += (
             "\nQuiz me now about the previous explanation. Write exactly one question in "
             "steps[0].say ending with a question mark (?). Ask me to predict what would happen "
             "to a specific result under the given condition. Do not state a fact as the reply. "
             "I should have to reason from your sketch to give my answer."
+        )
+    if turn.request.intent == "simplify":
+        focus += (
+            "\nRestate the last answer in one or two short sentences for a first-time learner. "
+            "Keep the original assumption. Name the cause and result in everyday words. "
+            "Do not introduce new technical terms or extra steps. Keep scientific qualifiers."
         )
     messages.append({"role": "user", "content": focus})
     return dict(

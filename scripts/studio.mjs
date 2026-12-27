@@ -553,9 +553,19 @@ async function gallery(items) {
     }),
   );
   const requests = [];
-  await page.route(tutorUrl, (route) => {
+  const pendingTurn = Promise.withResolvers();
+  const intercepted = Promise.withResolvers();
+
+  await page.route(tutorUrl, async (route) => {
     requests.push(route.request().postDataJSON());
-    const check = requests.at(-1).intent === "check";
+    const { question, intent } = requests.at(-1);
+    if (question === "Unavailable follow-up")
+      return route.fulfill({ status: 503, body: "" });
+    if (question === "Cancel this turn") {
+      intercepted.resolve();
+      await pendingTurn.promise;
+    }
+    const check = intent === "check";
     const events = (check ? [1] : [1, 2, 3]).map((i) => ({
       type: "step",
       step: {
@@ -608,6 +618,39 @@ async function gallery(items) {
     await page.locator(".chalk-steps [aria-pressed=true]").count(),
     1,
   );
+  const lastBoard = page.locator("canvas.chalk-live-board");
+  // Stopping replay immediately must not leave a blank canvas.
+  await page.waitForFunction(() => {
+    const c = document.querySelector("canvas.chalk-live-board");
+    return c
+      ?.getContext("2d")
+      .getImageData(0, 0, c.width, c.height)
+      .data.some((n) => n > 0);
+  });
+  const previousInk = await lastBoard.getAttribute("aria-label");
+  const pauseTime = await video.evaluate((v) => v.currentTime);
+  await ask.fill("Unavailable follow-up");
+  await button("Ask Chalk").click();
+  await page.getByText(/couldn’t reach the tutor/).waitFor();
+  assert.equal(await ask.inputValue(), "Unavailable follow-up");
+  assert.equal(await lastBoard.getAttribute("aria-label"), previousInk);
+  assert.equal(await lastBoard.getAttribute("lang"), "hi-IN");
+  assert.equal(await button(/1 · Motion/).getAttribute("aria-pressed"), "true");
+  const cancelledRequest = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/tutor") &&
+      req.postDataJSON().question === "Cancel this turn",
+  );
+  await ask.fill("Cancel this turn");
+  await button("Ask Chalk").click();
+  await cancelledRequest;
+  await intercepted.promise;
+  assert.equal(requests.at(-1).question, "Cancel this turn");
+  await button("Stop answer").click();
+  pendingTurn.resolve();
+  assert.equal(await lastBoard.getAttribute("aria-label"), previousInk);
+  assert.equal(await video.evaluate((v) => v.currentTime), pauseTime);
+  assert.equal(requests.length, 3);
   await button("Close review and stay paused").click();
   await button("Pause & review").click();
   await page.getByText("Recent questions", { exact: true }).waitFor();
@@ -623,11 +666,12 @@ async function gallery(items) {
     .waitFor();
   assert.equal(await page.locator(".chalk-steps button").count(), 1);
   await button("Stop answer").click();
-  assert.equal(requests.length, 2);
-  assert.equal(requests[1].language, "en-IN");
-  assert.equal(requests[1].intent, "check");
-  assert.equal(requests[1].region, undefined);
-  assert.equal(requests[1].previous[0].question, "Which way?");
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1).language, "en-IN");
+  assert.equal(requests.at(-1).intent, "check");
+  assert.equal(requests.at(-1).region, undefined);
+  assert.equal(requests.at(-1).previous.length, 1);
+  assert.equal(requests.at(-1).previous[0].question, "Which way?");
   await page.unroute(reviewUrl);
   await page.unroute(tutorUrl);
   await button("Close review and stay paused").click();

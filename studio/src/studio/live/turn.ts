@@ -13,14 +13,25 @@ export type Ask = {
   spoken?: boolean;
 };
 export type Part =
-  | { type: "step"; step: LiveStep; pcm?: string }
-  | { type: "done" }
+  | { type: "step"; step: LiveStep; pcm?: string; audioPending?: boolean }
+  | { type: "audio"; pcm?: string }
+  | { type: "done"; timings?: { firstStepMs?: number; firstAudioMs?: number } }
   | { type: "error" };
 export async function* stream(
   jobId: string,
   data: Ask,
   signal: AbortSignal,
 ): AsyncGenerator<Part> {
+  const start = performance.now();
+  // Local duration samples only, with no lesson identifiers or question text.
+  for (const phase of ["headers", "step", "audio", "workerStep", "workerAudio"])
+    performance.clearMeasures("chalk.tutor." + phase);
+  const record = (phase: string, elapsed = performance.now() - start) => {
+    performance.measure("chalk.tutor." + phase, { start, duration: elapsed });
+  };
+  let steps = 0,
+    voice = false,
+    waiting = false;
   const res = await fetch("/v1/jobs/" + encodeURIComponent(jobId) + "/tutor", {
     credentials: "same-origin",
     cache: "no-store",
@@ -35,6 +46,7 @@ export async function* stream(
     signal,
   });
   if (!res.ok || !res.body) throw Error("Unavailable");
+  record("headers");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   try {
@@ -46,6 +58,24 @@ export async function* stream(
       for (const line of rows) {
         const item: Part = JSON.parse(line);
         if (item.type === "error") throw Error("Unavailable");
+        if (waiting !== (item.type === "audio"))
+          throw Error("Incomplete phrase");
+        if (item.type === "step") {
+          if (steps++ === 0) record("step");
+          waiting = !!item.audioPending;
+        } else if (item.type === "audio") {
+          waiting = false;
+          if (item.pcm && !voice) {
+            voice = true;
+            record("audio");
+          }
+        } else if (item.type === "done" && steps) {
+          const times = item.timings;
+          if (times?.firstStepMs != null)
+            record("workerStep", times.firstStepMs);
+          if (times?.firstAudioMs != null)
+            record("workerAudio", times.firstAudioMs);
+        } else throw Error("Incomplete");
         yield item;
         if (item.type === "done") return;
       }

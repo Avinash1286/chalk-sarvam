@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 import secrets
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, aclosing, suppress
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -19,27 +19,65 @@ from .live_gateway import WORKER, admit, enabled, finish
 from .live_speech import Ear, SpeechError, Voice
 
 
+async def _phrase(voice: Voice, text: str) -> str:
+    # The browser clocks each stroke against the complete phrase duration.
+    # Never play partial audio after a broken connection.
+    data = bytearray()
+    async with aclosing(voice.say(text)) as chunks:
+        async for chunk in chunks:
+            if len(data) + len(chunk) > 2_880_000:
+                raise SpeechError("protocol")
+            data.extend(chunk)
+    if not data or len(data) % 2:
+        raise SpeechError("protocol")
+    return base64.b64encode(data).decode("ascii")
+
+
 async def speak(events, key, language):
-    # Speech for each complete step is synthesized once. A WebSocket outage
-    # degrades to the same text and drawing, without resubmitting any phrase.
-    speaker = LANGUAGES[language].default_voice
+    """Read ahead while one voice speaks in order. Each pending step gets one audio event."""
+    queue = asyncio.Queue(maxsize=2)
+    closing = False
+
+    async def read_steps():
+        try:
+            async with aclosing(events):
+                async for event in events:
+                    await queue.put(event)
+        finally:
+            # The consumer may have gone away with a full queue.
+            if not closing:
+                await queue.put(None)
+
     async with AsyncExitStack() as stack:
-        voice = None
+
+        async def open_voice():
+            speaker = LANGUAGES[language].default_voice
+            return await stack.enter_async_context(Voice(key, language, speaker))
+
+        connection = asyncio.create_task(open_voice())
+        reader = asyncio.create_task(read_steps())
         failed = False
-        async for event in events:
-            if event["type"] == "step" and not failed:
+        try:
+            while (event := await queue.get()) is not None:
+                if event["type"] != "step" or failed:
+                    yield event
+                    continue
+                yield {**event, "audioPending": True}
                 try:
-                    if voice is None:
-                        voice = await stack.enter_async_context(Voice(key, language, speaker))
-                    data = bytearray()
-                    async for chunk in voice.say(event["step"]["say"]):
-                        if len(data) + len(chunk) > 2_880_000:
-                            raise SpeechError("protocol")
-                        data.extend(chunk)
-                    event["pcm"] = base64.b64encode(data).decode("ascii")
+                    voice = await connection
+                    pcm = await _phrase(voice, event["step"]["say"])
                 except SpeechError:
+                    # No blind retry of this utterance or reconnect for later steps.
                     failed = True
-            yield event
+                    yield {"type": "audio"}
+                else:
+                    yield {"type": "audio", "pcm": pcm}
+            await reader  # Surface incomplete or rejected LLM streams to the worker.
+        finally:
+            closing = True
+            reader.cancel()
+            connection.cancel()
+            await asyncio.gather(reader, connection, return_exceptions=True)
 
 
 async def duplex(a, b):

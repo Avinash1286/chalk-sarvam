@@ -116,10 +116,39 @@ Studio posts the question and bookmark to `/v1/jobs/{id}/tutor`. The gateway rea
 
 Use **Spoken replies** to hear a typed question answered without sharing your microphone. **Start voice** opts into a conversation. The browser asks permission, sends 16 kHz mono audio to Saaras v4 through the authenticated gateway, and automatically asks each finalized question. A new non-echo utterance stops the previous drawing and voice. Select **Stop listening** to release the microphone, or Continue to return to the same lesson. Headphones help if a loud speaker is near the microphone.
 
-The private gateway needs same-origin WebSocket upgrades on `/v1/jobs/{id}/listen` and an HTTPS page or localhost for microphone permissions. The worker keeps the Bulbul v4 Flash socket open across one answer. Each complete PCM phrase drives one step using the browser audio clock. A speech failure falls back to text and paced drawing. Switching tabs closes the microphone. Sessions end after three minutes at most and require a new deliberate start. Each conversation and answer uses a separate receipt. Audio is never stored by Chalk.
+The private gateway needs same-origin WebSocket upgrades on `/v1/jobs/{id}/listen` and an HTTPS page or localhost for microphone permissions. The worker opens the Bulbul v4 Flash connection alongside Sarvam 105B and reads up to two drawing events ahead while it speaks. A validated first step can begin drawing its outline while the audio arrives. The browser finishes the stroke against the audio clock. One socket serves one answer. The previous board stays usable if a new question fails before the first step. A speech failure falls back to text and paced drawing. Switching tabs closes the microphone. Sessions end after three minutes at most and require a new deliberate start. Each conversation and answer uses a separate receipt. Audio is never stored by Chalk.
 
 ## Point to a lesson part
 
 During a review, select a visible region on the paused player or choose its name in **Lesson part**. Overlapping parts remain individually accessible in the list. The gateway resolves the ID against the owner's map for that instant before admitting a paid turn. It rejects unrecognized or unrevealed parts. This is semantic grounding from the scene's label or spoken phrase. No camera frame or screenshot goes to the tutor. Older lessons without maps still support whole-scene questions.
 
 Use **Ask and answer in** between turns to change the spoken input, answer, and board language independently of the original lesson. Stop listening before changing the language. Choose a completed step, then **Replay this step** for local playback or **Ask about step** to reference it in your next question. The current board and audio live only in memory while the panel is open. A new question creates a new board. Check diagrams and explanations against a trusted source when accuracy matters.
+
+## Inspecting a slow answer
+
+Studio receives newline-delimited JSON. A step with `audioPending` is followed by one `audio` event. Missing PCM means speech was unavailable, so the same step plays at reading speed. An unpaired event ends the stream with an error. The browser keeps the last usable board, restores the question on a pre-answer error and never issues an automatic retry. Stopping a reply aborts its fetch and closes the worker streams.
+
+The Chrome Performance panel lists local measures beginning with `chalk.tutor.`. The latest turn replaces earlier measures. No question or account identifier is included.
+
+| Measure | Interval |
+| --- | --- |
+| `headers` | Browser request to response headers |
+| `step` | Browser request to first complete drawing instruction |
+| `audio` | Browser request to first complete speech packet, when available |
+| `workerStep` | Worker entry to its first validated step |
+| `workerAudio` | Worker entry to its first complete speech packet |
+
+Worker durations arrive with a successful completion event. Client measures include time spent waiting for network and browser work. Audio receipt does not measure when a person hears speech. Inspect both sides before attributing a delay to a provider. A lone client timeout cannot establish whether the provider completed the turn.
+
+## Chrome results on 27 December 2026
+
+In private Studio, Chrome 159 played a saved neuron lesson, paused at 26 seconds, and sent the same Hindi question about a selected calcium region before and after overlapping drawing and speech. The test used a local session and representative region data, real FastAPI and Sarvam services, and a browser audio device with synthetic speech for the separate interruption check.
+
+| Hindi spoken reply | First visible ink after POST, sampled by Chrome | Steps | Full turn from test interaction |
+| --- | ---: | ---: | ---: |
+| Sequential baseline | 1.950 s | 3 | 13.449 s |
+| Overlapped, revised mechanism prompt | 1.404 s | 4 | 15.843 s |
+
+Each row is a single run. Chrome polled for painted pixels from outside the page. In the second run a separate in-page measurement saw the first stroke at 1.040 s from fetch and the first complete audio packet at 1.445 s. The four-step explanation took longer overall and included the link from calcium entry to messenger release. Earlier attempts gave an incomplete one-step answer. The selected-part instruction now calls for the action and its effect.
+
+During the last English interruption test the first stroke came 1.073 s after fetch. The spoken follow-up kept the original assumption and received two steps. The player resumed at 26 s and 1.25×. This used generated test speech. Physical microphone echo and independent Hindi review remain untested.

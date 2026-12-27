@@ -4,6 +4,7 @@ version = "0.8.0"
 description = "Animate illustrated whiteboard lessons with word-synchronized narration"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anyio>=4,<5",
     "av>=16,<19",
     "fastapi>=0.120,<1",
     "httpx>=0.28,<1",
