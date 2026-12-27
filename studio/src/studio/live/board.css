@@ -1,0 +1,13 @@
+.chalk-live-board {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 3;
+  border: 1px solid #dce3ec;
+  border-radius: 14px;
+  background-color: #fff;
+  background-image: radial-gradient(#22365112 0.8px, transparent 1px);
+  background-position: center;
+  background-size: 20px 20px;
+  box-shadow: 0 2px 8px #15223c06;
+}

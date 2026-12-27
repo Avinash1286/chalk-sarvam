@@ -269,3 +269,10 @@ The private translation run recorded 124 successful HTTP 200 responses for 6,581
 - [x] Save the exact player position and speed, replay the current phrase to that position and resume on the original media element.
 - [x] Publish private cue maps with scene segments and project visible words and completed regions at the requested time in Convex.
 - [x] Cover owner isolation, absent maps, partially published scenes, player state, and the Studio Chrome review flow. No AI calls are required for a review.
+
+## Stage 12B · Ask Chalk
+
+- [x] Stream three drawing steps from a private Sarvam 105B worker, with an authenticated FastAPI relay, fresh owner context, and duplicate protection in Convex.
+- [x] Add a separate progressive canvas, complete labels, step navigation, reduced motion, follow-ups and interruption. The video renderer and public build are unchanged.
+- [x] Test structured output fragmentation, errors and request isolation offline. A live Chrome 159 test with the saved neuron video, test session and representative 26 s cue returned a first canvas in 0.925 s, completed its three draws in 11.635 s and resumed at 1.25×. These are single-turn measurements with local test state, not a generation or production benchmark.
+- [x] Remove a worked pipe example after it leaked into an unrelated drawing. Apply the lesson's scientific reference and deduplicate repeated marks. A generated diagram can still make mistakes.

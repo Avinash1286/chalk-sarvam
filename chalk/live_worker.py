@@ -1,0 +1,65 @@
+"""Run the private tutoring worker on the gateway's loopback network only."""
+
+import asyncio
+import json
+import secrets
+from contextlib import asynccontextmanager
+
+import httpx
+import uvicorn
+from dotenv import dotenv_values
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from .control import settings
+from .live_board import Turn, answer
+
+
+def worker(secret: str, key: str, *, transport=None):
+    if not key or len(secret) < 32:
+        raise ValueError("Missing tutor worker configuration.")
+
+    @asynccontextmanager
+    async def life(app):
+        async with httpx.AsyncClient(
+            transport=transport, timeout=httpx.Timeout(45, connect=8), trust_env=False
+        ) as client:
+            app.state.client = client
+            yield
+
+    app = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.post("/turn")
+    async def teach(request: Request, turn: Turn):
+        if not secrets.compare_digest(
+            request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
+        ):
+            raise HTTPException(401)
+
+        async def events():
+            try:
+                async with asyncio.timeout(90):
+                    async for event in answer(app.state.client, key, turn):
+                        yield json.dumps(event, ensure_ascii=False) + "\n"
+            except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
+                yield '{"type":"error"}\n'
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    return app
+
+
+def main():
+    env = settings()
+    if env.get("CHALK_ENABLE_LIVE") != "1":
+        raise SystemExit("Enable CHALK_ENABLE_LIVE in the private worker first.")
+    key = env.get("SARVAM_API_KEY") or dotenv_values(
+        ".env", encoding="utf-8-sig", interpolate=False
+    ).get("SARVAM_API_KEY")
+    uvicorn.run(
+        worker(env.get("CHALK_LIVE_SECRET", ""), key), host="127.0.0.1", port=8794, access_log=False
+    )
+
+
+if __name__ == "__main__":
+    main()

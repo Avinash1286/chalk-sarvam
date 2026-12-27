@@ -5,6 +5,7 @@ export type Region = {
   box: [number, number, number, number];
 };
 export type Cue = {
+  tutor: boolean;
   atMs: number;
   title: string;
   language: string;

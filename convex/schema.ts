@@ -56,6 +56,13 @@ export const cueMaps = v.optional(v.array(v.object({
 })));
 
 export default defineSchema({
+  tutorRequests: defineTable({
+    digest: v.string(),
+    started: v.number(),
+    outcome: v.optional(v.union(v.literal("complete"), v.literal("interrupted"))),
+    inputTokens: v.optional(v.number()),
+    outputTokens: v.optional(v.number()),
+  }).index("by_digest", ["digest"]),
   ...dictationTables,
   ...sessionTables,
   ...storageTables,

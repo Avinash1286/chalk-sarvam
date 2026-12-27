@@ -138,7 +138,7 @@ async def test_context_requires_owner_and_a_published_pause_point(studio):
     assert (await client.get(url + "1500", headers=AUTH)).status_code == 409
     row["segments"] = [3]
     response = await client.get(url + "1500", headers=AUTH)
-    assert response.json() == {"scene": 1, "atMs": 1500}
+    assert response.json() == {"scene": 1, "atMs": 1500, "tutor": False}
     assert response.headers["cache-control"] == "private, no-store"
 
 

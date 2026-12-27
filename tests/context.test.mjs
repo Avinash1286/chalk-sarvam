@@ -47,6 +47,19 @@ async function setup() {
       return { storageId, size: data.size, sha256 };
     });
   return {
+    admit: (user = owner) =>
+      db.mutation(internal.jobs.admitTutor, {
+        owner: user,
+        id,
+        digest: "b".repeat(64),
+      }),
+    finishTurn: (receipt) =>
+      db.mutation(internal.jobs.finishTutor, {
+        receipt,
+        outcome: "complete",
+        inputTokens: 12,
+        outputTokens: 5,
+      }),
     read: (atMs, user = owner) =>
       db.query(internal.jobs.context, { id, owner: user, atMs }),
     send: async (index, cueMaps) =>
@@ -156,4 +169,17 @@ test("completed legacy lesson keeps the scene and title without invented cues", 
     regions: [],
   });
   await assert.rejects(read(9001), /409/);
+});
+
+test("one admission per tutoring turn across workers and network retries", async () => {
+  const { admit, finishTurn, send } = await setup();
+  await assert.rejects(admit());
+  await send(0);
+  await assert.rejects(admit("other"));
+  const results = await Promise.allSettled([admit(), admit()]);
+  const good = results.filter((r) => r.status === "fulfilled");
+  assert.equal(good.length, 1);
+  await finishTurn(good[0].value);
+  await assert.rejects(finishTurn(good[0].value));
+  await assert.rejects(admit());
 });

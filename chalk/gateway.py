@@ -17,6 +17,7 @@ from .delivery import Movies
 from .dictation import install_dictation
 from .languages import DEFAULT_LANGUAGE
 from .live_context import context_at
+from .live_gateway import enabled, install_live
 from .options import Generation, Preferences, catalog
 from .run import _encode
 
@@ -108,6 +109,7 @@ def create_app(env=None, *, control=None):
         raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
     install_dictation(app, service, env, auth)
+    install_live(app, service, env, auth)
 
     def viewer(request: Request, job: str):
         if "authorization" in request.headers:
@@ -203,7 +205,7 @@ def create_app(env=None, *, control=None):
         at_ms: int = Query(alias="atMs", ge=0, le=2**53 - 1),
         owner: str = Depends(auth),
     ):
-        return context_at(service, owner, job, at_ms)
+        return {**context_at(service, owner, job, at_ms), "tutor": enabled(env)}
 
     @app.delete("/v1/jobs/{job}")
     def cancel(job: str, owner: str = Depends(auth)):

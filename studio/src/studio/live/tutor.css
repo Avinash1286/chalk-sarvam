@@ -1,0 +1,62 @@
+.chalk-tutor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding-block: 0.9rem;
+  border-block: 1px solid var(--border);
+}
+.chalk-tutor form {
+  display: flex;
+  align-items: center;
+  padding: 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--background);
+}
+.chalk-tutor form:focus-within {
+  box-shadow: 0 0 0 2px #dda73166;
+}
+.chalk-tutor form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.65rem;
+  outline: none;
+  font-size: 1rem;
+}
+.chalk-steps {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.chalk-steps button {
+  font-size: 0.77rem;
+  text-align: left;
+  opacity: 1 !important;
+}
+.chalk-steps [aria-pressed="true"] {
+  background: #ffefc0;
+  color: #593600;
+  border-color: #dfb450;
+}
+.chalk-question {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 0.55rem 0.9rem;
+  justify-self: end;
+  max-width: 90%;
+  border-radius: 0.9rem 0.9rem 0.2rem 0.9rem;
+}
+.chalk-answer {
+  font-size: 1rem;
+}
+.chalk-tutor details {
+  margin-left: auto;
+}
+.chalk-tutor details[open] {
+  width: 100%;
+}
+.chalk-tutor details div {
+  padding: 0.7rem;
+  border-left: 2px solid #dfb450;
+  margin: 0.5rem;
+}

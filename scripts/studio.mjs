@@ -526,7 +526,56 @@ async function gallery(items) {
   );
   assert.ok(await video.evaluate((v) => v.controls && v.playbackRate === 1.25));
   assert.equal(await video.getAttribute("src"), items[1].url);
+  // Offline browser contract. The preceding review used the real owner endpoint.
+  const reviewUrl = "**/context?atMs=*";
+  const tutorUrl = "**/tutor";
+  await page.route(reviewUrl, (route) =>
+    route.fulfill({ json: { ...cue, tutor: true } }),
+  );
+  const requests = [];
+  await page.route(tutorUrl, (route) => {
+    requests.push(route.request().postDataJSON());
+    const events = [1, 2, 3].map((i) => ({
+      type: "step",
+      step: {
+        heading: "Motion " + i,
+        say: "Left to right.",
+        draw: [
+          {
+            kind: "arrow",
+            color: "blue",
+            text: "",
+            points: [100, 100 * i, 800, 100 * i],
+          },
+        ],
+      },
+    }));
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: [...events, { type: "done" }]
+        .map((v) => JSON.stringify(v) + "\n")
+        .join(""),
+    });
+  });
   await button("Pause & review").click();
+  const ask = page.getByLabel("Ask about this moment");
+  await ask.fill("Which way?");
+  await button("Ask Chalk").click();
+  await page.locator(".chalk-live-board").waitFor();
+  await button("Stop answer").waitFor({ state: "hidden", timeout: 20000 });
+  await button(/1 · Motion/).click();
+  assert.equal(
+    await page.locator(".chalk-steps [aria-pressed=true]").count(),
+    1,
+  );
+  await ask.fill("What about the second arrow?");
+  await button("Ask Chalk").click();
+  await page.locator(".chalk-live-board").waitFor();
+  await button("Stop answer").click();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].previous[0].question, "Which way?");
+  await page.unroute(reviewUrl);
+  await page.unroute(tutorUrl);
   await button("Close review and stay paused").click();
   assert.ok(await video.evaluate((v) => v.paused && v.controls));
   report.review = true;

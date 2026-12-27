@@ -179,6 +179,30 @@ export const status = internalQuery({
   handler: async (ctx, args) => summary(await owned(ctx, args)),
 });
 
+// Store an opaque owner-scoped receipt only. Never store the question, dialogue or audio.
+export const admitTutor = internalMutation({
+  args: { ...ownerArgs, digest: v.string() },
+  handler: async (ctx, args) => {
+    const job = await owned(ctx, args);
+    if (job.status === "cancelled") throw new ConvexError(404);
+    if (!job.segments.length || !/^[a-f0-9]{64}$/.test(args.digest)) throw new ConvexError(400);
+    const used = await ctx.db.query("tutorRequests")
+      .withIndex("by_digest", q => q.eq("digest", args.digest)).unique();
+    if (used) throw new ConvexError(409);
+    return await ctx.db.insert("tutorRequests", {digest:args.digest, started:Date.now()});
+  },
+});
+
+export const finishTutor = internalMutation({
+  args: { receipt:v.id("tutorRequests"), outcome:v.union(v.literal("complete"),v.literal("interrupted")),
+          inputTokens:v.optional(v.number()), outputTokens:v.optional(v.number()) },
+  handler: async (ctx,{receipt,...data}) => {
+    const row=await ctx.db.get("tutorRequests",receipt);
+    if (!row || row.outcome) throw new ConvexError(409);
+    await ctx.db.patch("tutorRequests",receipt,data);
+  },
+});
+
 export const context = internalQuery({
   args: { ...ownerArgs, atMs: v.number() },
   handler: async (ctx, args) => {

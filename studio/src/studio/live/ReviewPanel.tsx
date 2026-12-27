@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, RotateCcw, Square, X } from "lucide-react";
 import { readCue } from "../api";
+import { Tutor } from "./Tutor";
 import { clock, type Cue, type Pause } from "./moment";
 import "./moment.css";
 
@@ -19,6 +20,7 @@ export function Moment({
   const [error, setError] = useState(false);
   const [attempt, retry] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const frame = useRef(0);
   const { video, atMs } = pause;
@@ -121,9 +123,14 @@ export function Moment({
           </p>
         </details>
       )}
+      {cue?.tutor && (
+        <div inert={playing}>
+          <Tutor jobId={jobId} cue={cue} onBusy={setBusy} />
+        </div>
+      )}
       <div className="moment-row">
         {cue?.phrase && atMs - cue.startMs > 150 && (
-          <button type="button" onClick={replay}>
+          <button type="button" disabled={busy} onClick={replay}>
             {playing ? (
               <>
                 <Square size={14} /> Stop replay
