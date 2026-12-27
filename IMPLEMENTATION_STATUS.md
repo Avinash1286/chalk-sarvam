@@ -318,3 +318,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Convex stores each owner's original and snapshot with verified hashes. The picker lists the latest 100 documents. Identical content reuses the first entry within that account.
 - Seven parser tests, 14 Convex tests and 39 Studio tests passed in development. The full gate also checks upload, two-page preview, extraction and deletion in Chrome. Independent suites run concurrently and all must pass.
 - Attaching a file makes no paid request. Public visitors have no upload route.
+
+## Stage 16B · Understand notes
+
+- Private workers send only flagged PDF pages to Sarvam Document AI Parse and use Sarvam 105B to group excerpts into concepts. The original document language and the lesson language are separate choices.
+- Each cited excerpt is copied from the page. Citations are validated, but a model's interpretation still needs review, especially for formulas and handwriting. Empty scans remain flagged.
+- Studio requires explicit consent. The claim is renewable and lost worker claims fail closed. Reopening a document uses its stored analysis. Deleting the document removes the analysis and prevents stale workers from publishing.
+- Targeted checks covered 11 vision tests, 11 concept tests and 18 control tests with no provider spending. The Chrome gate exercises the full queue using a synthetic outline.

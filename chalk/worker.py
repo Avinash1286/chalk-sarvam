@@ -21,6 +21,7 @@ from .assets import build
 from .bundle import pack, unpack
 from .control import Control, ControlError, settings
 from .dictation import start_dictation
+from .document_worker import start_documents
 from .encode import GOP
 from .options import Generation
 from .render import render
@@ -247,6 +248,7 @@ def main():
     service = Control(env, "worker")
     name = secrets.token_hex(12)
     stop_dictation = start_dictation(service, env)
+    stop_documents = start_documents(service, env)
     print("Worker ready.", flush=True)
     try:
         while True:
@@ -267,6 +269,7 @@ def main():
     except KeyboardInterrupt:
         return 0
     finally:
+        stop_documents()
         stop_dictation()
         service.close()
 

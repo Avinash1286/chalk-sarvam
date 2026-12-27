@@ -71,12 +71,20 @@ export default defineSchema({
     title: v.string(),
     pages: v.number(),
     digest: v.string(),
+    // Omitted on idle documents, including notes uploaded before analysis was introduced.
+    status: v.optional(v.union(
+      v.literal("queued"), v.literal("running"), v.literal("ready"), v.literal("failed"),
+    )),
+    language: v.optional(v.string()),
+    lease: v.optional(v.string()),
+    expires: v.optional(v.number()),
   })
+    .index("by_status_expiry", ["status", "expires"])
     .index("by_owner", ["owner"])
     .index("by_owner_digest", ["owner", "digest"]),
   documentFiles: defineTable({
     document: v.id("documents"),
-    kind: v.union(v.literal("pdf"), v.literal("parsed")),
+    kind: v.union(v.literal("pdf"), v.literal("parsed"), v.literal("analysis")),
     data: fileRef,
   })
     .index("by_document_kind", ["document", "kind"])

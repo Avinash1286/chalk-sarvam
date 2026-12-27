@@ -59,7 +59,8 @@ function route(name: string, role: Role, target: Target) {
       } catch {
         return reply(400, { error: "invalid_request" });
       }
-      if (name === "claim" || name === "claimDictation") args.lease = crypto.randomUUID();
+      if (name === "claim" || name === "claimDictation" || name === "claimDocument")
+        args.lease = crypto.randomUUID();
       // Request time comes from this action. Cached reads must never extend a session.
       if (name === "session" || name === "dictationStatus") args.now = Date.now();
       try {
@@ -87,6 +88,10 @@ route("upload", "either", { mutation: internal.storage.upload });
 route("putDocument", "gateway", { mutation: internal.documents.putDocument });
 route("document", "either", { query: internal.documents.document });
 route("documents", "gateway", { query: internal.documents.documents });
+route("analyzeDocument", "gateway", { mutation: internal.documents.analyzeDocument });
+route("claimDocument", "worker", { mutation: internal.documents.claimDocument });
+route("heartbeatDocument", "worker", { mutation: internal.documents.heartbeatDocument });
+route("finishDocument", "worker", { mutation: internal.documents.finishDocument });
 route("deleteDocument", "gateway", { mutation: internal.documents.deleteDocument });
 route("dictate", "gateway", { mutation: internal.dictation.dictate });
 route("dictationStatus", "gateway", { query: internal.dictation.dictationStatus });

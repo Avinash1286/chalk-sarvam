@@ -114,6 +114,13 @@ async function setup() {
     await page.getByRole("img", {name:"PDF page 2"}).waitFor();
     await button("Extracted text").click();
     await page.getByText(/A longer string increases/).waitFor();
+    await button("Key concepts").click();
+    assert.equal(await button("Analyze notes").isDisabled(), true);
+    await page.getByLabel("I agree to paid analysis with Sarvam").check();
+    await button("Analyze notes").click();
+    await page.getByRole("heading", {name:"String length",exact:true}).waitFor();
+    await button("Page 2").click();
+    await page.getByRole("img", {name:"PDF page 2"}).waitFor();
     await button("Attach notes").click();
     await button("Preview notes").click();
     await page.getByRole("img", {name:"PDF page 1"}).waitFor();

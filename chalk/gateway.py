@@ -110,7 +110,7 @@ def create_app(env=None, *, control=None):
                 return hashlib.sha256(token.encode()).hexdigest()
         raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
-    install_documents(app, service, auth)
+    install_documents(app, service, env, auth)
     install_dictation(app, service, env, auth)
     install_live(app, service, env, auth)
     gateway_listen(app, service, env, accounts, hosted)

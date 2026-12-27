@@ -156,3 +156,7 @@ During the last English interruption test the first stroke came 1.073 s after fe
 ## Learn from your notes
 
 Use **Attach PDF** in the private composer. Choose an unlocked PDF, switch between the original page and extracted text, and use **Attach notes** to keep it in your draft. Detaching leaves it in your library. **Delete notes** removes the original PDF and text from the private library. Printed scans, diagrams and unusual fonts may require a second reading. Upload only material you can share with this service.
+
+### Read key concepts
+
+Open **Key concepts** and set the source language. Review the flagged page count before authorizing analysis. With paid processing enabled, the private worker sends these pages to [Sarvam Document AI](https://docs.sarvam.ai/doc-ai/parse/overview) and sends extracted excerpts to Sarvam 105B. It groups related ideas and links them to the PDF. Review each against the actual page. Deleting the PDF removes Chalk's stored analysis, but does not override provider retention. A failed or interrupted analysis stays stopped to avoid resubmitting a potentially paid operation.

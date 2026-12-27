@@ -217,6 +217,37 @@ def fixture(request):
     raise AssertionError("Unsupported offline fixture request")
 
 
+def outline(request):
+    body = json.loads(request.content)
+    assert body["response_format"]["json_schema"]["name"] == "notes_outline"
+    assert "pendulum" in body["messages"][1]["content"]
+    concepts = [
+        {
+            "title": "Gravity and motion",
+            "summary": "Gravity pulls the bob back.",
+            "sources": [1],
+            "prerequisites": [],
+        },
+        {
+            "title": "String length",
+            "summary": "A longer string lengthens the period.",
+            "sources": [2],
+            "prerequisites": [1],
+        },
+    ]
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": json.dumps({"concepts": concepts})},
+                }
+            ]
+        },
+    )
+
+
 def main():
     env = worker.settings()
     for setting in ("CHALK_CONVEX_URL", "CHALK_CONVEX_SITE"):
@@ -230,6 +261,11 @@ def main():
         TemporaryDirectory() as tmp,
         chdir(tmp),
         patch.object(worker, "httpx", http),
+        patch.object(
+            worker,
+            "start_documents",
+            partial(worker.start_documents, transport=httpx.MockTransport(outline)),
+        ),
         patch.object(
             worker,
             "start_dictation",

@@ -895,6 +895,7 @@ function Workspace({
       {notesDialog && (
         <NotesDialog
           initial={notesDialog.initial}
+          enabled={!disabled}
           attached={notes}
           onChange={setNotes}
           onClose={() => setNotesDialog(null)}

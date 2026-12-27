@@ -27,6 +27,7 @@ function setup() {
     });
   return {
     db,
+    file,
     upload: async (owner = "alice", title = "Light") => ({
       owner,
       title,
@@ -58,6 +59,101 @@ test("replayed uploads preserve the original bytes through a storage sweep", asy
   const sweep = await db.query(internal.storage.audit);
   assert.equal(sweep.scanned, 2);
   assert.equal(sweep.abandoned, 0);
+});
+
+test("only healthy claims survive, including long analyses, without requeueing lost work", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const { db, put, upload, read } = setup();
+  const { id } = await put(await upload());
+  const request = { id, owner: "alice", language: "hi-IN" };
+  const lease = { id, lease: "live" };
+  await db.mutation(api.analyzeDocument, request);
+  await db.mutation(api.claimDocument, { lease: "live" });
+  for (let i = 0; i < 12; i++) {
+    t.mock.timers.tick(15_000);
+    assert.deepEqual(await db.mutation(api.heartbeatDocument, lease), { active: true });
+    assert.equal(await db.mutation(api.expire), 0);
+  }
+  t.mock.timers.tick(120_000);
+  await assert.rejects(db.mutation(api.heartbeatDocument, lease), /409/);
+  await assert.rejects(db.mutation(api.finishDocument, lease), /409/);
+  assert.equal(await db.mutation(api.expire), 1);
+  assert.equal((await read(id)).status, "failed");
+  assert.deepEqual(await db.mutation(api.analyzeDocument, request), { status: "failed" });
+  assert.equal(await db.mutation(api.claimDocument, { lease: "next" }), null);
+});
+
+test("stale document claim cleanup is bounded", async () => {
+  const { db } = setup();
+  await db.run(async (ctx) => {
+    for (let n = 0; n < 65; n++)
+      await ctx.db.insert("documents", {
+        owner: "alice",
+        title: "notes",
+        pages: 2,
+        digest: String(n),
+        status: "running",
+        expires: 1,
+        language: "en-IN",
+        lease: "worker",
+      });
+  });
+  assert.equal(await db.mutation(api.expire), 64);
+  assert.equal(await db.mutation(api.expire), 1);
+});
+
+test("analysis is exclusive, immutable, verified and erased with the PDF", async () => {
+  const { db, file, put, upload, read, remove, exists } = setup();
+  const source = await upload();
+  const { id } = await put(source);
+  assert.equal((await read(id)).status, "idle");
+  const task = { id, owner: "alice", language: "ne-IN" };
+  await assert.rejects(db.mutation(api.analyzeDocument, { ...task, owner: "bob" }), /404/);
+  assert.deepEqual(await db.mutation(api.analyzeDocument, task), { status: "queued" });
+  assert.deepEqual(await db.mutation(api.analyzeDocument, { ...task, language: "en-IN" }), {
+    status: "queued",
+  });
+  const claimed = await Promise.all(
+    ["first", "second"].map((lease) => db.mutation(api.claimDocument, { lease })),
+  );
+  assert.equal(claimed.filter(Boolean).length, 1);
+  const { owner, language, lease, pdf, parsed } = claimed.find(Boolean);
+  assert.equal(owner, task.owner);
+  assert.equal(language, task.language);
+  assert.equal(pdf.sha256, source.pdf.sha256);
+  assert.equal(parsed.sha256, source.parsed.sha256);
+  assert.deepEqual(await db.mutation(api.analyzeDocument, task), { status: "running" });
+  const analysis = await file("concepts");
+  const done = { id, lease, analysis };
+  await assert.rejects(db.mutation(api.finishDocument, { ...done, lease: "wrong" }), /409/);
+  await assert.rejects(db.mutation(api.finishDocument, { ...done, analysis: source.pdf }), /409/);
+  await assert.rejects(
+    db.mutation(api.finishDocument, { ...done, analysis: { ...analysis, size: 123 } }),
+    /409/,
+  );
+  assert.deepEqual(await db.mutation(api.finishDocument, done), { status: "ready" });
+  assert.equal((await read(id)).analysis.sha256, analysis.sha256);
+  assert.deepEqual(await db.mutation(api.analyzeDocument, task), { status: "ready" });
+  await assert.rejects(db.mutation(api.finishDocument, { id, lease }), /409/);
+  assert.equal(await db.mutation(api.claimDocument, { lease: "third" }), null);
+  await remove(id);
+  assert.equal(await exists(analysis), false);
+});
+
+test("interrupted and deleted analyses cannot resume or publish", async () => {
+  const { db, put, upload, remove } = setup();
+  for (const title of ["failed", "deleted"]) {
+    const { id } = await put(await upload("alice", title));
+    const task = { id, owner: "alice", language: "hi-IN" };
+    await db.mutation(api.analyzeDocument, task);
+    const { lease } = await db.mutation(api.claimDocument, { lease: title });
+    if (title === "deleted") await remove(id);
+    else
+      assert.deepEqual(await db.mutation(api.finishDocument, { id, lease }), { status: "failed" });
+    await assert.rejects(db.mutation(api.heartbeatDocument, { id, lease }), /409/);
+    await assert.rejects(db.mutation(api.finishDocument, { id, lease }), /409/);
+    assert.equal(await db.mutation(api.claimDocument, { lease: "another" }), null);
+  }
 });
 
 test("PDFs bind verified bytes atomically and deletion is owner-only", async () => {
@@ -123,6 +219,17 @@ test("read through both authenticated roles but manage documents from the gatewa
   assert.equal((await post(worker, "documents", { owner: args.owner })).status, 403);
   assert.equal((await post(worker, "deleteDocument", identity)).status, 403);
   assert.equal((await post("unknown", "document", identity)).status, 401);
+  const task = { ...identity, language: "hi-IN" };
+  assert.equal((await post(worker, "analyzeDocument", task)).status, 403);
+  for (const op of ["claimDocument", "heartbeatDocument", "finishDocument"])
+    assert.equal((await post(gateway, op, {})).status, 403);
+  assert.deepEqual(await (await post(gateway, "analyzeDocument", task)).json(), {
+    status: "queued",
+  });
+  const claim = await (await post(worker, "claimDocument", { lease: "forged" })).json();
+  assert.equal(claim.id, id);
+  assert.ok(claim.lease);
+  assert.notEqual(claim.lease, "forged");
   for (const role of [worker, gateway])
     assert.equal((await post(role, "document", identity)).status, 200);
 });

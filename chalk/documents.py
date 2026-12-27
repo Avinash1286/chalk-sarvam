@@ -7,6 +7,8 @@ from urllib.parse import unquote
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
+from .document_vision import SOURCE_LANGUAGES
+from .lesson import Contract
 from .pdf_notes import MAX_PDF, PdfError, parse_pdf
 from .run import _encode
 
@@ -32,7 +34,17 @@ def _save_notes(service, owner, title, data):
     )
 
 
-def install_documents(app, service, auth):
+class AnalysisRequest(Contract):
+    language: str
+
+
+def snapshot(service, row):
+    if row.get("analysis"):
+        return json.loads(b"".join(service.chunks(row["analysis"])))
+    return {"pages": json.loads(b"".join(service.chunks(row["parsed"])))}
+
+
+def install_documents(app, service, env, auth):
     @app.post("/v1/documents", status_code=201)
     async def upload(request: Request, owner: str = Depends(auth)):
         if request.headers.get("content-type", "").split(";")[0].lower() != "application/pdf":
@@ -52,8 +64,27 @@ def install_documents(app, service, auth):
     @app.get("/v1/documents/{document}")
     def notes(document: str, owner: str = Depends(auth)):
         row = service.call("document", owner=owner, id=document)
-        pages = json.loads(b"".join(service.chunks(row["parsed"])))
-        return {"id": document, "title": row["title"], "pages": pages}
+        return {
+            "id": document,
+            "title": row["title"],
+            "status": row["status"],
+            **snapshot(service, row),
+        }
+
+    @app.post("/v1/documents/{document}/analyze", status_code=202)
+    def analyze(document: str, options: AnalysisRequest, owner: str = Depends(auth)):
+        if env.get("CHALK_ENABLE_PAID") != "1":
+            raise HTTPException(403, "Document analysis is disabled.")
+        if options.language != "indic" and options.language not in {
+            f"{code}-IN" for code in SOURCE_LANGUAGES
+        }:
+            raise HTTPException(422, "Select the language of the document.")
+        return service.call("analyzeDocument", owner=owner, id=document, language=options.language)
+
+    @app.get("/v1/documents/{document}/status")
+    def progress(document: str, owner: str = Depends(auth)):
+        row = service.call("document", owner=owner, id=document)
+        return {"status": row["status"]}
 
     @app.get("/v1/documents/{document}/file")
     def original(document: str, owner: str = Depends(auth)):

@@ -11,17 +11,17 @@ import {
 } from "lucide-react";
 import { ApiError, request, uploadNotes } from "./api";
 import { PdfPage } from "./PdfPage";
+import {
+  NoteConcepts,
+  type DocumentText,
+  type AnalysisStatus,
+} from "./NoteConcepts";
 
 export type Notes = {
   id: string;
   title: string;
   pages: number;
   createdAt: number;
-};
-type DocumentText = {
-  id: string;
-  title: string;
-  pages: { number: number; text: string; needsOcr: boolean }[];
 };
 
 const action =
@@ -95,11 +95,13 @@ export function AttachButton({
 
 export function NotesDialog({
   initial,
+  enabled,
   attached,
   onChange,
   onClose,
 }: {
   initial: Notes | null;
+  enabled: boolean;
   attached: Notes | null;
   onChange: (item: Notes | null) => void;
   onClose: () => void;
@@ -110,7 +112,8 @@ export function NotesDialog({
   const [selected, setSelected] = useState(initial);
   const [detail, setDetail] = useState<DocumentText>();
   const [index, setIndex] = useState(0);
-  const [text, setText] = useState(false);
+  const [panel, setPanel] = useState<"pdf" | "text" | "concepts">("pdf");
+  const scroll = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -124,7 +127,7 @@ export function NotesDialog({
     let stale = false;
     setDetail(undefined);
     setItems(undefined);
-    setText(false);
+    setPanel("pdf");
     setIndex(0);
     setConfirm(false);
     setError("");
@@ -142,6 +145,75 @@ export function NotesDialog({
       stale = true;
     };
   }, [selected, retry]);
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [index, panel]);
+
+  const status = detail?.status;
+  useEffect(() => {
+    if (!selected || (status !== "running" && status !== "queued")) return;
+    const base = path(selected);
+    let closed = false,
+      timer = 0;
+    async function check() {
+      if (closed) return;
+      if (document.hidden) {
+        timer = window.setTimeout(check, 2500);
+        return;
+      }
+      try {
+        const update = await request<{ status: AnalysisStatus }>(
+          base + "/status",
+        );
+        if (closed) return;
+        if (update.status === "ready") {
+          const result = await request<DocumentText>(base);
+          if (!closed) setDetail(result);
+        } else if (update.status !== status) {
+          setDetail(
+            (current) => current && { ...current, status: update.status },
+          );
+        } else {
+          timer = window.setTimeout(check, 1800);
+        }
+      } catch {
+        if (!closed)
+          setError(
+            "Couldn’t check analysis. Refresh to check your saved work.",
+          );
+      }
+    }
+    timer = window.setTimeout(check, 1200);
+    return () => {
+      closed = true;
+      window.clearTimeout(timer);
+    };
+  }, [status, selected]);
+
+  async function analyze(item: Notes, language: string) {
+    if (!enabled || busy || error || detail?.status !== "idle") return;
+    setBusy("Requesting analysis…");
+    try {
+      const base = path(item);
+      const result = await request<{ status: AnalysisStatus }>(
+        base + "/analyze",
+        "POST",
+        { language },
+      );
+      if (result.status === "ready")
+        setDetail(await request<DocumentText>(base));
+      else setDetail({ ...detail, status: result.status });
+    } catch (e) {
+      setError(
+        e instanceof ApiError
+          ? e.message
+          : "Analysis request unconfirmed. Refresh to check its status.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function upload(file: File) {
     setBusy("Saving and reading your PDF…");
     setError("");
@@ -295,50 +367,80 @@ export function NotesDialog({
             {page && detail ? (
               <>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2">
+                  {panel !== "concepts" && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Previous page"
+                        disabled={!index}
+                        className={action}
+                        onClick={() => setIndex((i) => i - 1)}
+                      >
+                        <ChevronLeft size={16} />
+                      </button>
+                      <span className="text-sm tabular-nums" aria-live="polite">
+                        Page {page.number} of {detail.pages.length}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Next page"
+                        disabled={index + 1 >= detail.pages.length}
+                        className={action}
+                        onClick={() => setIndex((i) => i + 1)}
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
-                    aria-label="Previous page"
-                    disabled={!index}
-                    className={action}
-                    onClick={() => setIndex((i) => i - 1)}
+                    className={
+                      action + (panel === "concepts" ? "" : " ml-auto")
+                    }
+                    onClick={() => setPanel(panel === "pdf" ? "text" : "pdf")}
                   >
-                    <ChevronLeft size={16} />
+                    {panel === "pdf" ? "Extracted text" : "Original PDF"}
                   </button>
-                  <span className="text-sm tabular-nums" aria-live="polite">
-                    Page {page.number} of {detail.pages.length}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Next page"
-                    disabled={index + 1 >= detail.pages.length}
-                    className={action}
-                    onClick={() => setIndex((i) => i + 1)}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className={action + " ml-auto"}
-                    onClick={() => setText(!text)}
-                  >
-                    {text ? "Original PDF" : "Extracted text"}
-                  </button>
+                  {panel !== "concepts" && (
+                    <button
+                      type="button"
+                      className={primary}
+                      onClick={() => setPanel("concepts")}
+                    >
+                      Key concepts
+                    </button>
+                  )}
                 </div>
                 <div
                   className="min-h-0 overflow-auto bg-muted p-3 text-sm"
                   tabIndex={0}
-                  ref={(el) => {
-                    if (el) el.scrollTop = 0;
-                  }}
+                  ref={scroll}
                 >
-                  <div hidden={text}>
+                  {panel === "concepts" && (
+                    <NoteConcepts
+                      key={selected.id}
+                      detail={detail}
+                      enabled={enabled && !busy && !error && !confirm}
+                      onAnalyze={(language) => void analyze(selected, language)}
+                      onPage={(number) => {
+                        const position = detail.pages.findIndex(
+                          (p) => p.number === number,
+                        );
+                        if (position >= 0) {
+                          setIndex(position);
+                          setPanel("pdf");
+                        }
+                      }}
+                    />
+                  )}
+                  <div hidden={panel !== "pdf"}>
                     <PdfPage
                       key={selected.id}
                       id={selected.id}
                       number={page.number}
                     />
                   </div>
-                  {text && (
+                  {panel === "text" && (
                     <div
                       className="rounded-xl bg-card p-4 leading-relaxed whitespace-pre-wrap break-words"
                       dir="auto"
@@ -365,7 +467,8 @@ export function NotesDialog({
               {confirm ? (
                 <>
                   <p role="alert" className="w-full text-sm">
-                    Permanently delete this PDF and its extracted text?
+                    Permanently delete this PDF, extracted text and concepts?
+                    Provider requests already sent may still be billed.
                   </p>
                   <button
                     type="button"
@@ -389,6 +492,7 @@ export function NotesDialog({
                   <button
                     type="button"
                     className={action + " text-destructive"}
+                    disabled={!!busy}
                     onClick={() => setConfirm(true)}
                   >
                     <Trash2 size={15} />
@@ -397,7 +501,7 @@ export function NotesDialog({
                   <button
                     type="button"
                     className={primary}
-                    disabled={!page}
+                    disabled={!page || !!busy}
                     onClick={() => {
                       onChange(selected);
                       onClose();

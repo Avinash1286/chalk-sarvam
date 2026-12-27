@@ -79,11 +79,14 @@ export const documents = internalQuery({
 export const document = internalQuery({
   args: ownerArgs,
   handler: async (ctx, args) => {
-    const { _id, title } = await owned(ctx, args);
+    const { _id, title, status } = await owned(ctx, args);
     return {
       title,
-      pdf: await download(ctx, await storedFile(ctx, _id, "pdf")),
-      parsed: await download(ctx, await storedFile(ctx, _id, "parsed")),
+      status: status ?? "idle",
+      ...(await sources(ctx, _id)),
+      ...(status === "ready"
+        ? { analysis: await download(ctx, await storedFile(ctx, _id, "analysis")) }
+        : {}),
     };
   },
 });
@@ -102,5 +105,103 @@ export const deleteDocument = internalMutation({
     }
     await ctx.db.delete("documents", _id);
     return { deleted: true };
+  },
+});
+
+async function sources(ctx: QueryCtx, id: Id<"documents">) {
+  return {
+    pdf: await download(ctx, await storedFile(ctx, id, "pdf")),
+    parsed: await download(ctx, await storedFile(ctx, id, "parsed")),
+  };
+}
+
+// A fresh document can authorize exactly one analysis. Losing a response at
+// any point after claim must never submit a second paid OCR or planning call.
+export const analyzeDocument = internalMutation({
+  args: { ...ownerArgs, language: v.string() },
+  handler: async (ctx, args) => {
+    const row = await owned(ctx, args);
+    if (row.status) return { status: row.status };
+    if (!args.language.trim()) throw new ConvexError(400);
+    await ctx.db.patch("documents", row._id, { status: "queued", language: args.language });
+    return { status: "queued" };
+  },
+});
+
+const LEASE_MS = 120_000;
+const leaseArgs = { id: v.string(), lease: v.string() };
+const released = { lease: undefined, expires: undefined };
+
+export const claimDocument = internalMutation({
+  args: { lease: v.string() },
+  handler: async (ctx, { lease }) => {
+    const row = await ctx.db
+      .query("documents")
+      .withIndex("by_status_expiry", (q) => q.eq("status", "queued"))
+      .first();
+    if (!row) return null;
+    if (!row.language) throw new ConvexError(409);
+    await ctx.db.patch("documents", row._id, {
+      status: "running",
+      lease,
+      expires: Date.now() + LEASE_MS,
+    });
+    return {
+      id: row._id,
+      owner: row.owner,
+      language: row.language,
+      lease,
+      ...(await sources(ctx, row._id)),
+    };
+  },
+});
+
+async function active(ctx: QueryCtx, args: { id: string; lease: string }) {
+  const id = ctx.db.normalizeId("documents", args.id);
+  const row = id && (await ctx.db.get("documents", id));
+  if (
+    !row ||
+    row.status !== "running" ||
+    row.lease !== args.lease ||
+    (row.expires ?? 0) <= Date.now()
+  )
+    throw new ConvexError(409);
+  return row._id;
+}
+
+export const heartbeatDocument = internalMutation({
+  args: leaseArgs,
+  handler: async (ctx, args) => {
+    const id = await active(ctx, args);
+    await ctx.db.patch("documents", id, { expires: Date.now() + LEASE_MS });
+    return { active: true };
+  },
+});
+
+export const finishDocument = internalMutation({
+  args: { ...leaseArgs, analysis: v.optional(fileRef) },
+  handler: async (ctx, args) => {
+    const id = await active(ctx, args);
+    if (args.analysis) {
+      await verifyUpload(ctx, args.analysis, false);
+      await ctx.db.insert("documentFiles", { document: id, kind: "analysis", data: args.analysis });
+    }
+    const status = args.analysis ? "ready" : "failed";
+    await ctx.db.patch("documents", id, { status, ...released });
+    return { status };
+  },
+});
+
+export const expire = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const batch = await ctx.db
+      .query("documents")
+      .withIndex("by_status_expiry", (q) => q.eq("status", "running").lte("expires", now))
+      .take(64);
+    for (const row of batch)
+      await ctx.db.patch("documents", row._id, { status: "failed", ...released });
+    return batch.length;
   },
 });
