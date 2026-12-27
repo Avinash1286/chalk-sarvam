@@ -248,6 +248,93 @@ async function checkTranslation(page, lesson, width, video) {
   await player.dispose();
 }
 
+async function checkBoardExample(page, width, video) {
+  const player = await video.elementHandle();
+  const demo = page.locator("[data-board-demo]");
+  const example = page.locator("[data-board-example]");
+  const steps = example.locator("[data-board-step]");
+  const translation = page.locator("[data-translation]");
+  const { time, rate } = await player.evaluate((v) => {
+    const rate = v.playbackRate;
+    v.playbackRate = 1.25;
+    return { time: v.currentTime, rate };
+  });
+  async function checkPaused() {
+    assert.equal(await page.locator("video").count(), 1);
+    assert(
+      await player.evaluate(
+        (v, time) =>
+          v.isConnected &&
+          v.paused &&
+          v.currentTime === time &&
+          v.playbackRate === 1.25,
+        time,
+      ),
+    );
+  }
+
+  await demo.click();
+  await example.locator("canvas.chalk-live-board").waitFor();
+  await checkPaused();
+  assert.equal(await example.getAttribute("lang"), "en");
+  assert.equal(await steps.count(), 3);
+  for (const i of [1, 2, 0, 1]) {
+    await steps.nth(i).click();
+    assert.equal(await steps.nth(i).getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await example.locator('[data-board-step][aria-pressed="true"]').count(),
+      1,
+    );
+  }
+  for (const lang of ["hi", "en"]) {
+    await translation.press("Enter");
+    assert.equal(await example.getAttribute("lang"), lang);
+    assert.equal(await steps.nth(1).getAttribute("aria-pressed"), "true");
+    await checkPaused();
+    if (lang === "hi") await checkLayout(page, "board-example", width);
+  }
+  assert.equal(await translation.getAttribute("aria-pressed"), "false");
+  await demo.click();
+  await example.waitFor({ state: "hidden" });
+  await checkPaused();
+
+  await demo.click();
+  await example.waitFor();
+  await checkPaused();
+  // Capture the first play event before the media clock can advance during assertions.
+  const resume = await player.evaluateHandle((v) => {
+    const state = {};
+    v.addEventListener(
+      "play",
+      () => {
+        state.time = v.currentTime;
+        state.rate = v.playbackRate;
+      },
+      { once: true },
+    );
+    return state;
+  });
+  await page.locator("[data-board-resume]").click();
+  await example.waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    ({ v, resume }) =>
+      v.isConnected && !v.paused && !v.seeking && v.currentTime > resume.time,
+    { v: player, resume },
+  );
+  await player.evaluate((v, rate) => {
+    v.pause();
+    v.playbackRate = rate;
+  }, rate);
+  const resumed = await resume.jsonValue();
+  await resume.dispose();
+  assert.equal(resumed.rate, 1.25);
+  assert(
+    Math.abs(resumed.time - time) < 0.1,
+    "Example changed the playback position",
+  );
+  await player.dispose();
+}
+
 async function checkPractice(page, lesson, width, video) {
   assert.equal(lesson.practice.length, 2);
   const [first, second] = lesson.practice;
@@ -469,6 +556,8 @@ async function checkLesson(page, lesson, width, complete) {
       Math.abs(v.currentTime - v.duration / 2) < 0.2
     );
   });
+  if (lesson.slug === "neurons") await checkBoardExample(page, width, video);
+  else assert.equal(await page.locator("[data-board-demo]").count(), 0);
   if (lesson.captioned) {
     await page.locator("summary").click();
     await page.locator(".transcript button").first().click();

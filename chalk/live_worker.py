@@ -43,7 +43,7 @@ def worker(secret: str, key: str, *, transport=None):
                 async with asyncio.timeout(90):
                     events = answer(app.state.client, key, turn)
                     if turn.request.spoken:
-                        events = speak(events, key, turn.cue["language"])
+                        events = speak(events, key, turn.request.language or turn.cue["language"])
                     async for event in events:
                         yield json.dumps(event, ensure_ascii=False) + "\n"
             except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):

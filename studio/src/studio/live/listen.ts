@@ -22,6 +22,7 @@ export function listen(
   sound: LiveSound,
   jobId: string,
   atMs: number,
+  language: string,
   onTranscript: (text: string, final: boolean) => void,
   onStop: (reason: string) => void,
   onReady: () => void,
@@ -34,6 +35,7 @@ export function listen(
   url.search = new URLSearchParams({
     session: crypto.randomUUID(),
     atMs: String(atMs),
+    language,
   }).toString();
   const ws = new WebSocket(url);
   let closed = false;

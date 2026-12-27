@@ -1,0 +1,64 @@
+.point-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.point-overlay button {
+  position: absolute;
+  pointer-events: auto;
+  cursor: crosshair;
+  border-radius: 8px;
+  border: 1px dashed #436cb458;
+  background: #436cb403;
+}
+.point-overlay button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  border: 2px solid #185ab3;
+  background: #5faaff22;
+  box-shadow: 0 0 0 2px #ffffffa0;
+}
+.point-overlay button[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px #f3be42;
+}
+.point-overlay button:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+.chalk-point {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.chalk-point label {
+  flex: 1;
+  min-width: 0;
+}
+.chalk-point select,
+.chalk-language select {
+  max-width: 100%;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--background);
+  font-size: 0.88rem;
+  margin-top: 0.25rem;
+}
+.chalk-point select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.chalk-language {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.chalk-language select {
+  margin: 0;
+}
+.chalk-tutor .chalk-chip {
+  padding: 0.3rem 0.65rem;
+  min-height: 2.1rem;
+  border-radius: 1rem;
+  font-size: 0.79rem;
+}

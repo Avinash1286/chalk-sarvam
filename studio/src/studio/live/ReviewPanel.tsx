@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Play, RotateCcw, Square, X } from "lucide-react";
 import { readCue } from "../api";
 import { Tutor } from "./Tutor";
-import { clock, type Cue, type Pause } from "./moment";
+import { clock, type Cue, type Pause, type Region } from "./moment";
+import { Point } from "./Point";
 import "./moment.css";
 
 export function Moment({
@@ -21,6 +22,7 @@ export function Moment({
   const [attempt, retry] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [selected, point] = useState<Region>();
   const [blocked, setBlocked] = useState(false);
   const frame = useRef(0);
   const { video, atMs } = pause;
@@ -125,7 +127,16 @@ export function Moment({
       )}
       {cue?.tutor && (
         <div inert={playing}>
-          <Tutor jobId={jobId} cue={cue} onBusy={setBusy} />
+          {!playing && (
+            <Point
+              video={video}
+              regions={cue.regions}
+              selected={selected}
+              onSelect={point}
+              locked={busy}
+            />
+          )}
+          <Tutor jobId={jobId} cue={cue} onBusy={setBusy} selected={selected} />
         </div>
       )}
       <div className="moment-row">

@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .control import ControlError
-from .languages import LANGUAGES
+from .languages import LANGUAGES, Language
 from .live_context import context_at
 from .live_gateway import WORKER, admit, enabled, finish
 from .live_speech import Ear, SpeechError, Voice
@@ -86,7 +86,9 @@ def worker_listen(app, secret, key):
 
 def gateway_listen(app, service, env, accounts, hosted):
     @app.websocket("/v1/jobs/{job}/listen")
-    async def listen(ws: WebSocket, job: str, atMs: int, session: UUID):
+    async def listen(
+        ws: WebSocket, job: str, atMs: int, session: UUID, language: Language | None = None
+    ):
         expected = ("https://" if ws.url.scheme == "wss" else "http://") + ws.url.netloc
         if (
             not enabled(env)
@@ -120,7 +122,9 @@ def gateway_listen(app, service, env, accounts, hosted):
                     max_size=16_384,
                 ) as upstream,
             ):
-                await upstream.send(json.dumps({"language": cue["language"], "terms": terms}))
+                await upstream.send(
+                    json.dumps({"language": language or cue["language"], "terms": terms})
+                )
 
                 async def incoming():
                     received = 0

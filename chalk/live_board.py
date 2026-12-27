@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .brief import SYNAPSE_RELEASE, diagram_guidance, visual_key
-from .languages import LANGUAGES
+from .languages import LANGUAGES, Language
 from .sarvam import ENDPOINT, MODEL, _inline
 
 
@@ -69,6 +69,8 @@ class Exchange(Strict):
 
 
 class Question(Strict):
+    language: Language | None = None
+    region: str | None = Field(default=None, min_length=1, max_length=128)
     spoken: bool = Field(default=False, strict=True)
     atMs: int = Field(ge=0, le=2**53 - 1, strict=True)
     question: str = Field(min_length=1, max_length=600)
@@ -121,7 +123,7 @@ must explain why the drawing matters. Never simply read out a label or a heading
 def request_body(turn: Turn):
     schema = Answer.model_json_schema()
     definitions = schema.pop("$defs")
-    profile = LANGUAGES[turn.cue["language"]]
+    profile = LANGUAGES[turn.request.language or turn.cue["language"]]
     title = turn.cue.get("title", "")
     reference = diagram_guidance(title, spoken=True, language=turn.cue["language"])
     if visual_key(title):
@@ -163,6 +165,22 @@ the diagram should understand the causal link from the speech alone."""
             + "\nMy new request: "
             + focus
         )
+    if region := turn.cue.get("selected"):
+        focus = (
+            "I pointed at this visible part of the lesson: "
+            + json.dumps(region, ensure_ascii=False)
+            + ". Interpret 'this' as that part, and show how it relates to the current scene. "
+            "If its meaning is unclear, ask me to clarify.\n" + focus
+        )
+    if turn.request.language:
+        focus += (
+            f"\nUse only {profile.name} ({profile.script} script) for all headings, speech and labels. "
+            "Answer the learner's actual question. For 'what if X cannot happen', start with "
+            "the changed outcome, then explain the missing trigger, then the consequence. "
+            "Do not describe the unchanged process as if it were still happening."
+        )
+        if turn.request.language == "hi-IN":
+            focus += "\nसरल बोलचाल की हिन्दी में समझाएँ। हर शीर्षक और नाम भी देवनागरी में लिखें।"
     messages.append({"role": "user", "content": focus})
     return dict(
         model=MODEL,

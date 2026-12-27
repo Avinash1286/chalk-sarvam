@@ -15,7 +15,7 @@ from .cognito import Cognito
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .dictation import install_dictation
-from .languages import DEFAULT_LANGUAGE
+from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .live_context import context_at
 from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
@@ -207,7 +207,10 @@ def create_app(env=None, *, control=None):
         at_ms: int = Query(alias="atMs", ge=0, le=2**53 - 1),
         owner: str = Depends(auth),
     ):
-        return {**context_at(service, owner, job, at_ms), "tutor": enabled(env)}
+        cue = {**context_at(service, owner, job, at_ms), "tutor": enabled(env)}
+        if cue["tutor"]:
+            cue["tutorLanguages"] = {code: p.native_name for code, p in LANGUAGES.items()}
+        return cue
 
     @app.delete("/v1/jobs/{job}")
     def cancel(job: str, owner: str = Depends(auth)):

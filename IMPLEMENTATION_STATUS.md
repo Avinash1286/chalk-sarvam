@@ -282,3 +282,10 @@ The private translation run recorded 124 successful HTTP 200 responses for 6,581
 - [x] Connect opt-in Saaras v4 streaming, partial and final transcripts, echo filtering, cancellation and Bulbul v4 Flash through private WebSockets. Play one completed phrase at a time, clock the canvas from audio, and retain the text if speech is unavailable.
 - [x] Test audio packetization and interruption, microphone release, malformed commands, speech failure, and same-origin Studio authorization. No network calls in the automated release suite.
 - [x] In Chrome 159, feed two synthetic questions through the fake audio device with a saved 26 s neuron cue and real Sarvam APIs. The first board appeared 2.353 s after the first question was submitted. The second question interrupted the first answer and received three spoken steps about the same blocked calcium scenario. Playback continued at 1.25× from 26 s. An earlier run lost the assumption, so follow-ups now include the prior question and displayed explanation. Speaker-to-microphone echo in a physical room remains untested.
+
+## Stage 12D · Point, follow up and change language
+
+- [x] Select a visible lesson region by keyboard or pointer. Resolve it on the server before admission, and reject forged or hidden targets.
+- [x] Switch across six Studio languages without changing the original video's language. Add step-specific follow-ups and in-memory replay without provider calls.
+- [x] Chrome 159 with a saved neuron lesson and a representative calcium region returned three spoken Hindi steps. A fresh Hindi test took 2.120 s to display the canvas and 11.758 s to finish. Another question timed out in the test client after 25 s, so its provider outcome is unknown. No automatic retry. No physical microphone was used.
+- [x] Add a prepared English and Hindi neuron walkthrough to the static gallery. Local Chrome checks cover seven lessons, the example at 1440, 375 and 320 pixels, bilingual switching, exact resume and zero backend or microphone requests. Public generation stays disabled. Independent native-language review remains open.

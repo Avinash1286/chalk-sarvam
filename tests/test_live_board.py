@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from chalk.live_board import Steps
+from chalk.live_board import Steps, Turn, request_body
 from chalk.live_gateway import install_live
 from chalk.live_worker import worker
 
@@ -114,3 +114,40 @@ async def test_proxy_and_stream(ending):
         assert service.calls[-1][1]["outcome"] == (
             "complete" if ending == "stop" else "interrupted"
         )
+
+
+def test_question_points_only_at_trusted_parts_and_retains_the_original_language():
+    cue = {"title": "A cell", "language": "bn-IN", "selected": {"id": "k", "label": "Calcium"}}
+    turn = Turn(
+        cue=cue,
+        request={
+            "language": "hi-IN",
+            "atMs": 500,
+            "region": "k",
+            "previous": [{"question": "What if entry is blocked?", "answer": "The channel…"}],
+            "question": "Can you simplify this?",
+        },
+    )
+    wire = request_body(turn)
+    last = wire["messages"][-1]["content"]
+    assert "Calcium" in last and "What if entry is blocked?" in last
+    assert "Hindi" in last and "Devanagari" in last
+    assert turn.cue["language"] == "bn-IN"
+
+
+@pytest.mark.anyio
+async def test_unseen_or_unknown_region_cannot_spend():
+    app = FastAPI()
+    service = Control()
+    install_live(app, service, ENV, lambda: "me")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://studio"
+    ) as client:
+        res = await client.post(
+            ENDPOINT, json={**BODY, "region": "not-yet-revealed"}, headers=HEADERS
+        )
+        assert res.status_code == 409
+        assert [op for op, _ in service.calls] == ["context"]
+        assert (
+            await client.post(ENDPOINT, json={**BODY, "language": "xx"}, headers=HEADERS)
+        ).status_code == 422

@@ -55,6 +55,11 @@ def install_live(app, service, env, auth, *, transport=None):
         if not enabled(env):
             raise HTTPException(403, "Live tutoring is disabled.")
         cue = await run_in_threadpool(context_at, service, owner, job, question.atMs)
+        if question.region:
+            part = next((r for r in cue.get("regions", []) if r["id"] == question.region), None)
+            if not part:
+                raise HTTPException(409, "That part is unavailable at this time.")
+            cue = {**cue, "selected": part}
         turn = Turn(cue=cue, request=question)
         receipt = await admit(service, owner, job, key)
         headers = {"Authorization": "Bearer " + env["CHALK_LIVE_SECRET"]}

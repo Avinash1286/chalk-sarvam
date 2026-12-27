@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Square, PenLine, Mic, MicOff, Volume2 } from "lucide-react";
 import { LiveSound } from "./sound";
 import { echo, listen } from "./listen";
-import type { Cue } from "./moment";
+import type { Cue, Region } from "./moment";
 import { Board } from "./Board";
 import type { LiveStep } from "./types";
 import { illustrate, stream, type Exchange } from "./turn";
@@ -12,10 +12,12 @@ export function Tutor({
   jobId,
   cue,
   onBusy,
+  selected,
 }: {
   jobId: string;
   cue: Cue;
   onBusy: (active: boolean) => void;
+  selected?: Region;
 }) {
   const current = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
@@ -29,6 +31,9 @@ export function Tutor({
   const section = useRef<HTMLElement>(null);
   const [sound] = useState(() => new LiveSound());
   const [spoken, setSpoken] = useState(false);
+  const phrases = useRef<(string | undefined)[]>([]);
+  const [language, setLanguage] = useState(cue.language);
+  const [answerLanguage, answeredIn] = useState(cue.language);
   const [mic, setMic] = useState<"off" | "connecting" | "listening">("off");
   const closeMic = useRef<(() => void) | null>(null);
   const recent = useRef({ text: "", until: 0 });
@@ -61,6 +66,7 @@ export function Tutor({
         sound,
         jobId,
         cue.atMs,
+        language,
         (text, final) => {
           if (
             performance.now() < recent.current.until &&
@@ -112,17 +118,54 @@ export function Tutor({
     };
   }, []);
 
+  async function present(
+    step: LiveStep,
+    pcm: string | undefined,
+    withSound: boolean,
+    signal: AbortSignal,
+  ) {
+    setProgress(0);
+    if (withSound && pcm) {
+      recent.current = { text: step.say, until: Infinity };
+      try {
+        await sound.play(pcm, setProgress);
+        return;
+      } catch {
+        if (signal.aborted) return;
+      } finally {
+        if (!signal.aborted) recent.current.until = performance.now() + 1000;
+      }
+    }
+    if (withSound) notify("Audio unavailable. Following the text.");
+    await illustrate(step, signal, setProgress);
+  }
+  async function replayStep() {
+    if (current.current || !steps[index]) return;
+    const turn = new AbortController();
+    current.current = turn;
+    setBusy(true);
+    try {
+      const pcm = phrases.current[index];
+      if (spoken && pcm) await sound.unlock().catch(() => {});
+      if (!turn.signal.aborted)
+        await present(steps[index], pcm, spoken && !!pcm, turn.signal);
+    } finally {
+      if (current.current === turn) cancel();
+    }
+  }
   async function ask(input: string, withSound = spoken) {
     const text = input.trim();
     if (!text || current.current) return;
     const turn = new AbortController();
     const { signal } = turn;
     current.current = turn;
+    answeredIn(language);
     setQuestion(text);
     setDraft("");
     setBusy(true);
     notify("");
     setSteps([]);
+    phrases.current = [];
     select(0);
     setProgress(0);
     setMessage("Preparing the board…");
@@ -151,6 +194,8 @@ export function Tutor({
           previous: history,
           atMs: cue.atMs,
           spoken: withSound,
+          language,
+          region: selected?.id,
         },
         signal,
       )) {
@@ -163,6 +208,7 @@ export function Tutor({
             answer: received.map((s) => s.say).join(" ") + " [interrupted]",
           };
           setSteps([...received]);
+          phrases.current.push(event.pcm);
           select(active);
           setProgress(0);
           setMessage("");
@@ -170,22 +216,7 @@ export function Tutor({
             requestAnimationFrame(() =>
               section.current?.scrollIntoView({ block: "nearest" }),
             );
-          if (withSound && event.pcm) {
-            recent.current = { text: event.step.say, until: Infinity };
-            try {
-              await sound.play(event.pcm, setProgress);
-            } catch {
-              notify("Audio unavailable. Following the text.");
-              if (!signal.aborted)
-                await illustrate(event.step, signal, setProgress);
-            } finally {
-              if (!signal.aborted)
-                recent.current.until = performance.now() + 1000;
-            }
-          } else {
-            if (withSound) notify("Audio unavailable. Following the text.");
-            await illustrate(event.step, signal, setProgress);
-          }
+          await present(event.step, event.pcm, withSound, signal);
         }
         if (event.type === "done") {
           interrupted.current = null;
@@ -240,7 +271,7 @@ export function Tutor({
             steps={steps}
             index={index}
             progress={progress}
-            lang={cue.language}
+            lang={answerLanguage}
           />
           <div className="chalk-steps" role="group" aria-label="Drawing steps">
             {steps.map((s, i) => (
@@ -258,12 +289,91 @@ export function Tutor({
               </button>
             ))}
           </div>
-          <p className="chalk-answer" lang={cue.language} aria-live="polite">
+          <p className="chalk-answer" lang={answerLanguage} aria-live="polite">
             {step.say}
           </p>
+          <div className="moment-row">
+            <button
+              type="button"
+              className="chalk-chip"
+              disabled={busy}
+              onClick={() => void replayStep()}
+            >
+              Replay this step
+            </button>
+            <button
+              type="button"
+              className="chalk-chip"
+              disabled={busy || mic !== "off"}
+              onClick={() =>
+                setDraft(
+                  "Could you explain this step in more detail? “" +
+                    step.say +
+                    "”",
+                )
+              }
+            >
+              Ask about step {index + 1}
+            </button>
+          </div>
         </>
       )}
       {message && <p role="status">{message}</p>}
+      {cue.tutorLanguages && (
+        <label className="chalk-language">
+          Ask and answer in
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            disabled={busy || mic !== "off"}
+          >
+            {Object.entries(cue.tutorLanguages).map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!busy && mic === "off" && (
+        <div className="moment-row">
+          {selected && (
+            <button
+              type="button"
+              className="chalk-chip"
+              onClick={() => setDraft("What does this part do?")}
+            >
+              Explain this part
+            </button>
+          )}
+          {step && (
+            <button
+              type="button"
+              className="chalk-chip"
+              onClick={() =>
+                setDraft(
+                  language === answerLanguage
+                    ? "Can you explain that more simply?"
+                    : "Explain the previous answer in the new language.",
+                )
+              }
+            >
+              {language === answerLanguage
+                ? "Simplify it"
+                : "Explain in " + cue.tutorLanguages?.[language]}
+            </button>
+          )}
+          {step && (
+            <button
+              type="button"
+              className="chalk-chip"
+              onClick={() => setDraft("Can you show me an example?")}
+            >
+              Show an example
+            </button>
+          )}
+        </div>
+      )}
       <div className="moment-row">
         <button
           type="button"

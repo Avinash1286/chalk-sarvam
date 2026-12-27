@@ -530,7 +530,21 @@ async function gallery(items) {
   const reviewUrl = "**/context?atMs=*";
   const tutorUrl = "**/tutor";
   await page.route(reviewUrl, (route) =>
-    route.fulfill({ json: { ...cue, tutor: true } }),
+    route.fulfill({
+      json: {
+        ...cue,
+        tutor: true,
+        tutorLanguages: { "hi-IN": "हिन्दी", "en-IN": "English" },
+        regions: [
+          {
+            id: "s01:g001",
+            kind: "graphic",
+            label: "Blue arrow",
+            box: [0.1, 0.2, 0.8, 0.4],
+          },
+        ],
+      },
+    }),
   );
   const requests = [];
   await page.route(tutorUrl, (route) => {
@@ -559,11 +573,24 @@ async function gallery(items) {
   });
   await button("Pause & review").click();
   const ask = page.getByLabel("Ask about this moment");
+  await button("Point to Blue arrow").click();
+  await page.getByLabel("Ask and answer in").selectOption("hi-IN");
+  await button("Explain this part").click();
+  assert.equal(await ask.inputValue(), "What does this part do?");
   await ask.fill("Which way?");
   await button("Ask Chalk").click();
   await page.locator(".chalk-live-board").waitFor();
   await button("Stop answer").waitFor({ state: "hidden", timeout: 20000 });
   await button(/1 · Motion/).click();
+  assert.equal(requests[0].language, "hi-IN");
+  assert.equal(requests[0].region, "s01:g001");
+  await button("Replay this step").click();
+  await button("Stop answer").click();
+  assert.equal(requests.length, 1);
+  await button("Ask about step 1").click();
+  assert.match(await ask.inputValue(), /Left to right/);
+  await page.getByLabel("Ask and answer in").selectOption("en-IN");
+  await page.locator(".chalk-point button").click();
   assert.equal(
     await page.locator(".chalk-steps [aria-pressed=true]").count(),
     1,
@@ -573,6 +600,8 @@ async function gallery(items) {
   await page.locator(".chalk-live-board").waitFor();
   await button("Stop answer").click();
   assert.equal(requests.length, 2);
+  assert.equal(requests[1].language, "en-IN");
+  assert.equal(requests[1].region, undefined);
   assert.equal(requests[1].previous[0].question, "Which way?");
   await page.unroute(reviewUrl);
   await page.unroute(tutorUrl);

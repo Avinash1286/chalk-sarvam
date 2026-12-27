@@ -39,6 +39,7 @@ import {
   type PromptLanguage,
 } from "./promptLanguages";
 import { lengthLabel, useReplay } from "./player";
+import { Example } from "./Example";
 import "./gallery.css";
 import "./practice.css";
 
@@ -229,6 +230,9 @@ function LessonView({
               />
             </video>
           </div>
+          {lesson.slug === "neurons" && !failed && !practicing && (
+            <Example video={video} stop={stop} hi={translated} />
+          )}
           {translated && (
             <p role="status" className="study-language">
               <Languages />

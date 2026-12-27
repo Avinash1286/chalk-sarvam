@@ -6,6 +6,7 @@ export type Region = {
 };
 export type Cue = {
   tutor: boolean;
+  tutorLanguages?: Record<string, string>;
   atMs: number;
   title: string;
   language: string;

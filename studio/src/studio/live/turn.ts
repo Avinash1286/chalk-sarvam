@@ -1,6 +1,8 @@
 import type { LiveStep } from "./types";
 export type Exchange = { question: string; answer: string };
 export type Ask = {
+  language: string;
+  region?: string;
   question: string;
   previous: Exchange[];
   atMs: number;
