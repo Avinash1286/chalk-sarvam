@@ -1,3 +1,4 @@
+import type { Study } from "./study";
 import type { Notes } from "./Notes";
 import type { Cue } from "./live/moment";
 
@@ -19,7 +20,10 @@ export type Preferences = {
   quality: "high" | "medium";
   pace: "slow" | "normal" | "brisk";
 };
-export type Create = Omit<Preferences, "revision"> & { topic: string };
+export type Create = Omit<Preferences, "revision"> & {
+  topic: string;
+  study?: Study;
+};
 export type Config = {
   generation_enabled: boolean;
   languages: {
@@ -100,6 +104,7 @@ export function asVideo(row: JobRecord) {
     attempt: row.attempt,
     language: row.details?.language ?? "en-IN",
     voice: row.details?.voice,
+    study: row.details?.study,
     revision: row.updatedAt,
     created_at: new Date(row.createdAt).toISOString(),
     preview_url: published ? mediaPath(row.id, true) : null,

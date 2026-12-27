@@ -56,7 +56,21 @@ import {
   submit,
   type Create,
 } from "./api";
-import { Attachment, AttachButton, NotesDialog, type Notes } from "./Notes";
+import {
+  Attachment,
+  AttachButton,
+  NotesDialog,
+  useAnalysisProgress,
+  type Notes,
+} from "./Notes";
+import { StudyOptions } from "./StudyOptions";
+import {
+  attachNotes,
+  defaultQuestion,
+  prepareStudy,
+  restoreNotes,
+  type StudyNotes,
+} from "./study";
 import "./wbev.css";
 
 type Session = Awaited<ReturnType<typeof bootstrap>>;
@@ -224,7 +238,7 @@ function Workspace({
     );
   const [draft, setDraft] = useState<Preferences>(() => {
     if (!pending || pending.resume) return settings;
-    const { topic: _topic, ...saved } = pending.body;
+    const { topic: _topic, study: _study, ...saved } = pending.body;
     return {
       revision: settings.revision,
       ...saved,
@@ -232,9 +246,12 @@ function Workspace({
     };
   });
   const [topic, setTopic] = useState(pending?.body.topic || "");
-  const [notes, setNotes] = useState<Notes | null>(null);
+  const [notes, setNotes] = useState<StudyNotes | null>(() =>
+    restoreNotes(pending?.body.study),
+  );
   const [notesDialog, setNotesDialog] = useState<{
     initial: Notes | null;
+    review?: boolean;
   } | null>(null);
   const request = { ...draft, topic };
   const [view, setView] = useState<StudioView>("chat"),
@@ -244,6 +261,23 @@ function Workspace({
   const [busy, setBusy] = useState(false),
     [submissionError, setError] = useState(""),
     [bootError, setBootError] = useState("");
+  useAnalysisProgress(
+    notesDialog ? null : notes,
+    (status, detail) => {
+      setNotes(
+        (current) =>
+          current &&
+          (detail
+            ? attachNotes(detail, current, current)
+            : { ...current, status }),
+      );
+    },
+    setError,
+  );
+  function changeNotes(item: StudyNotes | null) {
+    setError("");
+    setNotes(item);
+  }
   const [jobs, setJobs] = useState<VideoJob[]>([]),
     [selectedId, setSelected] = useState<string | null>(
       pending?.resume || null,
@@ -458,7 +492,9 @@ function Workspace({
     }
   }
   const lengths = config.durations;
-  const normalized = topic.trim().normalize("NFC");
+  const { study, issue: studyIssue } = notes ? prepareStudy(notes) : {};
+  const normalized =
+    topic.trim().normalize("NFC") || (notes ? defaultQuestion : "");
   const size = [...normalized].length;
   const invalid =
     size < 8 ||
@@ -497,6 +533,7 @@ function Workspace({
       body: {
         ...prefs,
         topic: normalized,
+        ...(!resumeId && study ? { study } : {}),
       },
     };
     const intent = preparePlayback(p.key);
@@ -523,7 +560,10 @@ function Workspace({
       if (deleted.current.has(job.id)) return;
       setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
       setListRetry((v) => v + 1);
-      if (!p.resume) setTopic("");
+      if (!p.resume) {
+        setTopic("");
+        setNotes(null);
+      }
       if (ticket === navigation.current) {
         setSelected(job.id);
         setPlayback(intent);
@@ -548,7 +588,7 @@ function Workspace({
   const canSend =
     !busy &&
     !microphone.active &&
-    Boolean(pending || (!notes && !disabled && !issue));
+    Boolean(pending || ((!notes || study) && !disabled && !issue));
   const composer = (
     <form
       onSubmit={generate}
@@ -561,11 +601,15 @@ function Workspace({
             item={notes}
             disabled={fieldsLocked}
             onOpen={() => setNotesDialog({ initial: notes })}
-            onChange={setNotes}
+            onChange={changeNotes}
           />
-          <p className="px-3 text-xs text-muted-foreground">
-            Preview only. Detach these notes to generate from a prompt.
-          </p>
+          <StudyOptions
+            item={notes}
+            locked={fieldsLocked}
+            issue={studyIssue}
+            onChange={changeNotes}
+            onReview={() => setNotesDialog({ initial: notes, review: true })}
+          />
         </>
       )}
       <label className="sr-only" htmlFor="az-topic">
@@ -589,9 +633,11 @@ function Workspace({
           }
         }}
         placeholder={
-          selected
-            ? "Start a new explanation…"
-            : "Ask Chalk AI to explain anything…"
+          notes
+            ? "Add a question or leave blank for the main ideas…"
+            : selected
+              ? "Start a new explanation…"
+              : "Ask Chalk AI to explain anything…"
         }
         aria-describedby="composer-hint az-form-error"
         rows={2}
@@ -895,9 +941,10 @@ function Workspace({
       {notesDialog && (
         <NotesDialog
           initial={notesDialog.initial}
+          review={notesDialog.review}
           enabled={!disabled}
           attached={notes}
-          onChange={setNotes}
+          onChange={changeNotes}
           onClose={() => setNotesDialog(null)}
         />
       )}

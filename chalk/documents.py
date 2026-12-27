@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from .document_vision import SOURCE_LANGUAGES
-from .lesson import Contract
+from .lesson import Contract, StudyMaterial
 from .pdf_notes import MAX_PDF, PdfError, parse_pdf
 from .run import _encode
 
@@ -42,6 +42,41 @@ def snapshot(service, row):
     if row.get("analysis"):
         return json.loads(b"".join(service.chunks(row["analysis"])))
     return {"pages": json.loads(b"".join(service.chunks(row["parsed"])))}
+
+
+def material(service, owner, brief):
+    """Resolve only owner-bound references. Page filters apply to every cited excerpt."""
+    selection = brief.study
+    row = service.call("document", owner=owner, id=selection.document)
+    if row["status"] != "ready":
+        raise HTTPException(409, "Finish analyzing these notes first.")
+    source = snapshot(service, row)
+    first, last = selection.first or 1, selection.last or len(source["pages"])
+    if not first <= last <= len(source["pages"]):
+        raise HTTPException(422, "Use pages from this PDF in reading order.")
+    requested = set(selection.concepts)
+    chosen = []
+    for concept in source["concepts"]:
+        if requested and concept["id"] not in requested:
+            continue
+        evidence = [e for e in concept["evidence"] if first <= e["page"] <= last]
+        if not evidence:
+            continue
+        # A multi-page summary may mention material outside a narrow selection.
+        summary = (
+            concept["summary"]
+            if len(evidence) == len(concept["evidence"])
+            else evidence[0]["quote"]
+        )
+        chosen.append(
+            dict(id=concept["id"], title=concept["title"], summary=summary, evidence=evidence[:3])
+        )
+    if not chosen or (requested and len(chosen) != len(selection.concepts)):
+        raise HTTPException(422, "Choose concepts supported by the selected pages.")
+    if not requested and len(chosen) > 28:
+        # Represent the entire reading range even for a very large PDF.
+        chosen = [chosen[round(i * (len(chosen) - 1) / 27)] for i in range(28)]
+    return StudyMaterial(mode=selection.mode, concepts=chosen)
 
 
 def install_documents(app, service, env, auth):

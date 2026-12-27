@@ -17,6 +17,8 @@ from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
 
 type Duration = Literal[30, 60, 90, 120, 180, 240, 300]
 type Pace = Literal["slow", "normal", "brisk"]
+type StudyMode = Literal["overview", "teach", "revision", "deep"]
+ConceptId = Annotated[str, StringConstraints(pattern=r"^c[1-9][0-9]*$")]
 type Role = Literal[
     "hook",
     "analogy",
@@ -37,12 +39,37 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
 
+class Evidence(Contract):
+    page: int = Field(ge=1)
+    quote: str = Field(min_length=1, max_length=320)
+
+
+class StudyConcept(Contract):
+    id: ConceptId
+    title: str = Field(min_length=1, max_length=160)
+    summary: str = Field(min_length=1, max_length=520)
+    evidence: list[Evidence] = Field(min_length=1, max_length=3)
+
+
+class StudyMaterial(Contract):
+    mode: StudyMode
+    concepts: list[StudyConcept] = Field(min_length=1, max_length=28)
+
+    @model_validator(mode="after")
+    def unique_concepts(self) -> Self:
+        if len({c.id for c in self.concepts}) != len(self.concepts):
+            raise ValueError("Duplicate study concept ID")
+        return self
+
+
 class LessonRequest(Contract):
     topic: str = Field(min_length=8, max_length=2000)
     seconds: Duration = 180
     pace: Pace = "normal"
     # Preserve the exact request bytes of previously saved English runs.
     language: Language = Field(default=DEFAULT_LANGUAGE, exclude_if=lambda v: v == DEFAULT_LANGUAGE)
+
+    notes: StudyMaterial | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("topic", mode="before")
     @classmethod
@@ -91,6 +118,9 @@ class Scene(Contract):
     story_role: Role
     target_words: int = Field(ge=10, le=600)
     claims_risk: Literal["low", "high"]
+    source_ids: list[ConceptId] = Field(
+        default_factory=list, min_length=1, max_length=28, exclude_if=lambda v: not v
+    )
 
 
 class LessonPlan(Contract):

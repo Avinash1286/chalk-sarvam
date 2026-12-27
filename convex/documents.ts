@@ -7,7 +7,7 @@ import { download, verifyUpload } from "./storage";
 
 const ownerArgs = { owner: v.string(), id: v.string() };
 
-async function owned(ctx: QueryCtx, { owner, id }: { owner: string; id: string }) {
+export async function ownedDocument(ctx: QueryCtx, { owner, id }: { owner: string; id: string }) {
   const key = ctx.db.normalizeId("documents", id);
   const row = key && (await ctx.db.get("documents", key));
   if (!row || row.owner !== owner) throw new ConvexError(404);
@@ -79,7 +79,7 @@ export const documents = internalQuery({
 export const document = internalQuery({
   args: ownerArgs,
   handler: async (ctx, args) => {
-    const { _id, title, status } = await owned(ctx, args);
+    const { _id, title, status } = await ownedDocument(ctx, args);
     return {
       title,
       status: status ?? "idle",
@@ -94,7 +94,7 @@ export const document = internalQuery({
 export const deleteDocument = internalMutation({
   args: ownerArgs,
   handler: async (ctx, args) => {
-    const { _id } = await owned(ctx, args);
+    const { _id } = await ownedDocument(ctx, args);
     const files = await ctx.db
       .query("documentFiles")
       .withIndex("by_document_kind", (q) => q.eq("document", _id))
@@ -120,7 +120,7 @@ async function sources(ctx: QueryCtx, id: Id<"documents">) {
 export const analyzeDocument = internalMutation({
   args: { ...ownerArgs, language: v.string() },
   handler: async (ctx, args) => {
-    const row = await owned(ctx, args);
+    const row = await ownedDocument(ctx, args);
     if (row.status) return { status: row.status };
     if (!args.language.trim()) throw new ConvexError(400);
     await ctx.db.patch("documents", row._id, { status: "queued", language: args.language });

@@ -325,3 +325,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Each cited excerpt is copied from the page. Citations are validated, but a model's interpretation still needs review, especially for formulas and handwriting. Empty scans remain flagged.
 - Studio requires explicit consent. The claim is renewable and lost worker claims fail closed. Reopening a document uses its stored analysis. Deleting the document removes the analysis and prevents stale workers from publishing.
 - Targeted checks covered 11 vision tests, 11 concept tests and 18 control tests with no provider spending. The Chrome gate exercises the full queue using a synthetic outline.
+
+## Stage 16C · Ground scenes in notes
+
+- Choose mode, page range and concepts or let Chalk choose the overview. FastAPI resolves the owner's excerpts. Source IDs constrain the plan, dialogue and board direction. Ordinary topic requests retain their original format.
+- A live mixed PDF on a pendulum used local text on page one and Document AI on page two. Analysis took 7.828 s including 7.234 s to get through OCR. Both concept links resolved to their intended pages.
+- An initial non-streaming planning call timed out at 180.112 s. Its outcome remains unknown. For a separate, focused question, the updated planner used SSE and bounded the concept array by available IDs. Planning completed in 1.683 s. One script correction, two drawings. Local first encoded segment 13.703 s, final MP4 20.687 s from generation with saved analysis. These are worker times, not browser or cloud numbers. This comparison does not isolate the effect of streaming.
+- The offline Chrome run now generates its English lesson using an analyzed PDF and checks both scene references. Its Hindi companion uses the regular voice workflow.

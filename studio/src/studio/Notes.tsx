@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { attachNotes, type StudyNotes } from "./study";
+import { useEffectEvent, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -55,7 +56,7 @@ export function Attachment({
         <FileText className="size-5 shrink-0" />
         <span className="truncate text-sm font-medium">{item.title}</span>
         <span className="shrink-0 text-xs text-muted-foreground">
-          {count(item)}
+          {item.pages > 0 && count(item)}
         </span>
       </button>
       <button
@@ -93,7 +94,54 @@ export function AttachButton({
   );
 }
 
+export function useAnalysisProgress(
+  item: { id: string; status: AnalysisStatus } | undefined | null,
+  updateStatus: (status: AnalysisStatus, detail?: DocumentText) => void,
+  onFailure: (message: string) => void,
+) {
+  const id = item?.id,
+    status = item?.status;
+  const changed = useEffectEvent(updateStatus);
+  const report = useEffectEvent(onFailure);
+  useEffect(() => {
+    if (!id || (status !== "running" && status !== "queued")) return;
+    const base = "documents/" + encodeURIComponent(id);
+    let closed = false,
+      timer = 0;
+    async function check() {
+      if (closed) return;
+      if (document.hidden) {
+        timer = window.setTimeout(check, 2500);
+        return;
+      }
+      try {
+        const update = await request<{ status: AnalysisStatus }>(
+          base + "/status",
+        );
+        if (closed) return;
+        if (update.status === "ready") {
+          const result = await request<DocumentText>(base);
+          if (!closed) changed(result.status, result);
+        } else if (update.status !== status) {
+          changed(update.status);
+        } else {
+          timer = window.setTimeout(check, 1800);
+        }
+      } catch {
+        if (!closed)
+          report("Couldn’t check analysis. Refresh to check your saved work.");
+      }
+    }
+    timer = window.setTimeout(check, 1200);
+    return () => {
+      closed = true;
+      window.clearTimeout(timer);
+    };
+  }, [status, id]);
+}
+
 export function NotesDialog({
+  review,
   initial,
   enabled,
   attached,
@@ -102,8 +150,9 @@ export function NotesDialog({
 }: {
   initial: Notes | null;
   enabled: boolean;
-  attached: Notes | null;
-  onChange: (item: Notes | null) => void;
+  review?: boolean;
+  attached: StudyNotes | null;
+  onChange: (item: StudyNotes | null) => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -127,7 +176,7 @@ export function NotesDialog({
     let stale = false;
     setDetail(undefined);
     setItems(undefined);
-    setPanel("pdf");
+    setPanel(review && selected === initial ? "concepts" : "pdf");
     setIndex(0);
     setConfirm(false);
     setError("");
@@ -144,51 +193,29 @@ export function NotesDialog({
     return () => {
       stale = true;
     };
-  }, [selected, retry]);
+  }, [selected, retry, review, initial]);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [index, panel]);
 
-  const status = detail?.status;
+  useAnalysisProgress(
+    detail,
+    (status, updated) =>
+      setDetail((current) => updated ?? (current && { ...current, status })),
+    setError,
+  );
+
   useEffect(() => {
-    if (!selected || (status !== "running" && status !== "queued")) return;
-    const base = path(selected);
-    let closed = false,
-      timer = 0;
-    async function check() {
-      if (closed) return;
-      if (document.hidden) {
-        timer = window.setTimeout(check, 2500);
-        return;
-      }
-      try {
-        const update = await request<{ status: AnalysisStatus }>(
-          base + "/status",
-        );
-        if (closed) return;
-        if (update.status === "ready") {
-          const result = await request<DocumentText>(base);
-          if (!closed) setDetail(result);
-        } else if (update.status !== status) {
-          setDetail(
-            (current) => current && { ...current, status: update.status },
-          );
-        } else {
-          timer = window.setTimeout(check, 1800);
-        }
-      } catch {
-        if (!closed)
-          setError(
-            "Couldn’t check analysis. Refresh to check your saved work.",
-          );
-      }
+    if (
+      detail &&
+      selected &&
+      detail.id === selected.id &&
+      attached?.id === selected.id &&
+      (attached.status !== detail.status || !attached.pages)
+    ) {
+      onChange(attachNotes(detail, selected, attached));
     }
-    timer = window.setTimeout(check, 1200);
-    return () => {
-      closed = true;
-      window.clearTimeout(timer);
-    };
-  }, [status, selected]);
+  }, [attached, selected, detail, onChange]);
 
   async function analyze(item: Notes, language: string) {
     if (!enabled || busy || error || detail?.status !== "idle") return;
@@ -503,7 +530,8 @@ export function NotesDialog({
                     className={primary}
                     disabled={!page || !!busy}
                     onClick={() => {
-                      onChange(selected);
+                      if (detail)
+                        onChange(attachNotes(detail, selected, attached));
                       onClose();
                     }}
                   >

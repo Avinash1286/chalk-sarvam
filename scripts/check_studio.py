@@ -134,8 +134,8 @@ def main():
 
             (Path(temp) / "notes.pdf").write_bytes(
                 digital_pdf(
-                    "A pendulum swings back and forth. Gravity pulls the bob toward the bottom.",
-                    "A longer string increases the period of a small swing in the same gravity.",
+                    "A square can be divided into four equal parts by halving it twice.",
+                    "One of four equal pieces represents one quarter of the original square.",
                 )
             )
             topics = list(LESSONS)

@@ -3,7 +3,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { cueMaps, details, failure, fileRef, kind, options } from "./schema";
+import { ownedDocument } from "./documents";
+import { cueMaps, details, failure, fileRef, kind, options, sourceIds } from "./schema";
 import { findFile, publish, readFile } from "./storage";
 
 const LEASE_MS = 45_000;
@@ -117,6 +118,8 @@ export const resume = internalMutation({
   },
 });
 
+const conceptId = /^c[1-9][0-9]*$/;
+
 export const create = internalMutation({
   args: { owner: v.string(), key: v.string(), source: fileRef, kind, details: v.optional(details) },
   handler: async (ctx, { owner, key, source, kind, details }) => {
@@ -133,6 +136,18 @@ export const create = internalMutation({
       if (kind !== row.kind || !prior) throw new ConvexError(409);
       await publish(ctx, row._id, SOURCE, source, prior);
       return { id: row._id, status: row.status };
+    }
+    if (details?.study) {
+      if (kind !== "generate") throw new ConvexError(400);
+      const study = details.study;
+      const doc = await ownedDocument(ctx, { owner, id: study.document });
+      if (doc.status !== "ready") throw new ConvexError(409);
+      const { first = 1, last = doc.pages, concepts } = study;
+      if (
+        !Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+        first < 1 || last < first || last > doc.pages ||
+        concepts.some((id) => !conceptId.test(id)) || new Set(concepts).size !== concepts.length
+      ) throw new ConvexError(400);
     }
     const now = Date.now();
     const id = await ctx.db.insert("jobs", {
@@ -165,6 +180,7 @@ function summary(job: Doc<"jobs">) {
     canResume: canResume(job),
     assetsReady: job.kind === "render" || !!job.checkpoint,
     sceneEnds: job.sceneEnds ?? [],
+    ...(job.details?.study && job.sourceIds ? { sourceIds: job.sourceIds } : {}),
     segments: job.segments,
     totalSeconds: job.totalSeconds ?? null,
     error: job.error ?? null,
@@ -345,6 +361,7 @@ export const cancel = internalMutation({
         checkpoint: undefined,
         hasPoster: undefined,
         sceneEnds: undefined,
+        sourceIds: undefined,
         segments: [],
         totalSeconds: undefined,
         updatedAt: Date.now(),
@@ -406,11 +423,12 @@ export const start = internalMutation({
     totalSeconds: v.number(),
     title: v.optional(v.string()),
     sceneEnds: v.optional(v.array(v.number())),
+    sourceIds,
     checkpoint: v.optional(fileRef),
   },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
-    const { totalSeconds, title, sceneEnds } = args;
+    const { totalSeconds, title, sceneEnds, sourceIds } = args;
     if (!positive(totalSeconds)) throw new ConvexError(400);
     if (
       sceneEnds &&
@@ -429,6 +447,21 @@ export const start = internalMutation({
     ) {
       throw new ConvexError(409);
     }
+    if (sourceIds) {
+      const selected = job.details?.study?.concepts;
+      if (!selected || sourceIds.length !== (sceneEnds ?? job.sceneEnds)?.length)
+        throw new ConvexError(400);
+      if (job.sourceIds && JSON.stringify(job.sourceIds) !== JSON.stringify(sourceIds))
+        throw new ConvexError(409);
+      const allowed = new Set(selected);
+      for (const group of sourceIds) {
+        if (
+          !group.length ||
+          group.some((id) => !conceptId.test(id) || (allowed.size > 0 && !allowed.has(id)))
+        )
+          throw new ConvexError(400);
+      }
+    }
     if (args.checkpoint) {
       if (job.kind !== "generate") throw new ConvexError(409);
       const previous = await findFile(ctx, job._id, CHECKPOINT);
@@ -439,6 +472,7 @@ export const start = internalMutation({
       totalSeconds,
       title: title ?? job.title,
       sceneEnds: sceneEnds ?? job.sceneEnds,
+      sourceIds: sourceIds ?? job.sourceIds,
       updatedAt: Date.now(),
     });
     return { ok: true };

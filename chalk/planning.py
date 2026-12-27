@@ -48,10 +48,13 @@ def normalize_plan(data: object, request: LessonRequest) -> LessonPlan:
         raise ValueError("Expected a scene list")
     if len(data["scenes"]) != request.scene_count:
         raise ValueError("Scene count does not match duration")
+    selected = {c.id for c in request.notes.concepts} if request.notes else set()
     ordered = []
     for index, proposed in enumerate(data["scenes"], start=1):
         if not isinstance(proposed, dict):
             raise ValueError("Expected a scene object")
+        if not request.notes and "source_ids" in proposed:
+            raise ValueError("A prompt-only scene cannot cite notes")
         role = proposed.get("story_role", "")
         if isinstance(role, str):
             role = re.sub(r"[^a-z]+", "_", role.lower()).strip("_")
@@ -66,6 +69,10 @@ def normalize_plan(data: object, request: LessonRequest) -> LessonPlan:
 
     words = distribute_words(request.target_words, [s.target_words for s in plan.scenes])
     for scene, allocation in zip(plan.scenes, words, strict=True):
+        if selected:
+            if not scene.source_ids or not selected.issuperset(scene.source_ids):
+                raise ValueError("Missing or unknown source for scene")
+            scene.source_ids = list(dict.fromkeys(scene.source_ids))
         scene.target_words = allocation
     return plan
 
@@ -79,6 +86,7 @@ def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
         s.model_dump(include={"id", "title", "micro_idea", "handoff_question"}) for s in scenes
     ]
     neighbors = [s.model_dump(exclude={"claims_risk", "target_words"}) for s in scenes]
+    sources = {c.id: c.model_dump() for c in request.notes.concepts} if request.notes else {}
     jobs = []
     for i, scene in enumerate(scenes):
         first, last = i == 0, i == len(scenes) - 1
@@ -98,6 +106,12 @@ def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
             "is_opening": first,
             "is_finale": last,
         }
+        if request.notes:
+            # Do not send the complete document to every scene director.
+            job["notes"] = {
+                "mode": request.notes.mode,
+                "concepts": [sources[cid] for cid in scene.source_ids],
+            }
         if (first or last) and len(scenes) > 2:
             other = scenes[-1] if first else scenes[0]
             job["callback_board"] = other.model_dump(

@@ -31,7 +31,16 @@ export const options = {
   quality: v.union(v.literal("medium"), v.literal("high")),
   voice: v.string(),
 };
-export const details = v.object({ topic: v.string(), ...options });
+const study = v.object({
+  document: v.string(),
+  mode: v.union(v.literal("overview"), v.literal("teach"), v.literal("revision"), v.literal("deep")),
+  concepts: v.array(v.string()),
+  first: v.optional(v.number()),
+  last: v.optional(v.number()),
+});
+export const details = v.object({ topic: v.string(), ...options, study: v.optional(study) });
+// One group of concept identifiers per scene. The PDF and evidence stay in document storage.
+export const sourceIds = v.optional(v.array(v.array(v.string())));
 
 // A segment owns only maps for scenes that begin inside that segment.
 // Keep prompts, images and storage handles out of this projection.
@@ -123,6 +132,7 @@ export default defineSchema({
     checkpoint: v.optional(v.boolean()),
     hasPoster: v.optional(v.boolean()),
     sceneEnds: v.optional(v.array(v.number())),
+    sourceIds,
     error: v.optional(failure),
     createdAt: v.number(),
     updatedAt: v.number(),

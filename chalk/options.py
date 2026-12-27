@@ -5,7 +5,7 @@ from typing import Literal, Self, get_args
 from pydantic import Field, model_validator
 
 from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
-from .lesson import Contract, Duration, LessonRequest, Pace
+from .lesson import ConceptId, Contract, Duration, LessonRequest, Pace, StudyMode
 
 type Quality = Literal["high", "medium"]
 
@@ -22,12 +22,25 @@ class ArtworkAndSpeech(Contract):
         return self
 
 
+class StudySelection(Contract):
+    document: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+    mode: StudyMode
+    concepts: list[ConceptId] = Field(max_length=28)
+    first: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None)
+    last: int | None = Field(default=None, ge=1, exclude_if=lambda v: v is None)
+
+
 class Generation(LessonRequest, ArtworkAndSpeech):
+    study: StudySelection | None = Field(default=None, exclude_if=lambda v: v is None)
     language: Language = DEFAULT_LANGUAGE
 
     def planner_request(self):
         return LessonRequest(
-            topic=self.topic, seconds=self.seconds, pace=self.pace, language=self.language
+            topic=self.topic,
+            seconds=self.seconds,
+            pace=self.pace,
+            language=self.language,
+            notes=self.notes,
         )
 
 

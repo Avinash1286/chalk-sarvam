@@ -113,12 +113,12 @@ async function setup() {
     await button("Next page").click();
     await page.getByRole("img", {name:"PDF page 2"}).waitFor();
     await button("Extracted text").click();
-    await page.getByText(/A longer string increases/).waitFor();
+    await page.getByText(/One of four equal pieces/).waitFor();
     await button("Key concepts").click();
     assert.equal(await button("Analyze notes").isDisabled(), true);
     await page.getByLabel("I agree to paid analysis with Sarvam").check();
     await button("Analyze notes").click();
-    await page.getByRole("heading", {name:"String length",exact:true}).waitFor();
+    await page.getByRole("heading", {name:"A quarter",exact:true}).waitFor();
     await button("Page 2").click();
     await page.getByRole("img", {name:"PDF page 2"}).waitFor();
     await button("Attach notes").click();
@@ -285,6 +285,17 @@ async function lesson(index) {
     : null;
   await page.getByLabel("Target length").selectOption(String(seconds));
   await selectLanguage(run.language);
+  if (!live && index === 0) {
+    await button("Attach PDF").click();
+    await page.locator('input[type="file"][aria-label="Upload PDF"]').setInputFiles(process.env.CHECK_NOTES);
+    await button("Key concepts").click();
+    await page.getByLabel("I agree to paid analysis with Sarvam").check();
+    await button("Analyze notes").click();
+    await page.getByRole("heading", { name: "A quarter", exact: true }).waitFor();
+    await button("Attach notes").click();
+    await page.getByLabel("Study mode").selectOption("teach");
+    assert.ok(await button("Generate video").isEnabled());
+  }
   if (recovery) {
     assert.ok(saved.canResume);
     await existing.click();
@@ -450,6 +461,10 @@ async function lesson(index) {
       const status = await page.request.get(base + "/v1/jobs/" + id);
       const row = await status.json();
       assert.equal(row.status, "complete");
+      if (!live && index === 0) {
+        assert.equal(row.details.study.mode,"teach");
+        assert.deepEqual(row.sourceIds,[["c1"],["c2"]]);
+      }
       assert.equal(row.details.language, run.language);
       assert.equal(row.details.voice, run.voice);
       assert.equal(row.details.topic, topics[index].normalize());

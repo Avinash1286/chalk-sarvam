@@ -144,6 +144,10 @@ def process(service, job, env, threads=2):
 
             def announce(title, meta, **extra):
                 check()
+                if fresh and (run / "plan.json").is_file():
+                    scenes = json.loads((run / "plan.json").read_bytes())["scenes"]
+                    if scenes and scenes[0].get("source_ids"):
+                        extra["sourceIds"] = [s["source_ids"] for s in scenes]
                 service.call(
                     "start",
                     **lease,

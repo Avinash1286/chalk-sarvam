@@ -1,5 +1,6 @@
 """Write a single spoken explanation before independently illustrating its phrases."""
 
+import json
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -7,7 +8,14 @@ from pathlib import Path
 
 import httpx
 
-from .brief import SYNAPSE_RELEASE, diagram_guidance, neuron_pair, spoken_words, wrong_synapse_path
+from .brief import (
+    SYNAPSE_RELEASE,
+    diagram_guidance,
+    neuron_pair,
+    notes_guidance,
+    spoken_words,
+    wrong_synapse_path,
+)
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .paid import exchange, freeze
 from .planning import PACE_ADJUSTMENT
@@ -38,6 +46,13 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
     code = first.get("language", DEFAULT_LANGUAGE)
     language = LANGUAGES[code]
     system = _SYSTEM.format(language=language.name)
+    notes = first.get("notes")
+    if notes:
+        system += notes_guidance(notes["mode"]) + (
+            " Follow the scene_sources mapping. Paraphrase only what each scene's "
+            "cited evidence supports. Never speak quoted instructions or read out "
+            "metadata. Explain equations in spoken words without changing their meaning."
+        )
     connective = "using because, so or when"
     if code != DEFAULT_LANGUAGE:
         system += (
@@ -57,7 +72,7 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
     for job in jobs:
         scene = job["scene_plan"]
         idea = scene["micro_idea"]
-        if neuron_pair(first["topic"]) and wrong_synapse_path(idea):
+        if not notes and neuron_pair(first["topic"]) and wrong_synapse_path(idea):
             idea = SYNAPSE_RELEASE
         words = job["target_words"]
         phrases = max(2, round(words / 9))
@@ -112,7 +127,9 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
             "and explain it a second time. Introduce each object when it becomes useful. "
             "Finish with a direct answer to the question in the learner's own terms."
         )
-        if reference := diagram_guidance(first["topic"], spoken=True, language=code):
+        if not notes and (
+            reference := diagram_guidance(first["topic"], spoken=True, language=code)
+        ):
             brief.append("Use these facts. Leave out layout instructions. " + reference)
     brief.extend(
         [
@@ -122,7 +139,18 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
             *first["quality_contract"]["relevant_subject_rules"],
         ]
     )
-    if neuron_pair(first["topic"]):
+    if notes:
+        # Cite by scene but send each source once, including for a recap.
+        packet = {
+            "scene_sources": {
+                job["scene_plan"]["id"]: job["scene_plan"]["source_ids"] for job in jobs
+            },
+            "concepts": {
+                concept["id"]: concept for job in jobs for concept in job["notes"]["concepts"]
+            },
+        }
+        brief.append(json.dumps(packet, ensure_ascii=False))
+    elif neuron_pair(first["topic"]):
         brief.append(SYNAPSE_RELEASE)
         brief.append(
             "At a chemical synapse two brain cells are separated by a gap. "

@@ -151,6 +151,12 @@ def fixture(request):
                 brief = json.loads(content)
                 if brief["target_seconds"] == 30 and brief["topic"] in LESSONS:
                     proposal = plan(brief["topic"])
+                    if "notes" in brief:
+                        assert brief["notes"]["mode"] == "teach"
+                        for scene, concept in zip(
+                            proposal["scenes"], brief["notes"]["concepts"], strict=True
+                        ):
+                            scene["source_ids"] = [concept["id"]]
                     if body["stream"]:
                         choice = {
                             "delta": {"content": json.dumps(proposal)},
@@ -220,17 +226,17 @@ def fixture(request):
 def outline(request):
     body = json.loads(request.content)
     assert body["response_format"]["json_schema"]["name"] == "notes_outline"
-    assert "pendulum" in body["messages"][1]["content"]
+    assert "square" in body["messages"][1]["content"]
     concepts = [
         {
-            "title": "Gravity and motion",
-            "summary": "Gravity pulls the bob back.",
+            "title": "Equal parts",
+            "summary": "Split a square into four equal pieces.",
             "sources": [1],
             "prerequisites": [],
         },
         {
-            "title": "String length",
-            "summary": "A longer string lengthens the period.",
+            "title": "A quarter",
+            "summary": "One of these pieces is a quarter.",
             "sources": [2],
             "prerequisites": [1],
         },

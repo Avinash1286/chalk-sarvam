@@ -160,3 +160,9 @@ Use **Attach PDF** in the private composer. Choose an unlocked PDF, switch betwe
 ### Read key concepts
 
 Open **Key concepts** and set the source language. Review the flagged page count before authorizing analysis. With paid processing enabled, the private worker sends these pages to [Sarvam Document AI](https://docs.sarvam.ai/doc-ai/parse/overview) and sends extracted excerpts to Sarvam 105B. It groups related ideas and links them to the PDF. Review each against the actual page. Deleting the PDF removes Chalk's stored analysis, but does not override provider retention. A failed or interrupted analysis stays stopped to avoid resubmitting a potentially paid operation.
+
+### Generate from a document
+
+After **Key concepts** is ready, choose **Attach notes**. Set the lesson language independently, choose Quick overview, Teach me, Exam revision or Deep dive, then press Generate. The question is optional. For specific coverage choose a page interval or tick concepts. The default overview uses up to 28 concepts spread across the selected range and up to three excerpts per concept. For a long document, choose a chapter or a narrower selection when accuracy matters.
+
+Only the gateway resolves those selections to the owner's saved excerpts. Lesson generation sends the relevant content to Sarvam and sends board prompts to Pruna. Each scene records which concepts it uses. Review the explanation against the original. PDF deletion and lesson deletion are separate, and a generated lesson can still contain details from its sources. See [retention](RETENTION.md) for the separate worker cleanup procedure.

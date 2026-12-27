@@ -7,10 +7,12 @@ const {
   module: { default: schema },
 } = await runnerImport("./convex/schema.ts");
 const { module: documents } = await runnerImport("./convex/documents.ts");
+const { module: jobs } = await runnerImport("./convex/jobs.ts");
 const { module: storage } = await runnerImport("./convex/storage.ts");
 const { module: http } = await runnerImport("./convex/http.ts");
 const { internal, createTest } = defineTestApp({ schema }).defineModules({
   documents,
+  jobs,
   storage,
   http,
 });
@@ -81,6 +83,103 @@ test("only healthy claims survive, including long analyses, without requeueing l
   assert.equal((await read(id)).status, "failed");
   assert.deepEqual(await db.mutation(api.analyzeDocument, request), { status: "failed" });
   assert.equal(await db.mutation(api.claimDocument, { lease: "next" }), null);
+});
+
+test("only ready private inputs create study jobs, with immutable scene sources across checkpoint recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const { db, file, upload, put, remove } = setup();
+  const owner = "alice";
+  const { id: document } = await put(await upload());
+  const study = { document, mode: "teach", concepts: ["c1", "c2"], first: 1, last: 2 };
+  const details = {
+    topic: "How light bends",
+    voice: "shubh",
+    quality: "high",
+    pace: "normal",
+    seconds: 30,
+    study,
+  };
+  const task = { owner, kind: "generate", key: "first", details, source: await file("request") };
+  const create = (change = {}) => db.mutation(internal.jobs.create, { ...task, ...change });
+  await assert.rejects(create(), /409/);
+  await db.mutation(api.analyzeDocument, { id: document, owner, language: "en-IN" });
+  const { lease } = await db.mutation(api.claimDocument, { lease: "parse" });
+  await db.mutation(api.finishDocument, { id: document, lease, analysis: await file("analysis") });
+  await assert.rejects(create({ owner: "bob" }), /404/);
+  await assert.rejects(create({ kind: "render" }), /400/);
+  for (const patch of [
+    { last: 3 },
+    { first: 0 },
+    { first: 2, last: 1 },
+    { concepts: ["c1", "c1"] },
+  ])
+    await assert.rejects(create({ details: { ...details, study: { ...study, ...patch } } }), /400/);
+
+  const { id } = await create();
+  const status = () => db.query(internal.jobs.status, { owner, id });
+  const claim = async (lease) => {
+    await db.mutation(internal.jobs.wake, { id });
+    return db.mutation(internal.jobs.claim, { worker: "worker", lease });
+  };
+  const args = { id, lease: "first" };
+  assert.equal((await claim("first")).id, id);
+  const start = (values = {}) =>
+    db.mutation(internal.jobs.start, {
+      ...args,
+      totalSeconds: 12,
+      sceneEnds: [6, 12],
+      ...values,
+    });
+  assert.equal((await status()).sourceIds, undefined);
+  for (const sourceIds of [[["c1"]], [["c1"], []], [["c1"], ["c3"]]])
+    await assert.rejects(start({ sourceIds }), /400/);
+  const sourceIds = [["c1"], ["c1", "c2"]];
+  await start({ sourceIds, checkpoint: await file("bundle") });
+  await start({ sourceIds });
+  await assert.rejects(start({ sourceIds: [["c1"], ["c2"]] }), /409/);
+  await db.mutation(internal.jobs.fail, { ...args, error: "render_failed" });
+  await db.mutation(internal.jobs.resume, { id, owner, key: "resume" });
+  assert.equal((await claim("second")).checkpoint, true);
+  await start({ lease: "second" });
+  const library = await db.query(internal.jobs.library, { owner, cursor: null });
+  assert.deepEqual(library.items[0].details.study, study);
+  assert.deepEqual(library.items[0].sourceIds, sourceIds);
+  await assert.rejects(db.query(internal.jobs.status, { id, owner: "bob" }), /404/);
+
+  await remove(document);
+  assert.equal((await create()).id, id);
+  await assert.rejects(create({ key: "new" }), /404/);
+  await db.mutation(internal.jobs.cancel, { id, owner });
+  const cancelled = await status();
+  assert.equal(cancelled.details, null);
+  assert.equal(cancelled.sourceIds, undefined);
+  const deleted = await db.query((ctx) => ctx.db.get("jobs", id));
+  assert.equal(deleted.sourceIds, undefined);
+});
+
+test("ordinary jobs never gain study citations", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const { db, file } = setup();
+  const owner = "alice";
+  const { id } = await db.mutation(internal.jobs.create, {
+    owner,
+    kind: "generate",
+    key: "normal",
+    source: await file("normal"),
+  });
+  await db.mutation(internal.jobs.wake, { id });
+  const { lease } = await db.mutation(internal.jobs.claim, { worker: "worker", lease: "first" });
+  await assert.rejects(
+    db.mutation(internal.jobs.start, {
+      id,
+      lease,
+      totalSeconds: 12,
+      sceneEnds: [6, 12],
+      sourceIds: [["c1"], ["c2"]],
+    }),
+    /400/,
+  );
+  assert.equal((await db.query(internal.jobs.status, { owner, id })).sourceIds, undefined);
 });
 
 test("stale document claim cleanup is bounded", async () => {

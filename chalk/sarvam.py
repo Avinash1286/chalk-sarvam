@@ -39,6 +39,16 @@ def request_body(request: LessonRequest) -> dict:
     scene = schema["$defs"]["Scene"]
     del scene["properties"]["id"]
     scene["required"].remove("id")
+    if request.notes:
+        scene["required"].append("source_ids")
+        scene["properties"]["source_ids"]["maxItems"] = len(request.notes.concepts)
+        scene["properties"]["source_ids"]["items"] = {
+            "type": "string",
+            "enum": [c.id for c in request.notes.concepts],
+        }
+    else:
+        # A plain prompt must still reconstruct the exact pre-notes receipt.
+        del scene["properties"]["source_ids"]
     schema["properties"]["scenes"].update(
         minItems=request.scene_count, maxItems=request.scene_count
     )
@@ -52,10 +62,12 @@ def request_body(request: LessonRequest) -> dict:
             "\nDistinguish motion from force. Identify who acts on which object, "
             "and attach the force arrow to that object."
         )
-    if reference := diagram_guidance(request.topic, language=request.language):
+    if not request.notes and (
+        reference := diagram_guidance(request.topic, language=request.language)
+    ):
         instructions += "\n" + reference
     colors = visual_key(request.topic)
-    if colors:
+    if colors and not request.notes:
         instructions += (
             "\nFocus on a single chemical synapse between two neurons in the brain. Both "
             "cells are neurons throughout. Exclude muscles and peripheral reflex arcs. "
@@ -86,7 +98,9 @@ def request_body(request: LessonRequest) -> dict:
         },
         # Keep the connection active during longer native-script completions.
         # A full stop event and the final usage packet still precede any scene work.
-        "stream": request.language != DEFAULT_LANGUAGE or request.scene_count >= 4,
+        "stream": bool(request.notes)
+        or request.language != DEFAULT_LANGUAGE
+        or request.scene_count >= 4,
     }
     if body["stream"]:
         body["stream_options"] = {"include_usage": True}

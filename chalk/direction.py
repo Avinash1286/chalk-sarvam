@@ -7,7 +7,14 @@ from pathlib import Path
 import httpx
 from pydantic import Field, ValidationError
 
-from .brief import SYNAPSE_RELEASE, contains_name, diagram_guidance, visual_key, wrong_synapse_path
+from .brief import (
+    SYNAPSE_RELEASE,
+    contains_name,
+    diagram_guidance,
+    notes_guidance,
+    visual_key,
+    wrong_synapse_path,
+)
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import Contract
 from .paid import digest, exchange, freeze
@@ -99,7 +106,7 @@ def _director_system(code: str) -> str:
 
 
 def _receiving_view(job: dict) -> str:
-    if not job["is_finale"] or not visual_key(job["topic"]):
+    if job.get("notes") or not job["is_finale"] or not visual_key(job["topic"]):
         return ""
     return (
         "Integrate the gap and receiving neuron in one continuous left-to-right view. "
@@ -130,7 +137,9 @@ def _palette(job: dict) -> dict:
 
 def _teaching_point(job: dict) -> str:
     idea = job["scene_plan"]["micro_idea"]
-    return SYNAPSE_RELEASE if visual_key(job["topic"]) and wrong_synapse_path(idea) else idea
+    if not job.get("notes") and visual_key(job["topic"]) and wrong_synapse_path(idea):
+        return SYNAPSE_RELEASE
+    return idea
 
 
 def _heading(job: dict, legacy: bool) -> str:
@@ -170,8 +179,10 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
         del schema["properties"]["teaching_point"]
         schema["required"].remove("teaching_point")
         if not visual_key(job["topic"]):
-            if reference := diagram_guidance(
-                job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+            if not job.get("notes") and (
+                reference := diagram_guidance(
+                    job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+                )
             ):
                 # Keep one authoritative geometry for the illustrator. A plan
                 # can mix a load's weight with the opposing lift vector, or
@@ -190,7 +201,7 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
             if rules := job.get("quality_contract", {}).get("relevant_subject_rules"):
                 content["subject_rules"] = rules
     if palette := _palette(job):
-        if wrong_synapse_path(content["layout_guide"]):
+        if not job.get("notes") and wrong_synapse_path(content["layout_guide"]):
             content["layout_guide"] = SYNAPSE_RELEASE
         content["palette_for_visible_parts_only"] = palette
         if "calcium ions" not in palette:
@@ -209,6 +220,13 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
     if correction:
         content["repair"] = correction
     system = _LEGACY_SYSTEM if legacy else _director_system(job.get("language", DEFAULT_LANGUAGE))
+    if notes := job.get("notes"):
+        content["notes"] = notes
+        system += notes_guidance(notes["mode"]) + (
+            " The excerpts constrain meaning, not page layout. Draw only what the learner "
+            "hears at each cue. Never copy the page, include extra lettering or import "
+            "an unrelated example. Preserve the relationship shown by the original notes."
+        )
     return {
         "model": MODEL,
         "messages": [
@@ -268,8 +286,10 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
         "features": [b.model_dump() for b in draft.beats],
     }
     if not legacy:
-        if reference := diagram_guidance(
-            job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+        if not job.get("notes") and (
+            reference := diagram_guidance(
+                job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+            )
         ):
             board["physical_reference"] = reference
         board["spacing"] = (

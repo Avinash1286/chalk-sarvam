@@ -15,7 +15,7 @@ from .cognito import Cognito
 from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .dictation import install_dictation
-from .documents import install_documents
+from .documents import install_documents, material
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .live_context import context_at
 from .live_gateway import enabled, install_live
@@ -188,20 +188,35 @@ def create_app(env=None, *, control=None):
     def generate(brief: Generation, key: Key, owner: str = Depends(auth)):
         if env.get("CHALK_ENABLE_PAID") != "1":
             raise HTTPException(403, "New provider requests are disabled.")
+        if brief.notes is not None:
+            raise HTTPException(422, "Select evidence from your own library.")
         data = brief.model_dump()
         # Keep the content hash for a delayed retry of a pre-language English request.
         payload = (
             brief.model_dump(exclude={"language"}) if brief.language == DEFAULT_LANGUAGE else data
         )
+        if brief.study:
+            payload = {**payload, "notes": material(service, owner, brief).model_dump()}
         return submit(owner, key, "generate", _encode(payload), "application/json", details=data)
 
     @app.post("/v1/jobs/{job}/resume", status_code=202)
     def resume(job: str, key: Key, owner: str = Depends(auth)):
         return service.call("resume", owner=owner, id=job, key=key)
 
-    @app.get("/v1/jobs/{job}")
-    def status(job: str, owner: str = Depends(viewer)):
+    def status(job: str, owner: str):
         return service.call("status", id=job, owner=owner)
+
+    @app.get("/v1/jobs/{job}")
+    def job_status(request: Request, job: str, owner: str = Depends(viewer)):
+        row = status(job, owner)
+        if (
+            "authorization" not in request.headers
+            and accounts.viewer_cookie(job) in request.cookies
+        ):
+            row.pop("sourceIds", None)
+            if row.get("details"):
+                row["details"].pop("study", None)
+        return row
 
     @app.get("/v1/jobs/{job}/context")
     def context(
