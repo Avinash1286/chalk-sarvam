@@ -176,3 +176,50 @@ async def test_owner_scope_and_validation_before_any_video_upload():
         )
         assert (await app.delete("/v1/paths/one", headers=AUTH)).status_code == 204
         service.call.assert_called_with("deletePath", owner=OWNER, id="one")
+
+
+@pytest.mark.anyio
+async def test_question_handoff_never_accepts_a_claim_of_correctness():
+    service = Mock()
+    service.call.return_value = {"id": "one"}
+    url = "/v1/paths/one/chapters/0/check"
+    async with studio(ENV, service) as app:
+        data = {"kind": "diagnostic", "choice": -1}
+        for invalid in [{"choice": True}, {"choice": 3}, {"correct": True}, {"kind": "grade"}]:
+            assert (await app.put(url, json={**data, **invalid}, headers=AUTH)).status_code == 422
+        assert (await app.put(url, json=data, headers=AUTH)).status_code == 200
+        service.call.assert_called_once_with("answerCheck", owner=OWNER, id="one", index=0, **data)
+
+
+def test_challenge_or_reteach_without_passing_assessment_history():
+    from chalk.paths import ChapterSettings, chapter_brief
+
+    chapter = {"title": "Share squares", "objective": "Compare pieces of a whole."}
+    path = {**REQUEST, "status": "ready", "title": "Fractions", "chapters": [chapter]}
+    settings = ChapterSettings(**OPTIONS)
+    chapter["diagnostic"] = {"correct": False, "choice": -1, "question": "private prediction"}
+    brief = chapter_brief(path, 0, settings).topic
+    assert "first principles" in brief and "private prediction" not in brief
+    chapter["practice"] = {"correct": True}
+    assert "Challenge the learner" in chapter_brief(path, 0, settings).topic
+
+
+def test_unusable_optional_pairs_do_not_hide_the_other_chapters():
+    from chalk.path_worker import prepare_curriculum
+    from tests.studio_worker import _checks
+
+    chapters = [
+        dict(title=f"Skill {i}", objective="Use paper to compare shares.", **_checks(i))
+        for i in range(3)
+    ]
+    chapters[0]["diagnostic"].update(correct_answer_text="A", wrong_answer_texts=["B", "C"])
+    chapters[1]["practice"]["scenario"] = "A 电池 in a circuit."
+    q = chapters[2]["practice"]
+    q["wrong_answer_texts"][0] = q["correct_answer_text"].upper()
+    result = prepare_curriculum(dict(title="Fractions", chapters=chapters))["chapters"]
+    assert len(result) == 3
+    for item in result[:2]:
+        assert "diagnostic" not in item and "practice" not in item
+    check = result[2]["practice"]
+    assert len(check["choices"]) == 2
+    assert check["choices"][check["answer"]] == q["correct_answer_text"]

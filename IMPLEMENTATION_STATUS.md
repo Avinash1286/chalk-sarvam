@@ -365,3 +365,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Added learning goals, three experience levels, a language selector and structured Sarvam outlines. Individual chapter videos reuse the existing streaming pipeline.
 - Convex stores path progress and prevents duplicate chapter submissions across tabs. Deleted paths leave stand-alone lessons intact.
 - Local coverage includes owner isolation, worker receipts, duplicate requests, progress after reload, mobile layout and opening the same lesson twice. Provider responses in the automatic Chrome suite are fixtures.
+
+## Stage 18 · Adaptive practice
+
+- One structured Sarvam response supplies the roadmap, predictions, application questions and explanations. Convex grades each first attempt on the server and keeps answer keys private until submission. Practice outcomes change the approach for future video requests. Existing videos stay intact.
+- Live English and Hindi prompt trials exposed repeated options, bare letter keys and ambiguous questions. New prompts ask for the conditions, mechanism and answer text. Duplicates collapse and unusable pairs are omitted. The format checks cannot establish scientific correctness.
+- Across 13 development requests with different prompt and schema revisions, 12 returned in a median 2.73 s. One timed out after 90 s. It was left unresolved without automatic resubmission. These are outline calls only. They do not measure video latency or learner outcomes.
+- Chrome exercises a missed prediction, a correct answer, an application problem and the stored counts after reload. The local verifier staggers the public gallery and private Studio browser suites to reduce memory pressure.

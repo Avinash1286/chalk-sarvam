@@ -17,7 +17,7 @@ To verify the latest commit manually, run the same gate without pushing.
 uv run --no-project --python 3.12 python scripts/verify_local.py
 ~~~
 
-On a memory-constrained machine, set `CHALK_VERIFY_SERIAL=1` for the push. For example, in PowerShell run `$env:CHALK_VERIFY_SERIAL="1"` before `git push`. The gate still runs the same checks on every commit, with one suite at a time and a single numerical-library thread. Remove the setting with `Remove-Item Env:CHALK_VERIFY_SERIAL` to restore parallel checks.
+By default the Python suite runs alongside the public gallery checks. Studio and its private Convex deployment run after both finish, so the two Chrome suites do not compete for memory. On a memory-constrained machine, set `CHALK_VERIFY_SERIAL=1` for the push. For example, in PowerShell run `$env:CHALK_VERIFY_SERIAL="1"` before `git push`. The gate still runs the same checks on every commit, with one suite at a time and a single numerical-library thread. Remove the setting with `Remove-Item Env:CHALK_VERIFY_SERIAL` to restore parallel checks.
 
 Both `npm run convex` and the verification gate start the local Convex executable with `--interface 127.0.0.1`. The preload in `scripts/convex-loopback.cjs` applies only to the repository's Convex CLI. Check both listening addresses when upgrading the CLI or native binary. Local development needs no inbound access from other machines.
 

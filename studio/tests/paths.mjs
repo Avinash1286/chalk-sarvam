@@ -28,12 +28,24 @@ export async function pathFlow(page, button, screenshot) {
     .getByRole("heading", { name: "Fractions by sharing", exact: true })
     .waitFor({ timeout: 30000 });
   assert.equal(await button("Generate video").count(), 3);
+  await button("Check what I know").click();
+  await button("I’m not sure").click();
+  await page.getByText("Review this idea").waitFor();
+  await button("Next question").click();
+  await button("One half").click();
+  await page.getByText("Correct", { exact: true }).waitFor();
+  await button("Back to chapters").click();
   await button("Mark complete").nth(1).click();
+  await button("Try a new example").click();
+  await button("Two").click();
+  await page.getByText("Practice · 1 of 1 correct").waitFor();
   await page.getByText("1 of 3 complete").waitFor();
   await page.reload();
   await button("Learning paths").click();
   await button(/Fractions by sharing/).click();
   await button("Mark incomplete").waitFor();
+  await page.getByText("Predictions · 1 of 2 correct").waitFor();
+  await page.getByText("Practice · 1 of 1 correct").waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshot("chapter-map");
   assert.ok(

@@ -12,6 +12,15 @@ export async function ownedPath(ctx: QueryCtx, args: { owner: string; id: string
   return path;
 }
 
+type Part = Doc<"paths">["chapters"][number];
+function visible(check: Part["diagnostic"]) {
+  if (!check) return;
+  const { question, choices, choice, answer, explanation } = check;
+  return choice === undefined
+    ? { question, choices }
+    : { question, choices, choice, answer, explanation, correct: answer === choice };
+}
+
 function summary(row: Doc<"paths">) {
   const { _id, goal, level, language, status, title, chapters, createdAt, updatedAt } = row;
   return {
@@ -21,7 +30,11 @@ function summary(row: Doc<"paths">) {
     language,
     status,
     title: title ?? null,
-    chapters,
+    chapters: chapters.map(({ diagnostic, practice, ...part }) => ({
+      ...part,
+      ...(diagnostic && { diagnostic: visible(diagnostic) }),
+      ...(practice && { practice: visible(practice) }),
+    })),
     createdAt,
     updatedAt,
   };
@@ -97,6 +110,34 @@ export const saveProgress = internalMutation({
   },
 });
 
+// Keep the first prediction and transfer attempt even across reloads.
+export const answerCheck = internalMutation({
+  args: {
+    ...ownerArgs,
+    index: v.number(),
+    kind: v.union(v.literal("practice"), v.literal("diagnostic")),
+    choice: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const row = await ownedPath(ctx, args);
+    const chapter = requireChapter(row, args.index);
+    const check = chapter[args.kind];
+    if (!check) throw new ConvexError(404);
+    if (!Number.isInteger(args.choice) || args.choice < -1 || args.choice >= check.choices.length)
+      throw new ConvexError(400);
+    if (check.choice === args.choice) return summary(row);
+    if (
+      check.choice !== undefined ||
+      (args.kind === "diagnostic" && chapter.practice?.choice !== undefined)
+    )
+      throw new ConvexError(409);
+    check.choice = args.choice;
+    const update = { chapters: row.chapters, updatedAt: Date.now() };
+    await ctx.db.patch("paths", row._id, update);
+    return summary({ ...row, ...update });
+  },
+});
+
 export const deletePath = internalMutation({
   args: ownerArgs,
   handler: async (ctx, args) => {
@@ -149,7 +190,21 @@ export const finishPath = internalMutation({
         !result.title.trim() ||
         result.chapters.length < 3 ||
         result.chapters.length > 6 ||
-        result.chapters.some((chapter) => !chapter.title.trim() || !chapter.objective.trim()))
+        result.chapters.some(
+          (chapter) =>
+            !chapter.title.trim() ||
+            !chapter.objective.trim() ||
+            !!chapter.diagnostic !== !!chapter.practice ||
+            [chapter.diagnostic, chapter.practice].some(
+              (q) =>
+                q &&
+                (![2, 3].includes(q.choices.length) ||
+                  new Set(q.choices).size !== q.choices.length ||
+                  !Number.isInteger(q.answer) ||
+                  q.answer < 0 ||
+                  q.answer >= q.choices.length),
+            ),
+        ))
     )
       throw new ConvexError(400);
     await ctx.db.patch("paths", row._id, {

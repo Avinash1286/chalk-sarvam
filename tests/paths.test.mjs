@@ -207,3 +207,41 @@ test("only a worker can claim and settle, only the gateway can manage private pa
   assert.equal(row.status, "ready");
   assert.equal(row.receipt, undefined);
 });
+
+test("placement hides keys, preserves the first answer and separates follow-up practice", async () => {
+  const { db, id, read, claim, finish, list } = await setup();
+  const diagnostic = {
+    question: "Even shares?",
+    choices: ["Equal area", "More corners", "More edges"],
+    answer: 0,
+    explanation: "The areas must match.",
+  };
+  const practice = { ...diagnostic, question: "Which tile can replace this one?" };
+  await claim();
+  await finish({
+    result: { ...result, chapters: result.chapters.map((c) => ({ ...c, diagnostic, practice })) },
+  });
+  const check = (choice, kind = "diagnostic", index = 0, user = owner) =>
+    db.mutation(api.answerCheck, { id, owner: user, kind, choice, index });
+  const first = (await list()).items[0].chapters[0];
+  assert.deepEqual(first.diagnostic, {
+    question: diagnostic.question,
+    choices: diagnostic.choices,
+  });
+  assert.equal(first.practice.answer, undefined);
+  await assert.rejects(check(0, "diagnostic", 0, "bob"), /404/);
+  for (const i of [1.2, 3, -2]) await assert.rejects(check(i), /400/);
+  const before = await check(-1);
+  assert.equal(before.chapters[0].diagnostic.correct, false);
+  assert.equal(before.chapters[0].diagnostic.answer, 0);
+  assert.equal(before.chapters[0].completed, false);
+  assert.equal(before.chapters[0].practice.explanation, undefined);
+  await assert.rejects(check(0), /409/);
+  assert.deepEqual(await check(-1), before);
+  const after = await check(0, "practice");
+  assert.equal(after.chapters[0].practice.correct, true);
+  assert.equal(after.chapters[0].diagnostic.correct, false);
+  assert.deepEqual(await read(), after);
+  await check(1, "practice", 1);
+  await assert.rejects(check(0, "diagnostic", 1), /409/);
+});

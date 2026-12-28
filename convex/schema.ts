@@ -44,7 +44,19 @@ export const pathRequest = {
   level: v.union(v.literal("beginner"), v.literal("intermediate"), v.literal("advanced")),
   language: languageCode,
 };
-export const chapterContent = { title: v.string(), objective: v.string() };
+const check = {
+  question: v.string(),
+  choices: v.array(v.string()),
+  answer: v.number(),
+  explanation: v.string(),
+};
+const savedCheck = v.optional(v.object({ ...check, choice: v.optional(v.number()) }));
+const chapterBase = { title: v.string(), objective: v.string() };
+export const chapterContent = {
+  ...chapterBase,
+  diagnostic: v.optional(v.object(check)),
+  practice: v.optional(v.object(check)),
+};
 export const chapterRef = v.object({ id: v.string(), index: v.number() });
 export const pathReceipt = v.object({
   status: v.union(v.literal("complete"), v.literal("unknown"), v.literal("rejected")),
@@ -96,7 +108,9 @@ export default defineSchema({
     ),
     title: v.optional(v.string()),
     chapters: v.array(v.object({
-      ...chapterContent,
+      ...chapterBase,
+      diagnostic: savedCheck,
+      practice: savedCheck,
       jobId: v.union(v.id("jobs"), v.null()),
       completed: v.boolean(),
     })),

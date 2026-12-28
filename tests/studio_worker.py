@@ -221,6 +221,63 @@ def fixture(request):
     raise AssertionError("Unsupported offline fixture request")
 
 
+def _checks(i):
+    checks = [
+        [
+            (
+                "Which split gives fair shares?",
+                "Four equal areas",
+                ["One large and three small", "Any four pieces"],
+                "Each child must get the same area.",
+            ),
+            (
+                "A square has four equal tiles. How much is one?",
+                "One quarter",
+                ["Half", "All of it"],
+                "The tile covers one of four equal areas.",
+            ),
+        ],
+        [
+            (
+                "Two quarter tiles cover how much?",
+                "One half",
+                ["One quarter", "Three quarters"],
+                "Pair two of four tiles to cover half.",
+            ),
+            (
+                "How many quarters make half a pizza?",
+                "Two",
+                ["One", "Three"],
+                "Two matching pairs form the whole pizza.",
+            ),
+        ],
+        [
+            (
+                "How could you quarter a rectangle?",
+                "Halve each half",
+                ["Remove a corner", "Halve it once"],
+                "A second equal split produces four equal areas.",
+            ),
+            (
+                "How many of eight equal plots cover a quarter?",
+                "Two plots",
+                ["One plot", "Four plots"],
+                "Four pairs of plots make the whole garden.",
+            ),
+        ],
+    ]
+    return {
+        kind: dict(
+            scenario="Use a square of paper.",
+            question=q,
+            correct_answer_text=c,
+            wrong_answer_texts=d,
+            explanation=e,
+        )
+        for kind, (q, c, d, e) in zip(("diagnostic", "practice"), checks[i], strict=True)
+    }
+
+
 def outline(request):
     body = json.loads(request.content)
     if body["response_format"]["json_schema"]["name"] == "learning_path":
@@ -231,14 +288,17 @@ def outline(request):
                 "title": "Fractions by sharing",
                 "chapters": [
                     {
+                        **_checks(0),
                         "title": "What is one quarter?",
                         "objective": "Divide a square equally among four friends.",
                     },
                     {
+                        **_checks(1),
                         "title": "Combine two quarters",
                         "objective": "Show how two tiles cover half the square.",
                     },
                     {
+                        **_checks(2),
                         "title": "Share a new shape",
                         "objective": "Find a quarter of a rectangular garden.",
                     },

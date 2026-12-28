@@ -28,6 +28,11 @@ class ChapterSettings(ArtworkAndSpeech):
     language: Language
 
 
+class Response(Contract):
+    kind: Literal["diagnostic", "practice"]
+    choice: int = Field(strict=True, ge=-1, le=2)
+
+
 class Progress(Contract):
     completed: bool
 
@@ -48,6 +53,17 @@ def chapter_brief(path, index, settings):
         current["objective"],
         f"Learning path: {path['title']} ({path['level']}). Chapter {index + 1} of {len(chapters)}.",
     ]
+    result = current.get("practice", {}).get("correct")
+    if result is None:
+        result = current.get("diagnostic", {}).get("correct")
+    if result is False:
+        parts.append(
+            "Start from first principles. Draw a concrete comparison, explain the likely confusion and then check it with a new example."
+        )
+    elif result is True:
+        parts.append(
+            "Keep the recap short. Challenge the learner to transfer the idea to a less familiar situation."
+        )
     if index:
         parts.append(f"Build on the preceding idea: {chapters[index - 1]['objective']}")
     if index + 1 < len(chapters):
@@ -77,6 +93,12 @@ def install_paths(app, service, env, auth, queue_generation):
     def update(path_id: str, index: int, progress: Progress, owner: str = Depends(auth)):
         return service.call(
             "saveProgress", id=path_id, owner=owner, index=index, completed=progress.completed
+        )
+
+    @app.put("/v1/paths/{path_id}/chapters/{index}/check")
+    def check(path_id: str, index: int, answer: Response, owner: str = Depends(auth)):
+        return service.call(
+            "answerCheck", owner=owner, id=path_id, index=index, **answer.model_dump()
         )
 
     @app.post("/v1/paths/{path_id}/chapters/{index}/generate", status_code=202)

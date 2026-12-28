@@ -181,14 +181,15 @@ def verify(src, env):
         check_gallery(src, run)
         check_studio(src, run)
         return
-    # The gallery, unit suite and Studio integration have separate outputs.
-    # Join every task and propagate failures before allowing a push.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        gallery = pool.submit(check_gallery, src, run)
+    # Keep Chrome and video rendering out of the same peak memory window.
+    # Run two lanes, with the Python unit suite alongside the public gallery.
+    # Studio gets the machine to itself for the Convex and browser checks.
+    env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    with ThreadPoolExecutor(max_workers=1) as pool:
         units = pool.submit(check_python, run)
-        check_studio(src, run)
-        gallery.result()
+        check_gallery(src, run)
         units.result()
+    check_studio(src, run)
 
 
 def check_studio(src, run):

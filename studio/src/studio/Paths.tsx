@@ -26,6 +26,13 @@ import {
 } from "./SettingsPage";
 import { preparePlayback, type SubmittedPlayback } from "./playback";
 
+import {
+  Placement,
+  ChapterChecks,
+  type KnowledgeCheck,
+  type Answer,
+} from "./PathChecks";
+
 type Level = "beginner" | "intermediate" | "advanced";
 export type LearningPath = {
   id: string;
@@ -41,6 +48,8 @@ export type LearningPath = {
     objective: string;
     jobId: string | null;
     completed: boolean;
+    diagnostic?: KnowledgeCheck;
+    practice?: KnowledgeCheck;
   }[];
 };
 type Props = {
@@ -192,6 +201,17 @@ export function Paths({
       if (active.current) setCurrent(updated);
     });
   }
+  const answer: Answer = (index, kind, choice) => {
+    if (!path) return;
+    action(async () => {
+      const updated = await request<LearningPath>(
+        url(path.id) + "/chapters/" + index + "/check",
+        "PUT",
+        { kind, choice },
+      );
+      if (active.current) setCurrent(updated);
+    });
+  };
   const done = path?.chapters.filter((c) => c.completed).length ?? 0;
   const next = path?.chapters.findIndex((c) => !c.completed) ?? -1;
   return (
@@ -427,6 +447,12 @@ export function Paths({
             </p>
           ) : (
             <>
+              <Placement
+                key={path.id}
+                path={path}
+                locked={busy}
+                answer={answer}
+              />
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
                 <p role="status" className="text-sm font-medium">
                   {done} of {path.chapters.length} complete
@@ -461,6 +487,7 @@ export function Paths({
                 {path.chapters.map((c, i) => (
                   <li
                     key={i}
+                    id={"chapter-" + i}
                     className={
                       "rounded-2xl border bg-card p-5 " +
                       (i === next ? "border-primary" : "")
@@ -478,6 +505,12 @@ export function Paths({
                       {c.title}
                     </h2>
                     <p className={small + " mt-1 break-words"}>{c.objective}</p>
+                    <ChapterChecks
+                      path={path}
+                      locked={busy}
+                      answer={answer}
+                      index={i}
+                    />
                     <div className="mt-4 flex flex-wrap gap-2">
                       <button
                         className={i === next ? primary : button}
