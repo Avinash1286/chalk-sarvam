@@ -417,3 +417,9 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - The renderer now locates the five added scripts, handles stacked labels and tinted edges and uses the next drawing's onset to bound longer strokes. Replaying 20 saved boards located all 27 previously missed planned text groups without a new image request.
 - The planner now distinguishes fixed conditions from variables. It can correct a unique, exact quotation with one incorrect source ID. A shorter notes prompt separates evidence from response structure and prevents a repeated long quote from winning on word count alone.
 - Playback is verified separately from educational quality. The fresh recordings still contain scientific, diagram and timing defects. Keep them private. The final citation change has offline regression coverage.
+
+## Stage 25 · Judge materials
+
+- The [judge guide](JUDGES.md) walks through the public neuron activity, explains what private Studio adds and maps the lesson pipeline and Sarvam services. A worked teach-back example uses scripted answers. The playback table covers two fresh six-lesson batches and links to the four failed PDF follow-ups.
+- The [project description](SUBMISSION.md) and the README link to the interactive preview, public gallery and 90-second recording. The public example uses prepared tutor drawings and self-assessment.
+- [Tour production and verification](scripts/tour/README.md) cover the 1080p recording and both 15-second cuts. The checks compare audio with the existing lesson and verify complete playback, resolution, duration, waits and resets in Chrome. Only the three reviewed recordings are packaged for public viewing.

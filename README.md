@@ -2,33 +2,36 @@
 
 **Learn a New Skill · Sarvam Year-End Hackathon**
 
-**[Explore the public gallery](https://chalk-sarvam.vercel.app/)** · [Watch How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons)
+A diagram can show two neurons and still leave a learner wondering how a message crosses the gap. Chalk lets you follow the signal, interrupt the explanation, test a different condition and explain it back.
 
-**Learn from your notes** in [private Studio](STUDIO.md#read-key-concepts). Attach a PDF, check its key ideas, then choose a chapter or a question. Watch a narrated whiteboard lesson, follow the original pages, ask the tutor about an excerpt and replay the part you missed in practice.
+**[Try the interactive lesson](https://chalk-sarvam.vercel.app/lesson/neurons#explore)** · **[Watch the 90-second tour](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Guided-Tour.mp4)** · **[Read the judge guide](JUDGES.md)**
 
-[Try the public study guide](https://chalk-sarvam.vercel.app/lesson/neurons#notes) with an existing recording and a two-page companion PDF. Pick any of four ideas to jump to its explanation. Private uploads and generation are disabled on this site.
+### Start with the question
 
-Browse seven narrated examples in six languages without signing in. Open a lesson and choose **Practice** to check your understanding. Each question has a short explanation and a replay button that plays just the part of the video that explains the answer. You can retry the questions you missed or start over. [Gallery build and Chrome checks](showcase/README.md)
+1. Choose the axon in the sample notes. Follow the arrow to the end of the cell.
+2. Trace the route on the diagram. Try a wrong answer to see the hint.
+3. Compare the drawings with the calcium channel open and closed. Can you explain what crosses the gap?
 
-**See how it works** plays a captioned preview. [Try the guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided) to compare blocked and open calcium channels and explore how inputs trigger a signal. Step through the drawing, select हिन्दी to read the same explanation in Hindi, then resume the original recording at your saved time. This example runs in the browser without a microphone or model call.
+The public example works without sign-in. You can switch between Hindi and English while you practice. It uses prepared answers and a self-check. [Browse seven recorded lessons in six languages](https://chalk-sarvam.vercel.app/), compare bilingual captions and transcripts, and replay the exact passage behind a missed practice question. [New chat](https://chalk-sarvam.vercel.app/#ask) previews 14 languages. Public generation, recording and personal uploads are disabled.
 
-**In [private Studio](STUDIO.md#ask-chalk-on-the-live-board)**, choose Pause & review. Select a visible drawing or label and ask a question in English, Hindi, Bengali, Marathi, Tamil or Telugu. Chalk draws the answer on a separate board. You can interrupt, replay a step, change the response language or ask a follow-up. Choose the level of detail, try a prediction question or revisit an earlier answer across pauses. The original video stays intact. Voice mode uses Saaras v4, Sarvam 105B and Bulbul v4 Flash. [See the Chrome results](STUDIO.md#chrome-results-on-27-december-2026) for drawing and speech timing, interruption and playback continuity. It requires an enabled private worker.
+Jump directly to the [companion notes](https://chalk-sarvam.vercel.app/lesson/neurons#notes), the [guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided) or a [Bengali lesson with English captions](https://chalk-sarvam.vercel.app/lesson/blue-sky).
 
-**Study in two languages.** Open [Why Is the Sky Blue?](https://chalk-sarvam.vercel.app/lesson/blue-sky) and select **English** beside Practice. Listen in Bengali, follow English subtitles and compare both versions in the transcript. Switch during a question without losing your answer. The two English lessons offer Hindi text and the five other recordings offer English. Sarvam Translate provided drafts for the subtitles, questions and explanations. Each lesson keeps its original audio and drawings.
+### Take it further in private Studio
 
-[New chat](https://chalk-sarvam.vercel.app/#ask) previews the prompt box in 14 languages. English, Hindi, Bengali, Marathi, Tamil and Telugu have recorded examples and practice questions. The other eight are prompt previews. Public visitors can play saved lessons and download MP4s. Generation and voice recording stay private.
+- [Plan a learning path](STUDIO.md#learning-paths) from a goal. Try a prediction, generate the next chapter and apply it to a new situation.
+- [Learn from notes](STUDIO.md#read-key-concepts) by connecting PDF pages to narrated scenes and practice questions.
+- [Pause and ask](STUDIO.md#ask-chalk-on-the-live-board) about a visible part of the diagram. The tutor can draw a reply and take follow-ups. Choose different languages for the question and the answer.
+- Explain it back by voice or text, revisit the supporting scene and return to a due review. [Eleven lesson languages and known limitations](LANGUAGES.md).
 
-Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule. As the tutor explains scattering, the whiteboard fills in the path of the blue light. Chalk turns a question into a narrated lesson you can pause, replay and download.
+Sarvam 105B plans the explanation. Bulbul speaks it, Saaras times each phrase and Chalk reveals the corresponding pixels of each Pruna board. Playback can begin while later scenes are still rendering.
 
-[Watch the 15-second demo](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md) · [Measured quality and playback](QUALITY_REPORT.md) · [Release notes](RELEASE.md)
+[Chrome results for 20 generation attempts](BENCHMARKS.md) · [Historical quality checks](QUALITY_REPORT.md) · [Release notes](RELEASE.md)
 
-Sarvam 105B plans the lesson and directs each board. Bulbul speaks the script, Saaras measures the words, and Chalk reveals the matching parts of each Pruna drawing as you listen. The player can start before the last scene finishes. In ten consecutive local Chrome trials with live providers, median time from Generate to playback was **21.98 seconds**. [See all attempts and limitations](IMPLEMENTATION_STATUS.md#stage-6).
+### Run locally
 
-[See the latest tests](QUALITY_REPORT.md) for a side-by-side comparison of 73 drawn boards, fresh generation in Chrome, PDF study and playback under memory pressure. The public gallery keeps its reviewed recordings.
+Use Python 3.12, uv, Node 24, npm and Chrome. Run `uv sync --locked`, `npm ci` and `npm run build` from the repository root. Follow [Run Studio](STUDIO.md#run-studio) for local Convex, an account, the gateway and a worker. Paid operations are disabled by default. Start with the offline planner below to check the setup without credentials.
 
-**Stage 8 · Ask out loud or type.** Choose English, हिन्दी, বাংলা, मराठी, தமிழ் or తెలుగు in [Studio](STUDIO.md). Ask a question in that language, review the Saaras transcript and press Generate. You can also type in English and ask for a lesson in a different language. Sarvam writes the script, speaks it in your selected voice and times each reveal. Pruna draws the diagrams and their labels in a single image per scene.
-
-The private workspace runs on FastAPI, Convex and a Python worker. Keep a private gallery across restarts or configure [invite-only hosted sign-in](HOSTING.md). The separate [captioned demo page](showcase/) needs no account, API keys or worker. Fresh generation, dictation and automatic upload cleanup are disabled by default.
+The [public site](showcase/README.md) is a separate static build. Keep Studio, personal documents and provider credentials private. For managed sign-in see [hosted Studio](HOSTING.md).
 
 ## Try the planner
 
