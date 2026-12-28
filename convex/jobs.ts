@@ -20,7 +20,7 @@ const released = { lease: undefined, worker: undefined, expires: undefined };
 const duration = (job: Doc<"jobs">) => job.segments.reduce((a, b) => a + b, 0);
 const positive = (n: number) => Number.isFinite(n) && n > 0;
 
-async function owned(ctx: QueryCtx, args: { id: string; owner: string }) {
+export async function owned(ctx: QueryCtx, args: { id: string; owner: string }) {
   const id = ctx.db.normalizeId("jobs", args.id);
   const job = id && (await ctx.db.get("jobs", id));
   if (!job || job.owner !== args.owner) throw new ConvexError(404);
@@ -260,26 +260,29 @@ async function completedLesson(ctx: QueryCtx, job: Doc<"jobs">) {
   };
 }
 
+// Match the renderer's first frame at or after each absolute audio cut (25 fps).
+export function sceneCuts(job: Doc<"jobs">) {
+  return (job.sceneEnds ?? []).slice(0, -1).map((s) => Math.ceil(s * 25 - 1e-8) * 40);
+}
+
+export function sceneAt(job: Doc<"jobs">, atMs: number) {
+  if (job.status === "cancelled") throw new ConvexError(404);
+  if (!Number.isSafeInteger(atMs) || atMs < 0) throw new ConvexError(400);
+  const published = Math.round(duration(job) * 1000);
+  if (!published || atMs > published || (atMs === published && job.status !== "complete")) {
+    throw new ConvexError(409);
+  }
+  const previous = sceneCuts(job).filter((ms) => ms <= atMs);
+  return { scene: previous.length + 1, start: previous.at(-1) ?? 0, published };
+}
+
 export const context = internalQuery({
   args: { ...ownerArgs, atMs: v.number(), teachBack: v.optional(v.literal(true)) },
   handler: async (ctx, args) => {
     const job = await owned(ctx, args);
-    if (job.status === "cancelled") throw new ConvexError(404);
     const { atMs } = args;
-    if (!Number.isSafeInteger(atMs) || atMs < 0) throw new ConvexError(400);
-    const published = Math.round(duration(job) * 1000);
-    if (!published || atMs > published || (atMs === published && job.status !== "complete")) {
-      throw new ConvexError(409);
-    }
-
+    const { scene, start, published } = sceneAt(job, atMs);
     if (args.teachBack) return completedLesson(ctx, job);
-
-    // Match the renderer's first frame at or after each absolute audio cut (25 fps).
-    // One indexed lookup suffices even when paused midway through a long scene.
-    const cuts = (job.sceneEnds ?? []).slice(0, -1).map((s) => Math.ceil(s * 25 - 1e-8) * 40);
-    const previous = cuts.filter((ms) => ms <= atMs);
-    const scene = previous.length + 1;
-    const start = previous.at(-1) ?? 0;
     let end = 0;
     const index = job.segments.findIndex((seconds) => {
       end += seconds;

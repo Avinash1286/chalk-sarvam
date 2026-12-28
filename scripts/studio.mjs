@@ -1,5 +1,6 @@
 // Driven by check_studio.py with a temporary login. No provider credentials in Chrome.
 import { pathFlow } from "../studio/tests/paths.mjs";
+import { progressFlow } from "../studio/tests/progress.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -602,9 +603,12 @@ async function gallery(items) {
   assert.equal(await video.getAttribute("src"), items[1].url);
   // Offline browser contract. The preceding review used the real owner endpoint.
   const reviewUrl = "**/context?atMs=*";
-  step = "visual-practice";
-  await checkVisualPractice(page, reviewUrl, cue);
-  report.visualPractice = true;
+  if (!live) {
+    // Never persist fixture outcomes in a live account.
+    step = "visual-practice";
+    await checkVisualPractice(page, reviewUrl, cue);
+    report.visualPractice = true;
+  }
   step = "pause-and-review";
   const tutorUrl = "**/tutor";
   await page.route(reviewUrl, (route) =>
@@ -814,6 +818,11 @@ async function gallery(items) {
   await page.unroute(tutorUrl);
   assert.ok(await video.evaluate((v) => v.paused && v.controls));
   report.review = true;
+  if (!live) {
+    step = "revision";
+    await progressFlow(page, button, screenshot, items);
+    report.revision = true;
+  }
   await button("Delete").click();
   await button("Cancel").click();
   await page.getByRole("alertdialog").waitFor({ state: "hidden" });
@@ -860,6 +869,11 @@ async function gallery(items) {
   await page.getByLabel("Username").waitFor();
   assert.equal((await page.request.get(items[0].url)).status(), 401);
   await signIn("Visitor");
+  if (!live) {
+    const empty = await page.request.get(base + "/v1/revision");
+    assert.equal(empty.status(), 200);
+    assert.deepEqual((await empty.json()).items, []);
+  }
   await page.getByText("No chats yet. Start one above.").waitFor();
   assert.equal((await page.request.get(items[0].url)).status(), 404);
   for (const endpoint of ["sources", "practice"]) {

@@ -93,6 +93,12 @@ export const cueMaps = v.optional(v.array(v.object({
   })),
 })));
 
+export const activity = v.union(
+  v.literal("scene"), v.literal("doubt"), v.literal("practice"), v.literal("teachback"),
+  v.literal("identify"), v.literal("match"), v.literal("sequence"), v.literal("predict"),
+);
+export const grade = v.union(v.literal("again"), v.literal("known"));
+
 export default defineSchema({
   // Keep only the idempotency binding after a learner removes a path.
   pathKeys: defineTable({
@@ -122,6 +128,27 @@ export default defineSchema({
   })
     .index("by_owner", ["owner"])
     .index("by_queue", ["status", "expires"]),
+  // References only. Questions, notes and transcript text never enter a review record.
+  revisionCards: defineTable({
+    owner: v.string(),
+    job: v.id("jobs"),
+    document: v.optional(v.id("documents")),
+    kind: activity,
+    ref: v.string(),
+    scene: v.number(),
+    atMs: v.number(),
+    attempts: v.number(),
+    known: v.number(),
+    step: v.number(),
+    due: v.number(),
+    updatedAt: v.number(),
+    recent: v.array(v.object({
+      key: v.string(), time: v.number(), grade, review: v.boolean(),
+    })),
+  })
+    .index("by_owner", ["owner"])
+    .index("by_source", ["job", "kind", "ref"])
+    .index("by_document", ["document"]),
   tutorRequests: defineTable({
     digest: v.string(),
     started: v.number(),

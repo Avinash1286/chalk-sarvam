@@ -1,7 +1,8 @@
 /** Immutable source notes with owner-local de-duplication. */
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { fileRef } from "./schema";
 import { download, verifyUpload } from "./storage";
 
@@ -91,6 +92,21 @@ export const document = internalQuery({
   },
 });
 
+async function purgeCards(ctx: MutationCtx, document: Id<"documents">) {
+  const cards = await ctx.db.query("revisionCards")
+    .withIndex("by_document", (q) => q.eq("document", document)).take(32);
+  for (const card of cards) await ctx.db.delete("revisionCards", card._id);
+  if (cards.length === 32)
+    await ctx.scheduler.runAfter(0, internal.documents.purgePractice, { document });
+}
+
+export const purgePractice = internalMutation({
+  args: { document: v.id("documents") },
+  handler: async (ctx, { document }): Promise<void> => {
+    if (!(await ctx.db.get("documents", document))) await purgeCards(ctx, document);
+  },
+});
+
 export const deleteDocument = internalMutation({
   args: ownerArgs,
   handler: async (ctx, args) => {
@@ -104,6 +120,7 @@ export const deleteDocument = internalMutation({
       await ctx.db.delete("documentFiles", file._id);
     }
     await ctx.db.delete("documents", _id);
+    await purgeCards(ctx, _id);
     return { deleted: true };
   },
 });

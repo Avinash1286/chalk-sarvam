@@ -96,7 +96,13 @@ export const purge = internalMutation({
       if (await ctx.db.system.get("_storage", storageId)) await ctx.storage.delete(storageId);
       await ctx.db.delete("files", file._id);
     }
-    if (files.length > batchSize) await ctx.scheduler.runAfter(0, internal.storage.purge, { job });
+    const cards = await ctx.db
+      .query("revisionCards")
+      .withIndex("by_source", (q) => q.eq("job", job))
+      .take(batchSize);
+    for (const card of cards) await ctx.db.delete("revisionCards", card._id);
+    if (files.length > batchSize || cards.length === batchSize)
+      await ctx.scheduler.runAfter(0, internal.storage.purge, { job });
   },
 });
 

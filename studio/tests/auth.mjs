@@ -53,6 +53,7 @@ try {
   const gate = Promise.withResolvers();
   const calls = [];
   const errors = [];
+  const attempts = new Map();
   let mode = "unknown";
   let signedIn = false;
   context.on("page", (p) => p.on("pageerror", (e) => errors.push(e.message)));
@@ -94,6 +95,13 @@ try {
       case "DELETE /v1/session":
         signedIn = false;
         return route.fulfill({ status: 204 });
+      case "POST /v1/jobs/lesson/revision": {
+        assert.ok(signedIn);
+        const id = req.headers()["idempotency-key"];
+        assert.ok(id && !attempts.has(id));
+        attempts.set(id, req.postDataJSON());
+        return route.fulfill({ json: { saved: true } });
+      }
       case "GET /v1/jobs":
         return route.fulfill({ json: { items: [], cursor: null } });
       default:
@@ -160,6 +168,11 @@ try {
   await button("Sign out").click();
   await button("Sign in").waitFor();
   assert.equal(calls.filter((key) => key.endsWith("auth/logout")).length, 1);
+  assert.deepEqual([...attempts.values()], [
+    { kind: "practice", atMs: 0, concept: "c1", result: "again" },
+    { kind: "practice", atMs: 6000, concept: "c2", result: "known" },
+    { kind: "practice", atMs: 0, concept: "c1", result: "known" },
+  ]);
   assert.deepEqual(errors, []);
   console.log(
     "Chrome sign-in, callback, cross-tab session, PDF study, practice, dictation, language settings and logout checks passed.",

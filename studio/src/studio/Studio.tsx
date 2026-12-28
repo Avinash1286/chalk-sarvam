@@ -73,9 +73,18 @@ import {
   type StudyNotes,
 } from "./study";
 import { Paths } from "./Paths";
+import { Progress } from "./Progress";
+import { StudyMemory, type Jump } from "./Memory";
 import "./wbev.css";
 
 type Session = Awaited<ReturnType<typeof bootstrap>>;
+const viewLabels: Record<StudioView, [string, string]> = {
+  chat: ["Chalk AI studio", "Create a visual explanation"],
+  gallery: ["Gallery", "Browse finished explainers"],
+  settings: ["Settings", "Defaults, images and narration"],
+  paths: ["Learning paths", "Choose your next chapter"],
+  progress: ["My learning", "Review and continue"],
+};
 export default function Studio() {
   const startup = useRef<ReturnType<typeof restoreSession> | undefined>(
     undefined,
@@ -257,6 +266,7 @@ function Workspace({
   } | null>(null);
   const request = { ...draft, topic };
   const [pathId, setPathId] = useState<string | null>(null);
+  const [jump, setJump] = useState<Jump | null>(null);
   const [view, setView] = useState<StudioView>("chat"),
     [collapsed, setCollapsed] = useState(false),
     [mobileOpen, setMobileOpen] = useState(false),
@@ -320,6 +330,7 @@ function Workspace({
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   function openView(next: StudioView) {
     microphone.cancel();
+    setJump(null);
     navigation.current++;
     setPlayback(null);
     setView(next);
@@ -837,6 +848,7 @@ function Workspace({
         onSelectChat={openJob}
         onDeleteChat={requestDelete}
         onOpenPaths={() => openView("paths")}
+        onOpenProgress={() => openView("progress")}
         onOpenGallery={() => openView("gallery")}
         onOpenSettings={() => openSettings()}
         userLabel={user.display_name}
@@ -869,22 +881,10 @@ function Workspace({
           <BrandMark size={26} />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-foreground">
-              {view === "gallery"
-                ? "Gallery"
-                : view === "paths"
-                  ? "Learning paths"
-                  : view === "settings"
-                    ? "Settings"
-                    : "Chalk AI studio"}
+              {viewLabels[view][0]}
             </p>
             <p className="truncate text-xs text-muted-foreground">
-              {view === "gallery"
-                ? "Browse finished explainers"
-                : view === "paths"
-                  ? "Choose your next chapter"
-                  : view === "settings"
-                    ? "Defaults, images and narration"
-                    : "Create a visual explanation"}
+              {viewLabels[view][1]}
             </p>
           </div>
         </header>
@@ -914,15 +914,29 @@ function Workspace({
             </p>
           </div>
         )}
-        <div
+        <StudyMemory
+          jump={jump}
+          open={() => openView("progress")}
           className={
             "min-h-0 flex-1" +
-            (view === "settings" || view === "paths"
+            (view === "settings" || view === "paths" || view === "progress"
               ? " overflow-y-auto scrollbar-thin"
               : "")
           }
         >
-          {view === "paths" ? (
+          {view === "progress" ? (
+            <Progress
+              jobs={jobs}
+              openLesson={(job, atMs) => {
+                openJob(job);
+                setJump({ job, atMs });
+              }}
+              openPath={(id) => {
+                setPathId(id);
+                openView("paths");
+              }}
+            />
+          ) : view === "paths" ? (
             <Paths
               defaults={defaults}
               config={config}
@@ -986,7 +1000,7 @@ function Workspace({
               locked={fieldsLocked}
             />
           )}
-        </div>
+        </StudyMemory>
       </main>
       {notesDialog && (
         <NotesDialog

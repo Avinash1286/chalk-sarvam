@@ -386,3 +386,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - A separate private tutor exercise takes the learner’s own proposed change and predicted outcome for a selected region. It requires an explicit send. Local rounds need no provider call.
 - Offline coverage check on 17 saved renders with unique video hashes. At the last frame of each of 39 scenes, 34 offered an exercise. Identification and ordering were available in 32 scenes, next-line prediction in 29 and label placement in 16. Five scenes abstained. These counts measure availability, not grading accuracy.
 - Browser coverage compares the held pixels with the video and uses a controlled cue map to test all four modes, deliberate errors, retry, keyboard focus, mobile layout and return to the same timestamp.
+
+## Stage 21 · My learning
+
+- Added [private revision](REVISION.md) with chapter progress, paired checks, automatically linked exercise and teach-back outcomes, a flashcard deck and time-specific bookmarks.
+- Cards keep source references and short grade histories. Ownership, concurrent grades and cleanup are checked in Convex. Reviews use server time. A second success before the due date cannot skip an interval.
+- Original video stills support location recall. Label cards cover the text until reveal. Sequence cards shuffle their clues separately from the answer. Unavailable mappings fall back to recall from the original explanation.
+- Verification covers account isolation, deletion, retry keys, early practice, typed answers, scene boundaries, phone layout, reload and a paused return to the same frame.

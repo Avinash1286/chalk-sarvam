@@ -7,6 +7,8 @@ import {
 } from "react";
 import { Play, Square } from "lucide-react";
 import { ApiError, request, type VideoJob } from "./api";
+import { useMemory } from "./Memory";
+import { practiceOutcome } from "./revision";
 import {
   advance,
   answerQuestion,
@@ -99,6 +101,7 @@ function Quiz({
   visible,
 }: Props & { items: Exercise[] }) {
   const [round, setRound] = useState(() => startRound(items));
+  const memory = useMemory();
   const [playing, setPlaying] = useState(false);
   const [playError, setPlayError] = useState("");
   const session = useRef<AbortController | null>(null);
@@ -173,9 +176,14 @@ function Quiz({
       });
   }
   function answer(pick?: number | boolean) {
-    setRound((r) =>
-      pick === undefined ? { ...r, revealed: true } : answerQuestion(r, pick),
-    );
+    const next =
+      pick === undefined
+        ? { ...round, revealed: true }
+        : answerQuestion(round, pick);
+    if (next === round) return;
+    if (pick !== undefined)
+      void memory.save(job.id, practiceOutcome(item, pick));
+    setRound(next);
     // The action that triggered this is now disabled or has left the DOM.
     requestAnimationFrame(() => {
       feedback.current?.focus({ preventScroll: true });

@@ -22,6 +22,7 @@ from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
 from .options import Generation, Preferences, catalog
 from .paths import install_paths
+from .revision import install_revision
 from .run import _encode
 from .sources import practice, sources
 
@@ -113,6 +114,7 @@ def create_app(env=None, *, control=None):
         raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
     install_documents(app, service, env, auth)
+    install_revision(app, service, auth)
     install_dictation(app, service, env, auth)
     install_live(app, service, env, auth)
     gateway_listen(app, service, env, accounts, hosted)

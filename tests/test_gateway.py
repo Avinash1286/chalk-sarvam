@@ -73,6 +73,13 @@ async def studio(anyio_backend, session_store):
             if not row["segments"]:
                 return httpx.Response(409)
             return httpx.Response(200, json={"scene": 1, "atMs": 1500})
+        if path in {
+            "/internal/revision",
+            "/internal/recordActivity",
+            "/internal/reviewCard",
+            "/internal/forgetCard",
+        }:
+            return httpx.Response(200, json=body)
         return httpx.Response(200, json=row)
 
     control = Control(ENV, "gateway", transport=httpx.MockTransport(send))
@@ -140,6 +147,45 @@ async def test_context_requires_owner_and_a_published_pause_point(studio):
     response = await client.get(url + "1500", headers=AUTH)
     assert response.json() == {"scene": 1, "atMs": 1500, "tutor": False}
     assert response.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.anyio
+async def test_revision_is_owner_only_and_records_no_conversation(studio):
+    client, _, calls = studio
+    headers = {**AUTH, "Idempotency-Key": "once"}
+    url = JOB + "/revision"
+    payload = {"kind": "practice", "atMs": 2040, "result": "again", "concept": "c2"}
+    assert (await client.get("/v1/revision")).status_code == 401
+    assert (await client.post(url, json=payload, headers=AUTH)).status_code == 422
+    for extra in ({"owner": "x"}, {"answer": "text"}, {"atMs": True}, {"concept": "question"}):
+        assert (await client.post(url, json=payload | extra, headers=headers)).status_code == 422
+    assert not calls
+    digest = hashlib.sha256(b"once").hexdigest()
+    saved = await client.post(url, json=payload, headers=headers)
+    assert saved.json() == {**payload, "id": "123", "owner": OWNER, "key": digest}
+    assert saved.headers["cache-control"] == "private, no-store"
+    for event in (
+        {"kind": "scene"},
+        {"kind": "doubt", "atMs": 56},
+        {"kind": "teachback", "atMs": 88, "result": "known"},
+        {"kind": "match", "atMs": 253, "result": "again"},
+    ):
+        assert (await client.post(url, json=event, headers=headers)).status_code == 200
+    page = await client.get("/v1/revision?cursor=next", headers=AUTH)
+    assert page.json() == {"owner": OWNER, "cursor": "next"}
+    review = {"result": "known", "attempts": 2}
+    rated = await client.put("/v1/revision/card", json=review, headers=headers)
+    assert rated.json() == {**review, "owner": OWNER, "key": digest, "id": "card"}
+    assert (await client.delete("/v1/revision/card", headers=AUTH)).json() == {
+        "id": "card",
+        "owner": OWNER,
+    }
+    ticket = (await client.post(JOB + "/tickets", headers=AUTH)).json()["path"]
+    assert (await client.get(ticket)).status_code == 200
+    assert (await client.get("/v1/revision")).status_code == 401
+    assert (
+        await client.post(url, json=payload, headers={"Idempotency-Key": "once"})
+    ).status_code == 401
 
 
 @pytest.mark.anyio

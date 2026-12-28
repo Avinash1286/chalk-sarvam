@@ -5,6 +5,7 @@ import {
   Clock3,
   Images,
   Route,
+  ChartNoAxesColumnIncreasing,
   Loader2,
   LogOut,
   MessageSquare,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import type { VideoJob } from "./api";
 import { isActive, statusLabel } from "./jobPresentation";
-export type StudioView = "chat" | "gallery" | "paths" | "settings";
+export type StudioView = "chat" | "gallery" | "paths" | "progress" | "settings";
 export function BrandMark({
   className = "",
   size = 28,
@@ -73,6 +74,7 @@ interface Props {
   onSelectChat: (id: string) => void;
   onDeleteChat: (job: VideoJob) => void;
   onOpenPaths: () => void;
+  onOpenProgress: () => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
   userLabel: string;
@@ -90,6 +92,7 @@ export function Sidebar({
   onSelectChat,
   onDeleteChat,
   onOpenPaths,
+  onOpenProgress,
   onOpenGallery,
   onOpenSettings,
   userLabel,
@@ -194,6 +197,15 @@ export function Sidebar({
         </button>
         <button
           type="button"
+          title="My learning"
+          aria-label="My learning"
+          onClick={onOpenProgress}
+          className={rail + (view === "progress" ? " bg-sidebar-accent" : "")}
+        >
+          <ChartNoAxesColumnIncreasing className="size-5" />
+        </button>
+        <button
+          type="button"
           title="Gallery"
           aria-label="Gallery"
           onClick={onOpenGallery}
@@ -276,7 +288,7 @@ export function Sidebar({
             <PanelLeftClose className="size-4" />
           </button>
         </div>
-        <div className="flex flex-col gap-2 px-3 pt-3">
+        <div className="flex max-h-[44dvh] shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-3 pb-1 [&>button]:shrink-0">
           <button
             type="button"
             onClick={onNewChat}
@@ -296,6 +308,18 @@ export function Sidebar({
           >
             <Route className="size-4" />
             Learning paths
+          </button>
+          <button
+            type="button"
+            onClick={onOpenProgress}
+            aria-current={view === "progress" ? "page" : undefined}
+            className={
+              "flex h-11 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-medium shadow-sm hover:bg-accent " +
+              (view === "progress" ? "ring-2 ring-ring" : "")
+            }
+          >
+            <ChartNoAxesColumnIncreasing className="size-4" />
+            My learning
           </button>
           <button
             type="button"

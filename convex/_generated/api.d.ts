@@ -15,6 +15,7 @@ import type * as documents from "../documents.js";
 import type * as http from "../http.js";
 import type * as jobs from "../jobs.js";
 import type * as paths from "../paths.js";
+import type * as revision from "../revision.js";
 import type * as sessionSchema from "../sessionSchema.js";
 import type * as sessions from "../sessions.js";
 import type * as storage from "../storage.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   jobs: typeof jobs;
   paths: typeof paths;
+  revision: typeof revision;
   sessionSchema: typeof sessionSchema;
   sessions: typeof sessions;
   storage: typeof storage;

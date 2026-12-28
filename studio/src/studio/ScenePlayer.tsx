@@ -10,12 +10,13 @@ import { StudyGuide } from "./StudyGuide";
 import { BookOpen, Presentation } from "lucide-react";
 import { newSession } from "./live/lesson";
 import { Moment } from "./live/ReviewPanel";
-import type { TeachBackResult } from "./live/teachBack";
+import { teachOutcome, visualOutcome } from "./revision";
 import { hold, type Pause } from "./live/moment";
 import { loadHls, workerPath } from "./hls";
 import { fileUrl, mediaUrl } from "./api";
 import type { VideoJob } from "./api";
 import { isActive } from "./jobPresentation";
+import { SaveForReview, useMemory } from "./Memory";
 import {
   alignOpeningFrame,
   observePublication,
@@ -30,12 +31,10 @@ type Issue = "unsupported" | "playback";
 
 export function ScenePlayer({
   tutorEnabled,
-  onTeachBack,
   job,
   playback,
 }: {
   tutorEnabled: boolean;
-  onTeachBack?: (result: TeachBackResult) => void;
   job: VideoJob;
   playback: SubmittedPlayback | null;
 }) {
@@ -46,7 +45,11 @@ export function ScenePlayer({
   const firstBatch = useRef<FirstBatch | null>(null);
   const pendingManifest = useRef<(() => void) | null>(null);
   const connection = useRef<AbortSignal | null>(null);
-  const bookmark = useRef({ time: 0, playing: false });
+  const memory = useMemory();
+  const bookmark = useRef({
+    time: memory.jump?.job === job.id ? memory.jump.atMs / 1000 : 0,
+    playing: false,
+  });
   const [session] = useState(newSession);
   const held = useRef<Pause | null>(null);
   const replaying = useRef(false);
@@ -378,7 +381,12 @@ export function ScenePlayer({
       {review ? (
         <Moment
           teaching={teaching}
-          onTeachBack={onTeachBack}
+          onTeachBack={(result) =>
+            void memory.save(job.id, teachOutcome(result))
+          }
+          onVisualAttempt={(result) =>
+            void memory.save(job.id, visualOutcome(result))
+          }
           session={session}
           jobId={job.id}
           pause={review}
@@ -411,6 +419,11 @@ export function ScenePlayer({
               )}
           </div>
         )
+      )}
+      {review ? (
+        <SaveForReview key={review.atMs} job={job.id} atMs={review.atMs} />
+      ) : (
+        job.status === "ready" && <SaveForReview job={job.id} />
       )}
       {job.study && (
         <StudyGuide
