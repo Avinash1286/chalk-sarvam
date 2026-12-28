@@ -410,3 +410,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - The [public walkthrough](https://chalk-sarvam.vercel.app/lesson/neurons#explore) pairs the neuron recording with two pages of notes, a diagram exercise, a guided drawing, a teach-back checklist and a progress summary. English and Hindi share the same selections.
 - The walkthrough labels prepared tutor answers and self-assessment. Visitors can repeat a step or reset everything. Leaving clears the preview, no personal data is uploaded and generation remains private.
 - Chrome checks cover keyboard navigation, pointer selection, changing languages, clearing progress and keeping the microphone and private API inaccessible. The three standalone demo recordings have a separate hash-checked packaging step.
+
+## Stage 24 · Reliability and lesson review
+
+- [Two fresh six-lesson Chrome runs and eight focused follow-ups](BENCHMARKS.md) tested playback, streamed generation, MP4 ranges, rendering and subject accuracy. The second complete batch began at a median of 18.247 s. All six started within 22 s with zero waits, resets or extra image calls. Four additional PDF trials stopped before completion.
+- The renderer now locates the five added scripts, handles stacked labels and tinted edges and uses the next drawing's onset to bound longer strokes. Replaying 20 saved boards located all 27 previously missed planned text groups without a new image request.
+- The planner now distinguishes fixed conditions from variables. It can correct a unique, exact quotation with one incorrect source ID. A shorter notes prompt separates evidence from response structure and prevents a repeated long quote from winning on word count alone.
+- Playback is verified separately from educational quality. The fresh recordings still contain scientific, diagram and timing defects. Keep them private. The final citation change has offline regression coverage.

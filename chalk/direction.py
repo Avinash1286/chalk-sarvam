@@ -120,14 +120,75 @@ def _receiving_view(job: dict) -> str:
     )
 
 
+def _swing_definition(job: dict) -> bool:
+    notes = job.get("notes")
+    if not notes or not re.search(r"\bpendulums?\b", job["topic"], re.I) or _comparison(job):
+        return False
+    evidence = [e["quote"] for c in notes["concepts"] for e in c["evidence"]]
+    return len(evidence) == 1 and bool(re.search(r"\b(?:full|complete) swing\b", evidence[0], re.I))
+
+
 def _geometry(job: dict, teaching: dict) -> str:
+    if trial := teaching.get("cited_comparison"):
+        return trial["layout"]
     if trials := teaching.get("comparisons_in_order") or teaching.get("progression"):
         if job["is_opening"] or job["is_finale"]:
             return trials[int(job["is_finale"])]["layout"]
     return teaching["geometry"]
 
 
-def _synapse_view(job: dict) -> str:
+def _before_release(job: dict) -> bool:
+    """Naming a storage sac or opening an ion channel does not open the sac."""
+    if job.get("notes") or not visual_key(job["topic"]):
+        return False
+    if not (_mentions(job, "vesicle") or _mentions(job, "tiny sac")):
+        return False
+    # Preserve the receiving-cell view and scenes that actually describe release or travel.
+    return not any(
+        _mentions(job, term)
+        for term in (
+            "fuse",
+            "fusion",
+            "merge",
+            "merged",
+            "merging",
+            "release",
+            "released",
+            "releasing",
+            "diffuse",
+            "diffusion",
+            "diffusing",
+            "spill",
+            "receptor",
+            "threshold",
+        )
+    )
+
+
+def _arrival_view(job: dict) -> str:
+    view = (
+        "One magnified synapse. A pale blue sending terminal fills the left half. "
+        "A peach dendrite faces its smooth right edge across an EMPTY white gap. "
+    )
+    if _mentions(job, "axon"):
+        view += "A slender blue axon joins the bulb from the left. "
+    if any(_mentions(job, word) for word in ("impulse", "voltage", "signal")):
+        view += (
+            "One short amber arrow points right inside the blue cell and stops inside the bulb. "
+        )
+    view += (
+        "Two closed round vesicles sit fully inside the bulb, clear of its edge. "
+        "Keep every tiny teal dot enclosed in a vesicle. "
+    )
+    if _mentions(job, "calcium"):
+        view += (
+            "Purple calcium ions enter through a pore in the TOP blue edge, ending in the "
+            "blue cytoplasm above the vesicles. Keep the gap completely clear."
+        )
+    return view.strip()
+
+
+def _synapse_view(job: dict, *, prior_prompts: bool = False) -> str:
     """A wide view must not leak close-up events from a later board."""
     if job.get("notes") or not visual_key(job["topic"]):
         return ""
@@ -135,6 +196,8 @@ def _synapse_view(job: dict) -> str:
         _mentions(job, term) for term in ("receptor", "threshold", "receiving neuron", "dendrite")
     ):
         return _receiving_view(job)
+    if not prior_prompts and _before_release(job):
+        return _arrival_view(job)
     if any(_mentions(job, word) for word in ("vesicle", "fuse", "fusion", "tiny sac")):
         return (
             "One magnified synapse. The blue terminal fills the LEFT half. A curved peach "
@@ -185,7 +248,10 @@ def _palette(job: dict) -> dict:
 
 
 def _comparison(job: dict) -> dict | None:
-    trials = job.get("quality_contract", {}).get("teaching", {}).get("comparisons_in_order")
+    teaching = job.get("quality_contract", {}).get("teaching", {})
+    if trial := teaching.get("cited_comparison"):
+        return trial
+    trials = teaching.get("comparisons_in_order")
     if trials and (job["is_opening"] or job["is_finale"]):
         return trials[int(job["is_finale"])]
     return None
@@ -222,7 +288,9 @@ def _heading(job: dict, legacy: bool) -> str:
     return title
 
 
-def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dict:
+def _request(
+    job: dict, correction: dict | None, *, legacy: bool = False, prior_prompts: bool = False
+) -> dict:
     schema = Direction.model_json_schema()
     definitions = schema.pop("$defs")
     features = {f"ink_{n}": phrase for n, phrase in enumerate(job["phrases"], 1)}
@@ -248,7 +316,10 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
         if not visual_key(job["topic"]):
             if not job.get("notes") and (
                 reference := diagram_guidance(
-                    job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+                    job["topic"],
+                    language=job.get("language", DEFAULT_LANGUAGE),
+                    prior=prior_prompts,
+                    phrases=job.get("phrases"),
                 )
             ):
                 # Keep one authoritative geometry for the illustrator. A plan
@@ -299,14 +370,24 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
                 content["layout_guide"] = geometry
                 content.pop("previous_layout", None)
                 content.pop("visual_conventions", None)
+        if not prior_prompts and _swing_definition(job):
+            content.pop("previous_layout", None)
+            content["layout_guide"] = (
+                "One pendulum, one pivot and one bob. Introduce the pivot and string, "
+                "then the bob, then a shallow dashed swing arc. Finish with the small "
+                "return arrow on that arc. Each beat adds a different mark. No second bob."
+            )
+            content["geometry"] = content["layout_guide"]
         if _comparison(job):
             content["label_policy"] = (
                 "Label only a visible object or the changed property, using its spoken name. "
                 "No force arrows. Never label an action or conclusion such as cancel or change. "
                 "Give both cases the same baseline and scale."
             )
-        if view := _synapse_view(job):
+        if view := _synapse_view(job, prior_prompts=prior_prompts):
             content["layout_guide"] = view
+            if not prior_prompts and _before_release(job) and view != _receiving_view(job):
+                palette.pop("receptors", None)
             content.pop("scientific_drawing", None)
             # Conventions for later scenes can introduce unspoken objects.
             content.pop("visual_conventions", None)
@@ -365,7 +446,9 @@ Do not repeat the heading.
     }
 
 
-def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict, str]:
+def _compile(
+    job: dict, draft: Direction, *, legacy: bool = False, prior_prompts: bool = False
+) -> tuple[dict, str]:
     scene = job["scene_plan"]
     plan = job["lesson_plan"]
     heading = {"text": _heading(job, legacy), "alignment": plan["heading_placement"]["alignment"]}
@@ -405,10 +488,24 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
     if not legacy:
         if not job.get("notes") and (
             reference := diagram_guidance(
-                job["topic"], language=job.get("language", DEFAULT_LANGUAGE)
+                job["topic"],
+                language=job.get("language", DEFAULT_LANGUAGE),
+                prior=prior_prompts,
+                phrases=job.get("phrases"),
             )
         ):
             board["physical_reference"] = reference
+            if reference != diagram_guidance(
+                job["topic"], language=job.get("language", DEFAULT_LANGUAGE), prior=prior_prompts
+            ):
+                # A scene-specific state supersedes incompatible suggestions from
+                # the rough plan. Keep the label anchors and actual source image.
+                board["layout"] = reference
+                board.pop("physical_reference")
+                board["features"] = [
+                    {"position": b.position, "labels": [label.model_dump() for label in b.labels]}
+                    for b in draft.beats
+                ]
         board["spacing"] = (
             "Join physically connected parts. Leave distinct white gaps between independent "
             "features, arrow tips and contours. Leave white space on every side of each label."
@@ -470,12 +567,20 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
                 board["layout"] = geometry
             else:
                 board["geometry"] = geometry
-        view = _synapse_view(job)
+        view = _synapse_view(job, prior_prompts=prior_prompts)
         if view:
             board["layout"] = view
             if view == _receiving_view(job):
                 board.pop("anatomy", None)
-            if job["is_opening"] and "axon" in view:
+            elif not prior_prompts and _before_release(job):
+                palette.pop("receptors", None)
+                board.pop("membranes", None)
+                board["anatomy"] = (
+                    "Intact circular sacs with continuous outlines. Leave a thin blue space "
+                    "between each closed sac and the smooth terminal membrane. Keep the "
+                    "entire white gap free of dots and arrows."
+                )
+            elif job["is_opening"] and "axon" in view:
                 board.pop("membranes", None)
                 board.pop("anatomy", None)
                 board["palette_for_visible_features_only"] = {
@@ -509,6 +614,13 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
     """Review once locally. Only an unusable creative answer permits a correction."""
     initial = directory / "direction" / "request.json"
     legacy = initial.is_file() and initial.read_bytes() == _encode(_request(job, None, legacy=True))
+    # Replay a previously paid layout only when the full original request agrees.
+    prior_prompts = (
+        not legacy
+        and initial.is_file()
+        and initial.read_bytes() == _encode(_request(job, None, prior_prompts=True))
+    )
+    revision = {"legacy": legacy, "prior_prompts": prior_prompts}
     correction = None
     for attempt in ("direction", "correction"):
         turn = directory / attempt
@@ -516,7 +628,7 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
         if correction and "prior" in correction:
             saved = turn / "request.json"
             if not saved.is_file() or saved.read_bytes() != _encode(
-                _request(job, correction, legacy=legacy)
+                _request(job, correction, **revision)
             ):
                 correction = {
                     "fix_fields": correction["fix_fields"],
@@ -532,7 +644,7 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
             client=client,
             key=key,
             url=ENDPOINT,
-            body=_request(job, correction, legacy=legacy),
+            body=_request(job, correction, **revision),
         )
         try:
             data, metadata = read_completion(raw, streaming=False)
@@ -614,7 +726,7 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
                 if len(draft.beats[target].labels) < 3:
                     draft.beats[target].labels.append(label)
                     seen.add(key_text)
-        director, prompt = _compile(job, draft, legacy=legacy)
+        director, prompt = _compile(job, draft, **revision)
         freeze(directory / "director.json", _encode(director))
         freeze(directory / "prompt.json", prompt.encode("utf-8"))
         return director, prompt

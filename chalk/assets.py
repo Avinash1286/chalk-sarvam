@@ -59,7 +59,12 @@ def _load(directory: Path) -> tuple[LessonRequest, list[dict]]:
         if sent != lesson_brief(brief, classic=classic):
             raise ValueError
         plan, _ = read_reply(raw, brief, streaming=original["stream"])
+        if brief.notes and _encode(plan.model_dump()) != (directory / "plan.json").read_bytes():
+            plan, _ = read_reply(raw, brief, streaming=original["stream"], prior=True)
         jobs = director_inputs(plan, brief, classic=classic)
+        if brief.notes and _encode(jobs) != (directory / "directors.json").read_bytes():
+            # An earlier paid plan may have counted a fixed condition as a variable.
+            jobs = director_inputs(plan, brief, classic=classic, prior=True)
         if (
             _encode(plan.model_dump()) != (directory / "plan.json").read_bytes()
             or _encode(jobs) != (directory / "directors.json").read_bytes()

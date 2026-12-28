@@ -149,3 +149,23 @@ def test_saved_plan_replay_checks_exact_evidence(tmp_path, orbit):
     (folder / "brief.json").write_text(brief.model_dump_json(), encoding="utf8")
     with pytest.raises(RunError, match="unmodified"):
         assets._load(folder)
+
+
+def test_only_a_unique_exact_quote_repairs_a_single_wrong_citation(orbit):
+    notes = material()
+    quote = "A curved orbit changes direction."
+    notes["concepts"][1]["evidence"][0]["quote"] = quote
+    request = LessonRequest(topic=TOPIC, seconds=60, notes=notes)
+    proposal = cited(orbit)
+    first = proposal["scenes"][0]
+    first.update(micro_idea=quote, source_ids=["c2"])
+    assert normalize_plan(proposal, request).scenes[0].source_ids == ["c7"]
+    assert normalize_plan(proposal, request, prior=True).scenes[0].source_ids == ["c2"]
+    first["micro_idea"] = quote + " Extra information."
+    assert normalize_plan(proposal, request).scenes[0].source_ids == ["c2"]
+    first["micro_idea"] = quote
+    first["source_ids"] = ["c2", "c7"]
+    assert normalize_plan(proposal, request).scenes[0].source_ids == ["c2", "c7"]
+    first["source_ids"] = ["c2"]
+    request.notes.concepts[0].evidence[0].quote = quote
+    assert normalize_plan(proposal, request).scenes[0].source_ids == ["c2"]

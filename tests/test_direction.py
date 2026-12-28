@@ -117,6 +117,90 @@ def test_only_request_calcium_illustration_when_explained(job, calcium):
     assert ("calcium" in json.loads(prompt)["anatomy"]) is calcium
 
 
+@pytest.mark.parametrize("opening", [True, False])
+def test_closed_vesicles_until_the_spoken_release(job, opening):
+    job.update(
+        topic="How do neurons communicate?",
+        is_opening=opening,
+        phrases=[
+            "How does a message cross the gap?",
+            "Voltage travels along the axon to a terminal full of vesicles.",
+            "Calcium ions enter the cytoplasm through channels.",
+        ],
+    )
+    job["scene_plan"].update(
+        title="Impulse arrival",
+        micro_idea="Calcium enters the sending terminal.",
+        visual_topology="Show an open pocket at right and teal dots crossing the gap.",
+    )
+    draft = Direction(
+        teaching_point="Calcium enters the terminal.",
+        composition="Teal dots crossing the gap.",
+        beats=[
+            Beat(position="left", drawing="An open pocket with scattered dots.", labels=[])
+            for _ in job["phrases"]
+        ],
+    )
+    art = json.loads(_request(job, None)["messages"][1]["content"])
+    _, prompt = _compile(job, draft)
+    board = json.loads(prompt)
+    assert art["layout_guide"] == board["layout"]
+    assert art["palette_for_visible_parts_only"] == board["palette_for_visible_features_only"]
+    assert "closed round vesicles" in board["layout"]
+    assert "axon" in board["layout"] and "arrow" in board["layout"]
+    assert "calcium ions enter" in board["layout"] and "blue cytoplasm" in board["layout"]
+    assert "free of dots and arrows" in board["anatomy"]
+    for text in (str(art), prompt):
+        for premature in (
+            "open pocket",
+            "crossing the gap",
+            "fused sac",
+            "fusion site",
+            "receptors",
+        ):
+            assert premature not in text
+    job["phrases"] = ["The terminal holds tiny sacs.", "These are vesicles."]
+    art = json.loads(_request(job, None)["messages"][1]["content"])
+    assert "calcium" not in art["layout_guide"] and "closed" in art["layout_guide"]
+
+
+def test_release_receiving_and_source_guided_synapses_keep_their_existing_requests(job):
+    job["topic"] = "How do neurons communicate?"
+    for scene in (
+        {"phrases": ["The vesicles are fusing with the terminal.", "Their contents diffuse."]},
+        {"phrases": ["Vesicles release neurotransmitters.", "The molecules cross the gap."]},
+        {
+            "phrases": ["After release, molecules diffuse.", "Receptors bind them."],
+            "is_finale": True,
+        },
+        {
+            "phrases": ["The sacs are vesicles.", "Calcium enters."],
+            "notes": {"mode": "teach", "concepts": []},
+        },
+    ):
+        request = {**job, **scene}
+        assert _request(request, None) == _request(request, None, prior_prompts=True)
+
+
+def test_old_synapse_receipt_replays_only_for_the_exact_original_phrases(tmp_path, job):
+    job["topic"] = "How do neurons communicate?"
+    job["phrases"] = ["The terminal holds vesicles.", "Calcium enters the terminal."]
+    with httpx.Client(transport=httpx.MockTransport(lambda _: reply())) as client:
+        exchange(
+            tmp_path / "direction",
+            client=client,
+            key=KEY,
+            url=ENDPOINT,
+            body=_request(job, None, prior_prompts=True),
+        )
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        _, prompt = direct(client=client, key=KEY, job=job, directory=tmp_path)
+        assert "open pocket" in json.loads(prompt)["layout"]
+        job["phrases"][1] = "Calcium ions now enter the terminal."
+        with pytest.raises(RunError, match="changed or corrupt"):
+            direct(client=client, key=KEY, job=job, directory=tmp_path)
+
+
 @pytest.mark.parametrize(
     ("topic", "anchor"),
     [("A fixed pulley", "load on the LEFT"), ("Why is the sky blue?", "scattered blue ray")],

@@ -167,6 +167,11 @@ def test_title_suffix_cannot_steal_the_entire_heading_cue():
         ("পানির চক্র", "মেঘ", "বৃষ্টি"),
         ("நீர் சுழற்சி", "மேகம்", "மழை"),
         ("నీటి చక్రం", "మేఘం", "వర్షం"),
+        ("જળ ચક્ર", "વાદળ", "વરસાદ"),
+        ("ಜಲಚಕ್ರ", "ಮೋಡ", "ಮಳೆ"),
+        ("ജലചക്രം", "മേഘം", "മഴ"),
+        ("ਜਲ ਚੱਕਰ", "ਬੱਦਲ", "ਮੀਂਹ"),
+        ("ଜଳ ଚକ୍ର", "ମେଘ", "ବର୍ଷା"),
     ],
 )
 def test_bundled_detector_measures_native_letters_and_keeps_all_marks(title, left, right):
@@ -193,6 +198,26 @@ def test_bundled_detector_measures_native_letters_and_keeps_all_marks(title, lef
     assert [text for text, _ in found] == [title, left, right]
     for text, mask in found:
         np.testing.assert_array_equal(mask, source_content(layers[text]))
+
+
+@pytest.mark.parametrize("name", ["વાદળ", "ಮೋಡ", "മേഘം", "ਬੱਦਲ", "ମେଘ"])
+def test_narrow_board_recovers_small_label_in_original_coordinates(monkeypatch, name):
+    rgb = _white()
+    rgb[350:380, 395:405] = 0
+    rgb[350:380, 412:420] = 0
+    rgb[382:387, 412:418] = 0
+
+    def detect(board):
+        if board.shape == rgb.shape:
+            return []
+        x, y = round(0.04 * len(rgb)), 350
+        return [(x, y, 25, 30)]
+
+    monkeypatch.setattr(lettering, "_line_boxes", detect)
+    monkeypatch.setattr(lettering, "_recognize", None)
+    [(found, mask)] = lettering.locate_text(rgb, None, [name])
+    assert found == name
+    np.testing.assert_array_equal(mask, source_content(rgb))
 
 
 def test_joined_letters_and_detached_marks_share_one_instant_cue(monkeypatch):

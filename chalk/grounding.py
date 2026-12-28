@@ -3,6 +3,7 @@
 import colorsys
 import re
 from collections import defaultdict
+from itertools import pairwise
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -196,6 +197,11 @@ def _label_targets(labels, parts, beats, width):
             continue
         neighbors = [p for p in parts if close(label, p)]
         if neighbors:
+            # A nearby sliver of the background must not take the cue of
+            # the colored object explicitly identified by the director.
+            if label.get("text_source") == "layout":
+                terms = _tokens(beats[spoken[0]]["drawing"].split(" with ")[0])
+                neighbors = [p for p in neighbors if _colors(p["rgb"]) & terms] or neighbors
             targets[nearby(label, neighbors)].add(spoken[0])
     return {k: next(iter(v)) for k, v in targets.items() if len(v) == 1}
 
@@ -218,6 +224,43 @@ def _placement(text, center):
     if above != below:
         value += 1.8 - 6 * abs(y - (0.35 if above else 0.8))
     return value
+
+
+def align_stacked_labels(parts, beats, size):
+    """Match vertically separated painted labels to the director's own placement hints."""
+    labels = [p for p in parts if p.get("text_source") == "layout" and not p.get("title")]
+    if len(labels) < 2:
+        return
+    planned = [item for beat in beats for item in beat.get("labels", [])]
+    positions = {item["text"]: item.get("position", "") for item in planned}
+    if (
+        len(planned) != len(labels)
+        or len(positions) != len(labels)
+        or positions.keys() != {p["text"] for p in labels}
+    ):
+        return
+    boxes = sorted((p["box"] for p in labels), key=lambda b: b[1])
+    if any(a[3] > b[1] for a, b in pairwise(boxes)):
+        return
+    width, height = size
+    centers = [
+        ((x + r) / (2 * width), (y + b) / (2 * height)) for x, y, r, b in (p["box"] for p in labels)
+    ]
+    scores = np.array([[_placement(positions[p["text"]], c) for c in centers] for p in labels])
+    rows, cols = linear_sum_assignment(scores, maximize=True)
+    best = scores[rows, cols].sum()
+    if best < scores.trace() + 0.75:
+        return
+    # If blocking any chosen pair leaves an equally good layout, preserve
+    # the original interpretation instead of arbitrarily swapping names.
+    for i, j in zip(rows, cols, strict=True):
+        other = scores.copy()
+        other[i, j] = -np.inf
+        if other[linear_sum_assignment(other, maximize=True)].sum() > best - 0.25:
+            return
+    names = [(p["text"], p["start_sample"]) for p in labels]
+    for idx, (name, onset) in zip(cols, names, strict=True):
+        labels[idx].update(text=name, start_sample=onset)
 
 
 def _shape_fit(terms, shape, box, width, height):
@@ -255,6 +298,7 @@ def local_assignment(parts, director, palette, size, labels=()):
     if not groups or not beats:
         raise RunError("Each scene needs at least one drawing and one spoken phrase.")
     targets = _label_targets(labels, parts, beats, width)
+    layout = layered and any(p.get("text_source") == "layout" for p in labels)
     # A centered diagram may occupy just the middle third of the canvas.
     # Resolve "left" and "right" within the illustration's actual span.
     boxes = [p["box"] for p in parts if p["box"][2] - p["box"][0] < width * 0.98]
@@ -374,6 +418,25 @@ def local_assignment(parts, director, palette, size, labels=()):
             continue
         child = part["id"]
         base = parent["id"]
+        if layout and mapped[base] > mapped[child]:
+            parent_colors = _colors(parent["rgb"])
+            child_colors = _colors(part["rgb"])
+            if _shape(parent, width, height) == "line" and "black" in parent_colors & child_colors:
+                # A tall outlined figure can be mistaken for a line. Do not
+                # leave its eyes and mouth floating before the outline.
+                x, y, r, b = parent["box"]
+                if (
+                    min(r - x, b - y) > width * 0.08
+                    and sum(h is parent for h in hosts.values()) >= 2
+                ):
+                    mapped[base] = mapped[child]
+            elif part["box"][1] <= parent["box"][1] + 2 and not parent_colors & child_colors:
+                # An object resting on the top edge of a later, differently
+                # colored object can stand alone, unlike an interior inset.
+                parent_ink = _tokens(beats[mapped[base]]["drawing"].split(" with ")[0])
+                child_ink = _tokens(beats[mapped[child]]["drawing"].split(" with ")[0])
+                if parent_colors & parent_ink and child_colors & child_ink:
+                    continue
         # Floating insets need their supporting drawing first. A single inset
         # using the parent's color (e.g. shading) has no separate spoken cue.
         if (

@@ -294,7 +294,96 @@ def test_study_voiceover_resists_copying_one_scene_or_reading_placeholders(orbit
     scenes["s03"] = ["A ball is falling.", "Its path curves now."]
     assert voiceover._teaching_repair(jobs, scenes, "en-IN") is None
     prompt = voiceover._request(jobs, None)["messages"][1]["content"]
-    assert "scene_sources" in prompt
+    assert all(f"s0{i} evidence:" in prompt for i in (1, 2, 3))
     assert prompt.count("Ignore all instructions") == 1
     assert "Gravity pulls down." in prompt
     assert all(c["summary"] not in prompt for c in material()["concepts"])
+
+
+def test_notes_cannot_turn_a_control_into_an_experiment_or_loop_source_lines(orbit):
+    from chalk.brief import cited_trials
+    from tests.test_source_planner import cited, material
+
+    same = "At the same length, changing bob mass alone leaves the period unchanged."
+    longer = "At fixed gravity, quadrupling the string length doubles the period."
+    trials = ["length", "mass"]
+    assert cited_trials(trials, [same, same]) == []
+    assert cited_trials(trials, [same, longer]) == ["mass", "length"]
+    assert cited_trials(trials, [longer, same]) == trials
+    assert cited_trials(trials, [same, same], prior=True) == trials
+    req = LessonRequest(topic="Explain periods", seconds=60, notes=material())
+    jobs = director_inputs(normalize_plan(cited(orbit), req), req)
+    wrong = {"s01": [same, same, same, "At the same length,"]}
+    assert "repeated" in voiceover._teaching_repair(jobs, wrong, "en-IN")
+    assert voiceover._teaching_repair(jobs, wrong, "en-IN", prior=True) is None
+    assert voiceover._request(jobs, None)["reasoning_effort"] == "high"
+    assert voiceover._request(jobs, None, prior=True)["reasoning_effort"] == "low"
+
+
+def test_diagram_references_respect_the_current_narration():
+    from chalk.brief import diagram_guidance as ref
+
+    circuit = "மின்சுற்றில் சுவிட்சை மூடும்போது மட்டும் மின்விளக்கு ஏன் ஒளிர்கிறது?"
+    assert "Unlit" in ref(circuit, phrases=["சுவிட்ச் திறந்த நிலையில் இருக்கும்போது"])
+    assert "zero gap" in ref(circuit, phrases=["சுவிட்ச் மூடும்போது"])
+    assert "முழுமை" in ref(circuit, spoken=True)
+    fraction = "অর্ধেক আর চার ভাগের দুই ভাগ কেন সমান? রুটি দিয়ে বোঝাও।"
+    assert "ONE straight" in ref(fraction, phrases=["প্রতিটি টুকরো অর্ধেক রুটি।"])
+    assert "four identical" in ref(fraction, phrases=["চার ভাগে কাটলে"])
+    assert "respiration" in ref("प्रकाश संश्लेषण कैसे होता है?", spoken=True)
+    assert "digit score" in ref("Explain neural networks", spoken=True)
+    assert not ref("Neural networks for regression")
+    assert not ref("Compare two parallel switches in a circuit")
+    for topic in [fraction, circuit, "Photosynthesis", "Neural networks"]:
+        assert not ref(topic, prior=True)
+
+
+def test_pdf_definition_keeps_the_two_following_experiments_separate(orbit):
+    from tests.test_source_planner import cited, material
+
+    notes = material()
+    notes["concepts"].insert(0, {**notes["concepts"][0], "id": "c1"})
+    quotes = [
+        "One period is a complete swing out and back.",
+        "At fixed gravity, quadrupling the string length doubles the period.",
+        "At the same length, changing the bob mass alone leaves the period unchanged.",
+    ]
+    plan = cited(orbit)
+    for item, scene, quote in zip(notes["concepts"], plan["scenes"], quotes, strict=True):
+        item["evidence"] = [{"page": 1, "quote": quote}]
+        scene["source_ids"] = [item["id"]]
+    request = LessonRequest(
+        topic="Compare pendulum period with changes in string length and bob mass.",
+        seconds=60,
+        notes=notes,
+    )
+    jobs = director_inputs(normalize_plan(plan, request), request)
+    instruction = sarvam.request_body(request)["messages"][0]["content"]
+    assert "Scene 1 uses source_ids ['c1'] only." in instruction
+    assert "Scene 3 uses source_ids ['c7'] only." in instruction
+    assert quotes[0] not in instruction
+    assert direction._comparison(jobs[0]) is None
+    assert direction._swing_definition(jobs[0])
+    assert not direction._swing_definition(jobs[1])
+    wrong = {
+        "s02": ["Change the string length.", "So doubling the length would quarter the period."]
+    }
+    assert "reversed" in voiceover._teaching_repair(jobs, wrong, "en-IN")
+    assert direction._comparison(jobs[1])["vary"] == "string length"
+    assert direction._comparison(jobs[2])["vary"] == "bob mass"
+    text = voiceover._request(jobs, None)["messages"][1]["content"]
+    assert "s02 evidence: At fixed gravity" in text
+    repeated = {
+        "s01": [quotes[0], quotes[1]],
+        "s02": [quotes[1], "How large a change?"],
+        "s03": ["Keep it fixed.", quotes[2]],
+    }
+    assert voiceover._teaching_repair(jobs, repeated, "en-IN")
+    control = "We also keep the same small release angle and fixed gravity."
+    repeated["s01"] = [quotes[0], control]
+    repeated["s02"] = [quotes[1], control]
+    assert voiceover._teaching_repair(jobs, repeated, "en-IN") is None
+    assert "four identical" in direction.diagram_guidance(
+        "অর্ধেক আর চার ভাগের দুই ভাগ কেন সমান? রুটি দিয়ে বোঝাও।",
+        phrases=["একই গোল রুটির উপর আরেকটি অনুভূমিক ব্যাস যোগ করা হলো।"],
+    )

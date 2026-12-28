@@ -246,9 +246,11 @@ def read_completion(raw: bytes, *, streaming: bool) -> tuple[dict, dict]:
         raise ReplyError("invalid_answer") from None
 
 
-def read_reply(raw: bytes, request: LessonRequest, *, streaming: bool) -> tuple[LessonPlan, dict]:
+def read_reply(
+    raw: bytes, request: LessonRequest, *, streaming: bool, prior: bool = False
+) -> tuple[LessonPlan, dict]:
     parsed, receipt = read_completion(raw, streaming=streaming)
     try:
-        return normalize_plan(parsed, request), receipt
+        return normalize_plan(parsed, request, prior=prior), receipt
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ReplyError("invalid_plan") from None

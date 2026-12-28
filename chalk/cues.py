@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from .encode import FPS, SAMPLE_RATE
+from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH
 from .grounding import nearby
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .regions import Board
@@ -66,6 +66,7 @@ def schedule(
             events.append(dict(region_id=rid, action="show", start_frame=begin, end_frame=begin))
             members[rid] = [rid]
     continuous = director is not None and director.get("reveal_version", 1) >= 2
+    layout = any(p.get("text_source") == "layout" for p in board.parts)
     area = board.pixels.shape[0] * board.pixels.shape[1]
     ordered = sorted(groups)
     for i, (onset, beat) in enumerate(ordered):
@@ -90,8 +91,18 @@ def schedule(
             # Bound the extra time by painted area so one tiny dot never
             # crawls across an otherwise empty interval.
             fraction = sum(p["pixels"] for p in parts) / area
+            room = min(next_start - 2, count - 1) - begin
+            if layout and fraction >= 0.0025:
+                # Whole Indic lines appear in one frame. Let substantial ink
+                # carry the explanation instead. Budget at least 60 painted
+                # output pixels per additional frame on average, allowing
+                # for pale strokes that are hard to see on white.
+                # A small accent must still finish within its spoken phrase.
+                budget = min(12 * FPS, round(WIDTH * HEIGHT * fraction / 60))
+                if fraction < 0.009:
+                    budget = min(budget, window)
+                active = max(active, min(round(0.86 * room), budget))
             if fraction >= 0.009:
-                room = min(next_start - 2, count - 1) - begin
                 left = min(p["box"][0] for p in parts)
                 right = max(p["box"][2] for p in parts)
                 span = max(extent, right - left) / board.pixels.shape[1]

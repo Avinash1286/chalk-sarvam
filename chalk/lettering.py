@@ -15,7 +15,8 @@ from rapidocr_onnxruntime.utils import read_yaml, update_model_path
 from .animation import source_content
 
 _model_lock = Lock()
-_INDIC = re.compile(r"[\u0900-\u09ff\u0b80-\u0c7f]")  # Devanagari, Bengali, Tamil, Telugu
+# Devanagari through Malayalam cover every Indic script in the Studio catalog.
+_INDIC = re.compile(r"[\u0900-\u0d7f]")
 
 
 def uses_indic_layout(heading: str | None, labels: list[str]) -> bool:
@@ -206,7 +207,8 @@ def _indic_text(rgb, heading, labels):
     left, top, widths, heights, pixels = stats.T
     # The detector can mistake a circular outline for the letter O. Keep
     # components at lettering scale and discard hollow diagram contours.
-    glyph = (pixels >= 3) & (heights <= height * 0.19) & (pixels >= 0.1 * widths * heights)
+    # Small vowel marks may have just two dark pixels surrounded by antialiasing.
+    glyph = (pixels >= 2) & (heights <= height * 0.19) & (pixels >= 0.1 * widths * heights)
     glyph[0] = False
     # A particle diagram can trigger a separate detection for each tiny ring.
     # Ignore repeated dots only when one is the entire detection. Marks above
@@ -216,9 +218,23 @@ def _indic_text(rgb, heading, labels):
     claimed = np.zeros_like(core, dtype=bool)
     title = np.zeros_like(claimed)
     rows = []
+    boxes = list(_line_boxes(rgb))
+    if sum(y + h / 2 > height * 0.2 for _, y, _, h in boxes) < len(labels):
+        # A narrow drawing with wide blank margins can leave small labels below
+        # the detector's resolution. Inspect its ink span once at a closer scale.
+        # Keep the full-board coordinates and only measure original pixels.
+        x, _, span, _ = cv2.boundingRect(core)
+        pad = round(height * 0.04)
+        lo, hi = max(0, x - pad), min(width, x + span + pad)
+        if span and hi - lo < width * 0.75:
+            for u, v, w, h in _line_boxes(rgb[:, lo:hi]):
+                if v + h / 2 > height * 0.2:
+                    # Leave space for detached marks outside the smaller preview box.
+                    extra = round(h * 0.08)
+                    boxes.append((u + lo - extra, v - extra, w + 2 * extra, h + 2 * extra))
     # A detached lower mark may be detected both alone and inside the word.
     # Give the full line first claim on shared ink, regardless of detector order.
-    for x, y, w, h in sorted(_line_boxes(rgb), key=lambda box: box[2] * box[3], reverse=True):
+    for x, y, w, h in sorted(boxes, key=lambda box: box[2] * box[3], reverse=True):
         # Reject outlines that cross the box, and long, thin leaders.
         margin = round(0.18 * h)
         group = np.flatnonzero(

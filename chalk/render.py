@@ -20,7 +20,7 @@ from .animation import ImageSceneError, ImageSceneRenderer
 from .assets import ARTIFACTS, _exclusive, bind_scene
 from .cues import frame, scene_map, schedule
 from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
-from .grounding import apply_review, host_for, local_assignment, word_anchors
+from .grounding import align_stacked_labels, apply_review, host_for, local_assignment, word_anchors
 from .paid import digest
 from .pruna import _verify_png
 from .regions import measure
@@ -93,6 +93,44 @@ def _scene_data(base, scene):
     return director, track
 
 
+def _embedded_lettering(board, host, core, gray, result, event_index, fill):
+    """Keep tinted antialiasing with its word inside a deferred pastel wash."""
+    projected = None
+    for i, part in enumerate(board.parts, 1):
+        if part["kind"] != "text" or part.get("title"):
+            continue
+        x, y, r, b = part["box"]
+        a = np.s_[max(0, y - 3) : b + 3, max(0, x - 3) : r + 3]
+        word = board.owner[a] == i
+        near = cv2.dilate(word.view(np.uint8), np.ones((5, 5), np.uint8)).view(bool)
+        fringe = near & ~word
+        if not np.any(fringe & core[a]):
+            continue
+        # Only touch isolated lettering. A neighboring line or a second
+        # object at the rim must keep its original stroke timing.
+        outer = cv2.dilate(near.view(np.uint8), np.ones((3, 3), np.uint8)).view(bool) & ~near
+        if not host[a][fringe | outer].all() or not outer.any() or (gray[a][outer] < 190).any():
+            continue
+        if projected is None:
+            # Lanczos can create a dark edge one sample beyond native ink.
+            # Project the final dark samples back through the same nearest-
+            # neighbor transform used by the renderer for ownership masks.
+            size = (WIDTH, HEIGHT)
+            source = Image.fromarray(board.pixels).resize(size, Image.Resampling.LANCZOS)
+            dark = np.asarray(source.convert("L")) < 190
+
+            def samples(length, count):
+                indices = Image.fromarray(np.arange(length, dtype=np.int32)[None, :])
+                return np.asarray(indices.resize((count, 1), Image.Resampling.NEAREST))[0]
+
+            rows, columns = samples(gray.shape[0], HEIGHT), samples(gray.shape[1], WIDTH)
+            projected = np.zeros_like(gray, dtype=bool)
+            y_out, x_out = np.where(dark)
+            projected[rows[y_out], columns[x_out]] = True
+        result[a][fringe] = fill
+        result[a][fringe & projected[a]] = event_index[part["id"]]
+
+
 def _mask_owners(board, events, members):
     """Keep outlines readable without painting holes around later interior details."""
     # Convert native part IDs to disjoint render events in one pass.
@@ -130,6 +168,7 @@ def _mask_owners(board, events, members):
             if core.sum() < 64 or (native & ~rim & (gray < 240)).sum() < 64:
                 continue
             result[native & ~rim] = idx
+            _embedded_lettering(board, native, core, gray, result, event_index, idx)
             fills[p["id"]] = events[idx - 1]["region_id"]
     return result, fills
 
@@ -162,6 +201,8 @@ def _render_scene(assets, scene, work, cache, review, key, client, *, reveal_ver
     layered = director.get("reveal_version", 1) >= 2
     with Image.open(BytesIO(raw)) as image:
         board = measure(image, track, layered=layered)
+    if layered:
+        align_stacked_labels(board.parts, director["beats"], board.pixels.shape[1::-1])
     graphics = [part for part in board.parts if part["kind"] == "graphic"]
     signature = digest(_encode([scene["sha256"], board.parts, digest(board.owner.tobytes())]))
     prompt = json.loads((directory / "prompt.json").read_bytes())

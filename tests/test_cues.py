@@ -4,15 +4,150 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from chalk import regions
+from chalk import regions, render
 from chalk.cues import frame, schedule
-from chalk.grounding import apply_review, local_assignment, word_anchors
+from chalk.grounding import (
+    _label_targets,
+    align_stacked_labels,
+    apply_review,
+    local_assignment,
+    word_anchors,
+)
 from chalk.render import _mask_owners
 from chalk.run import RunError
 
 
 def _part(name, box, pixels, rgb):
     return dict(id=name, box=box, pixels=pixels, rgb=rgb, kind="graphic")
+
+
+def test_stacked_layout_preserves_spoken_cues_when_last_caption_is_leftmost():
+    names = ["തുള്ളികൾ", "വലിയ തുള്ളികൾ", "മഴയായി"]
+    positions = [
+        "center right beside the pair",
+        "lower right beside the drop",
+        "lower left beside the arrow",
+    ]
+    boxes = [[320, 390, 440, 440], [550, 190, 680, 240], [560, 295, 740, 340]]
+    labels = [
+        dict(
+            kind="text",
+            text_source="layout",
+            title=False,
+            text=name,
+            box=box,
+            start_sample=i * 24000,
+        )
+        for i, (name, box) in enumerate(zip(names, boxes, strict=True))
+    ]
+    beats = [dict(labels=[dict(text=n, position=p)]) for n, p in zip(names, positions, strict=True)]
+    align_stacked_labels(labels, beats, (1000, 600))
+    assert [p["box"] for p in labels] == boxes
+    assert [(p["text"], p["start_sample"]) for p in labels] == [
+        (names[2], 48000),
+        (names[0], 0),
+        (names[1], 24000),
+    ]
+
+
+def test_ambiguous_and_overlapping_layouts_keep_original_cues():
+    boxes = [[100, 400, 180, 435], [560, 175, 640, 226], [570, 304, 720, 342]]
+    labels = [
+        dict(text_source="layout", text=str(i), box=box, start_sample=i)
+        for i, box in enumerate(boxes)
+    ]
+    planned = [
+        dict(text=str(i), position=hint) for i, hint in enumerate(["right", "right", "lower left"])
+    ]
+    align_stacked_labels(labels, [dict(labels=planned)], (1000, 600))
+    assert [p["start_sample"] for p in labels] == [0, 1, 2]
+    boxes[1][-1] = 311
+    planned[0]["position"] = "upper right"
+    align_stacked_labels(labels, [dict(labels=planned)], (1000, 600))
+    assert [p["start_sample"] for p in labels] == [0, 1, 2]
+
+
+def test_layout_label_anchors_declared_color_over_closer_sliver():
+    drop = _part("drop", [430, 260, 515, 400], 7400, [42, 154, 245])
+    sliver = _part("edge", [536, 310, 546, 340], 250, [238, 204, 143])
+    label = dict(
+        kind="text",
+        text_source="layout",
+        text="തുള്ളികൾ",
+        box=[560, 286, 750, 342],
+        start_sample=24000,
+    )
+    beat = dict(phrase="വലിയ തുള്ളികൾ", drawing="A blue drop with a gold reflection", labels=[label])
+    assert _label_targets([label], [drop, sliver], [beat], 1000) == {"drop": 0}
+
+
+def test_layout_figure_reveals_with_insets_instead_of_leaving_face_floating():
+    parts = [
+        _part("glass", [180, 100, 460, 460], 60000, [120, 199, 249]),
+        _part("figure", [680, 100, 795, 515], 11800, [8, 8, 8]),
+        _part("eye", [696, 151, 708, 166], 165, [8, 8, 8]),
+        _part("mouth", [704, 190, 739, 204], 238, [8, 8, 8]),
+    ]
+    beats = [
+        dict(id="glass", phrase="એક ગ્લાસ", position="left", drawing="A large blue glass."),
+        dict(id="viewer", phrase="જુઓ", position="right", drawing="A small black dot."),
+        dict(id="line", phrase="રેખા", position="left", drawing="A black line."),
+    ]
+    labels = [dict(title=True, text_source="layout")]
+    assignment = local_assignment(
+        parts, dict(beats=beats, reveal_version=2), {}, (1000, 600), labels
+    )
+    assert assignment == {"glass": "glass", "figure": "viewer", "eye": "viewer", "mouth": "viewer"}
+
+
+def test_drop_can_precede_rock_only_while_resting_on_its_top_edge():
+    rock = _part("rock", [380, 310, 620, 530], 44800, [150, 150, 150])
+    drop = _part("drop", [472, 310, 525, 360], 2150, [100, 180, 255])
+    beats = [
+        dict(id="drop", phrase="തുള്ളി", position="center", drawing="A round blue drop."),
+        dict(
+            id="rock",
+            phrase="പാറ",
+            position="lower center",
+            drawing="A large gray rock with a small blue drop.",
+        ),
+    ]
+    args = (
+        [rock, drop],
+        dict(beats=beats, reveal_version=2),
+        {},
+        (1000, 600),
+        [dict(title=True, text_source="layout")],
+    )
+    assert local_assignment(*args) == {"rock": "rock", "drop": "drop"}
+    drop["box"] = [472, 320, 525, 370]
+    assert local_assignment(*args) == {"rock": "drop", "drop": "drop"}
+
+
+def test_instant_layout_title_leaves_duration_for_drawing_without_moving_next_onset():
+    second = 24000
+    parts = [
+        dict(id="title", kind="text", text_source="layout", start_sample=0),
+        _part("water", [10, 158, 75, 265], 4800, [75, 155, 250]),
+        _part("leaf", [300, 161, 690, 550], 60000, [90, 190, 90]),
+        _part("end", [810, 325, 840, 366], 240, [25, 25, 25]),
+    ]
+    board = regions.Board(np.zeros((600, 1000, 3), np.uint8), None, parts, 0)
+    track = dict(
+        duration_samples=24 * second,
+        cues=[
+            dict(beat_id=name, start_sample=start * second, end_sample=end * second)
+            for name, start, end in [("water", 0, 5), ("leaf", 6, 10), ("end", 17, 24)]
+        ],
+    )
+    args = (board, track, 0, {p["id"]: p["id"] for p in parts[1:]}, {})
+    _, events, _ = schedule(*args, director={"reveal_version": 2})
+    title, water, leaf, end = events
+    assert title["start_frame"] == title["end_frame"] == 0
+    assert frame(second * 4) < water["end_frame"] <= frame(second * 5)
+    assert leaf["start_frame"] == frame(second * 6)
+    assert frame(second * 14) < leaf["end_frame"] < end["start_frame"] == frame(second * 17)
+    assert end == schedule(*args)[1][-1]
 
 
 def test_delayed_interior_keeps_outline_and_never_shows_future_ink(monkeypatch):
@@ -34,6 +169,50 @@ def test_delayed_interior_keeps_outline_and_never_shows_future_ink(monkeypatch):
     assert owners[20, 35] == 1
     assert owners[28, 45] == owners[85, 136] == 2
     assert board.owner[28, 45] == 2
+
+
+@pytest.mark.parametrize("adjacent", [False, True])
+def test_tinted_label_edges_inside_delayed_fill_keep_the_exact_spoken_cue(monkeypatch, adjacent):
+    # Black lettering on blue has a tinted edge that can masquerade as
+    # the body's early outline, especially after the 1.25x Lanczos resize.
+    size = (250, 125)
+    monkeypatch.setattr(render, "WIDTH", size[0])
+    monkeypatch.setattr(render, "HEIGHT", size[1])
+    rgb = np.full((100, 200, 3), [168, 220, 254], dtype=np.uint8)
+    owner = np.ones((100, 200), np.int32)
+    rgb[:4] = 0
+    rgb[19:41, 73:83] = (125, 155, 182)
+    rgb[20:40, 74:82] = (91, 112, 133)
+    rgb[20:40, 75:81] = 0
+    owner[20:40, 75:81] = 2
+    rgb[69:76, 110:117] = (50, 100, 200)
+    owner[69:76, 110:117] = 3
+    if adjacent:
+        rgb[15:60, 83] = 0
+    parts = [
+        _part("body", [0, 0, 200, 100], 18500, [168, 220, 254]),
+        dict(id="word", kind="text", title=False, box=[75, 20, 81, 40]),
+        _part("inside", [110, 69, 117, 76], 49, [50, 100, 200]),
+    ]
+    board = regions.Board(rgb, owner, parts, 0)
+    events = [dict(region_id=p["id"]) for p in parts]
+    event_ids, fills = _mask_owners(board, events, {p["id"]: [p["id"]] for p in parts})
+    assert fills == {"body": "inside"}
+    assert event_ids[1, 32] == 1 and event_ids[70, 111] == 3
+    assert event_ids[30, 68] == 3 and event_ids[30, 77] == 2
+    if adjacent:
+        assert event_ids[30, 83] == 1
+        assert event_ids[30, 74] == 1
+    else:
+        window = np.s_[21:53, 84:112]
+        final = np.asarray(
+            Image.fromarray(rgb).resize(size, Image.Resampling.LANCZOS).convert("L")
+        )[window]
+        ids = np.asarray(Image.fromarray(event_ids).resize(size, Image.Resampling.NEAREST))[window]
+        assert (final < 190).any()
+        assert np.all(ids[final < 190] == 2)
+        assert not np.any(ids == 1)
+        assert (ids == 3).any()
 
 
 def test_repeated_fills_keep_their_outlines_and_do_not_steal_the_trunk():
