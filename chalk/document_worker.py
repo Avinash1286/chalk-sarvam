@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 import httpx
-from dotenv import dotenv_values
 
 from .concepts import extract_concepts
 from .control import ControlError
@@ -69,34 +68,3 @@ def process_document(service, claim, key, *, transport=None):
     finally:
         stop.set()
         renewal.join()
-
-
-def start_documents(service, env, *, transport=None):
-    if env.get("CHALK_ENABLE_PAID") != "1":
-        return lambda: None
-    key = env.get("SARVAM_API_KEY") or dotenv_values(
-        ".env", encoding="utf-8-sig", interpolate=False
-    ).get("SARVAM_API_KEY")
-    if not key:
-        return lambda: None
-    stop = Event()
-
-    def listen():
-        while not stop.is_set():
-            try:
-                claim = service.call("claimDocument")
-                if claim:
-                    process_document(service, claim, key, transport=transport)
-                else:
-                    stop.wait(1)
-            except ControlError:
-                stop.wait(2)
-
-    thread = Thread(target=listen, name="notes", daemon=True)
-    thread.start()
-
-    def shutdown():
-        stop.set()
-        thread.join()
-
-    return shutdown

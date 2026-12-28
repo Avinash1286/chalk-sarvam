@@ -150,6 +150,9 @@ def fixture(request):
         match body["response_format"]["json_schema"]["name"]:
             case "lesson_plan":
                 brief = json.loads(content)
+                if brief["topic"].startswith("What is one quarter?\n"):
+                    assert "Learning path: Fractions by sharing" in brief["topic"]
+                    brief["topic"] = "What is one quarter?"
                 if brief["target_seconds"] == 30 and brief["topic"] in LESSONS:
                     proposal = plan(brief["topic"])
                     if "notes" in brief:
@@ -220,6 +223,28 @@ def fixture(request):
 
 def outline(request):
     body = json.loads(request.content)
+    if body["response_format"]["json_schema"]["name"] == "learning_path":
+        learner = json.loads(body["messages"][1]["content"])
+        assert learner["language"] == "English" and learner["script"] == "Latin"
+        return answer(
+            {
+                "title": "Fractions by sharing",
+                "chapters": [
+                    {
+                        "title": "What is one quarter?",
+                        "objective": "Divide a square equally among four friends.",
+                    },
+                    {
+                        "title": "Combine two quarters",
+                        "objective": "Show how two tiles cover half the square.",
+                    },
+                    {
+                        "title": "Share a new shape",
+                        "objective": "Find a quarter of a rectangular garden.",
+                    },
+                ],
+            }
+        )
     if body["response_format"]["json_schema"]["name"] == "notes_practice":
         return answer(
             {
@@ -283,8 +308,8 @@ def main():
         patch.object(worker, "httpx", http),
         patch.object(
             worker,
-            "start_documents",
-            partial(worker.start_documents, transport=httpx.MockTransport(outline)),
+            "start_analysis",
+            partial(worker.start_analysis, transport=httpx.MockTransport(outline)),
         ),
         patch.object(
             worker,

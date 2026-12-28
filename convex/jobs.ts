@@ -4,7 +4,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { ownedDocument } from "./documents";
-import { cueMaps, details, failure, fileRef, kind, options, sourceIds } from "./schema";
+import { ownedPath, requireChapter } from "./paths";
+import { chapterRef, cueMaps, details, failure, fileRef, kind, options, sourceIds } from "./schema";
 import { findFile, publish, readFile } from "./storage";
 
 const LEASE_MS = 45_000;
@@ -121,22 +122,33 @@ export const resume = internalMutation({
 const conceptId = /^c[1-9][0-9]*$/;
 
 export const create = internalMutation({
-  args: { owner: v.string(), key: v.string(), source: fileRef, kind, details: v.optional(details) },
-  handler: async (ctx, { owner, key, source, kind, details }) => {
+  args: {
+    owner: v.string(), key: v.string(), source: fileRef, kind, details: v.optional(details),
+    chapter: v.optional(chapterRef),
+  },
+  handler: async (ctx, { owner, key, source, kind, details, chapter }) => {
     if (!owner.trim() || !key.trim()) throw new ConvexError(400);
     if (details && (!details.topic.trim() || !details.voice.trim())) throw new ConvexError(400);
+    const path = chapter && (await ownedPath(ctx, { owner, id: chapter.id }));
+    const part = path && chapter && requireChapter(path, chapter.index);
+    if (path && (kind !== "generate" || details?.study || path.language !== details?.language))
+      throw new ConvexError(400);
     const row = await ctx.db
       .query("jobs")
       .withIndex("by_owner_key", (q) => q.eq("owner", owner).eq("key", key))
       .unique();
     if (row) {
       // A late browser retry must never recreate a deleted paid request.
-      if (row.status === "cancelled") throw new ConvexError(409);
+      if (row.status === "cancelled" || row.chapter?.id !== chapter?.id ||
+          row.chapter?.index !== chapter?.index || (part && part.jobId !== row._id))
+        throw new ConvexError(409);
       const prior = await findFile(ctx, row._id, SOURCE);
       if (kind !== row.kind || !prior) throw new ConvexError(409);
       await publish(ctx, row._id, SOURCE, source, prior);
       return { id: row._id, status: row.status };
     }
+    // Separate tabs can race with *different* keys. Only one may start a paid lesson.
+    if (part?.jobId) throw new ConvexError(409);
     if (details?.study) {
       if (kind !== "generate") throw new ConvexError(400);
       const study = details.study;
@@ -155,6 +167,7 @@ export const create = internalMutation({
       key,
       kind,
       details,
+      chapter,
       status: "queued",
       ready: false,
       createdAt: now,
@@ -163,6 +176,10 @@ export const create = internalMutation({
       segments: [],
     });
     await publish(ctx, id, SOURCE, source);
+    if (path && part) {
+      part.jobId = id;
+      await ctx.db.patch("paths", path._id, { chapters: path.chapters, updatedAt: now });
+    }
     await enqueue(ctx, id, now);
     return { id, status: "queued" };
   },
@@ -351,6 +368,15 @@ export const cancel = internalMutation({
   handler: async (ctx, args) => {
     const job = await owned(ctx, args);
     if (job.status !== "cancelled") {
+      if (job.chapter) {
+        const id = ctx.db.normalizeId("paths", job.chapter.id);
+        const path = id && (await ctx.db.get("paths", id));
+        const part = path?.chapters[job.chapter.index];
+        if (path && path.owner === job.owner && part?.jobId === job._id) {
+          part.jobId = null;
+          await ctx.db.patch("paths", path._id, { chapters: path.chapters, updatedAt: Date.now() });
+        }
+      }
       await ctx.db.patch("jobs", job._id, {
         ...released,
         status: "cancelled",
@@ -358,6 +384,7 @@ export const cancel = internalMutation({
         due: undefined,
         error: undefined,
         details: undefined,
+        chapter: undefined,
         title: undefined,
         checkpoint: undefined,
         hasPoster: undefined,

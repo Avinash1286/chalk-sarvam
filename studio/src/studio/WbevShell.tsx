@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock3,
   Images,
+  Route,
   Loader2,
   LogOut,
   MessageSquare,
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import type { VideoJob } from "./api";
 import { isActive, statusLabel } from "./jobPresentation";
-export type StudioView = "chat" | "gallery" | "settings";
+export type StudioView = "chat" | "gallery" | "paths" | "settings";
 export function BrandMark({
   className = "",
   size = 28,
@@ -71,6 +72,7 @@ interface Props {
   onNewChat: () => void;
   onSelectChat: (id: string) => void;
   onDeleteChat: (job: VideoJob) => void;
+  onOpenPaths: () => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
   userLabel: string;
@@ -87,6 +89,7 @@ export function Sidebar({
   onNewChat,
   onSelectChat,
   onDeleteChat,
+  onOpenPaths,
   onOpenGallery,
   onOpenSettings,
   userLabel,
@@ -182,6 +185,15 @@ export function Sidebar({
         </button>
         <button
           type="button"
+          title="Learning paths"
+          aria-label="Learning paths"
+          onClick={onOpenPaths}
+          className={rail + (view === "paths" ? " bg-sidebar-accent" : "")}
+        >
+          <Route className="size-5" />
+        </button>
+        <button
+          type="button"
           title="Gallery"
           aria-label="Gallery"
           onClick={onOpenGallery}
@@ -272,6 +284,18 @@ export function Sidebar({
           >
             <Plus className="size-4" />
             New chat
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPaths}
+            aria-current={view === "paths" ? "page" : undefined}
+            className={
+              "flex h-11 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-medium shadow-sm hover:bg-accent " +
+              (view === "paths" ? "ring-2 ring-ring" : "")
+            }
+          >
+            <Route className="size-4" />
+            Learning paths
           </button>
           <button
             type="button"

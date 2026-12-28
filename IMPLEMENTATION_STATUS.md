@@ -359,3 +359,9 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Studio now observes two publication intervals before choosing a short starting buffer. The median from the first observed segment to playback fell from 3.080 to 2.071 s on nine ordinary starts per player. On uneven delivery it waited longer and avoided both observed stalls.
 - Tightened explanation prompts, PDF evidence selection, practice checks and live-board handling. Fixed accidental submissions from study controls, narrow screens and keyboard page navigation. Public access remains limited to the reviewed gallery.
 - Added loopback-only local Convex startup, an optional serial mode for the full [pre-push checks](LOCAL_CHECKS.md) and a local benchmark for comparing cue policies without new provider calls.
+
+## Stage 17 · Private learning paths
+
+- Added learning goals, three experience levels, a language selector and structured Sarvam outlines. Individual chapter videos reuse the existing streaming pipeline.
+- Convex stores path progress and prevents duplicate chapter submissions across tabs. Deleted paths leave stand-alone lessons intact.
+- Local coverage includes owner isolation, worker receipts, duplicate requests, progress after reload, mobile layout and opening the same lesson twice. Provider responses in the automatic Chrome suite are fixtures.

@@ -21,9 +21,10 @@ from .assets import build
 from .bundle import pack, unpack
 from .control import Control, ControlError, settings
 from .dictation import start_dictation
-from .document_worker import start_documents
+from .document_worker import process_document
 from .encode import GOP
 from .options import Generation
+from .path_worker import process_path
 from .render import render
 from .run import RunError, submit
 
@@ -264,6 +265,38 @@ def process(service, job, env, threads=2):
     return False
 
 
+def start_analysis(service, env, operation, process_claim, *, transport=None):
+    """Keep each private Sarvam-only queue independent of video and dictation work."""
+    if env.get("CHALK_ENABLE_PAID") != "1":
+        return lambda: None
+    key = env.get("SARVAM_API_KEY") or dotenv_values(
+        ".env", encoding="utf-8-sig", interpolate=False
+    ).get("SARVAM_API_KEY")
+    if not key:
+        return lambda: None
+    stop = Event()
+
+    def listen():
+        while not stop.is_set():
+            try:
+                claim = service.call(operation)
+                if claim:
+                    process_claim(service, claim, key, transport=transport)
+                else:
+                    stop.wait(1)
+            except ControlError:
+                stop.wait(2)
+
+    thread = Thread(target=listen, name=operation, daemon=True)
+    thread.start()
+
+    def shutdown():
+        stop.set()
+        thread.join()
+
+    return shutdown
+
+
 def main():
     cli = argparse.ArgumentParser(description="Process private Chalk jobs.")
     cli.add_argument("--once", action="store_true", help="Exit after one job.")
@@ -280,7 +313,8 @@ def main():
     service = Control(env, "worker")
     name = secrets.token_hex(12)
     stop_dictation = start_dictation(service, env)
-    stop_documents = start_documents(service, env)
+    stop_documents = start_analysis(service, env, "claimDocument", process_document)
+    stop_paths = start_analysis(service, env, "claimPath", process_path)
     print("Worker ready.", flush=True)
     try:
         while True:
@@ -301,6 +335,7 @@ def main():
     except KeyboardInterrupt:
         return 0
     finally:
+        stop_paths()
         stop_documents()
         stop_dictation()
         service.close()

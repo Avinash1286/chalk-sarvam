@@ -12,6 +12,21 @@ import httpx
 from dotenv import dotenv_values
 
 MAX_FILE = 256 * 1024 * 1024
+_RETRYABLE = frozenset(
+    {
+        "status",
+        "context",
+        "file",
+        "heartbeat",
+        "start",
+        "segment",
+        "create",
+        "paths",
+        "path",
+        "createPath",
+        "finishPath",
+    }
+)
 
 
 def settings() -> dict[str, str]:
@@ -65,8 +80,7 @@ class Control:
         self.client.close()
 
     def call(self, op, **body):
-        retryable = {"status", "context", "file", "heartbeat", "start", "segment", "create"}
-        attempts = 3 if op in retryable else 1
+        attempts = 3 if op in _RETRYABLE else 1
         for attempt in range(attempts):
             try:
                 response = self.client.post(

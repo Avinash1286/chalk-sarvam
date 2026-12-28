@@ -52,6 +52,10 @@ try {
     await page.getByRole('button', { name: 'Play lesson' }).click();
     await page.waitForFunction(() => document.querySelector('video').currentTime > 0.5);
     await page.getByRole('button', { name: 'Pause lesson' }).click();
+    // Playback and VTT loading are independent. Wait for the track's terminal
+    // state and still fail on a network/parse error or an incorrect cue count.
+    await page.waitForFunction(() => document.querySelector('video track').readyState >= 2);
+    assert.equal(await video.evaluate((v) => v.querySelector('track').readyState), 2);
     assert.equal(await video.evaluate((v) => v.textTracks[0].cues.length), 7);
     if (width === 1440) {
       await page.getByRole('button', { name: 'Play lesson' }).click();

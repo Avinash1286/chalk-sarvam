@@ -14,6 +14,7 @@ import type * as dictationSchema from "../dictationSchema.js";
 import type * as documents from "../documents.js";
 import type * as http from "../http.js";
 import type * as jobs from "../jobs.js";
+import type * as paths from "../paths.js";
 import type * as sessionSchema from "../sessionSchema.js";
 import type * as sessions from "../sessions.js";
 import type * as storage from "../storage.js";
@@ -32,6 +33,7 @@ declare const fullApi: ApiFromModules<{
   documents: typeof documents;
   http: typeof http;
   jobs: typeof jobs;
+  paths: typeof paths;
   sessionSchema: typeof sessionSchema;
   sessions: typeof sessions;
   storage: typeof storage;

@@ -1,4 +1,5 @@
 // Driven by check_studio.py with a temporary login. No provider credentials in Chrome.
+import { pathFlow } from "../studio/tests/paths.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -771,6 +772,8 @@ async function gallery(items) {
   );
   await page.setViewportSize({ width: 1365, height: 768 });
   if (!live) {
+    step = "learning-paths";
+    await pathFlow(page, button, screenshot);
     step = "delete";
     for (const item of items) {
       await button(/^Gallery/).click();
@@ -818,8 +821,8 @@ try {
     e.name,
     e.stack
       ?.split("\n")
-      .filter((x) => x.includes("studio.mjs:"))
-      .map((x) => x.split("studio.mjs:").at(-1)),
+      .filter((x) => x.includes("studio.mjs:") || x.includes("studio/tests/"))
+      .map((x) => x.split("/").at(-1)),
   );
 } finally {
   await write();

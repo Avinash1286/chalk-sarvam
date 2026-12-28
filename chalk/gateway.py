@@ -21,6 +21,7 @@ from .live_context import context_at
 from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
 from .options import Generation, Preferences, catalog
+from .paths import install_paths
 from .run import _encode
 from .sources import practice, sources
 
@@ -185,8 +186,7 @@ def create_app(env=None, *, control=None):
             raise HTTPException(400, "Expected a lesson ZIP.")
         return await run_in_threadpool(submit, owner, key, "render", bytes(data), "application/zip")
 
-    @app.post("/v1/jobs/generate", status_code=202)
-    def generate(brief: Generation, key: Key, owner: str = Depends(auth)):
+    def queue_generation(brief, key, owner, **metadata):
         if env.get("CHALK_ENABLE_PAID") != "1":
             raise HTTPException(403, "New provider requests are disabled.")
         if brief.notes is not None:
@@ -198,7 +198,15 @@ def create_app(env=None, *, control=None):
         )
         if brief.study:
             payload = {**payload, "notes": material(service, owner, brief).model_dump()}
-        return submit(owner, key, "generate", _encode(payload), "application/json", details=data)
+        return submit(
+            owner, key, "generate", _encode(payload), "application/json", details=data, **metadata
+        )
+
+    install_paths(app, service, env, auth, queue_generation)
+
+    @app.post("/v1/jobs/generate", status_code=202)
+    def generate(brief: Generation, key: Key, owner: str = Depends(auth)):
+        return queue_generation(brief, key, owner)
 
     @app.post("/v1/jobs/{job}/resume", status_code=202)
     def resume(job: str, key: Key, owner: str = Depends(auth)):

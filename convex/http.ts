@@ -59,7 +59,7 @@ function route(name: string, role: Role, target: Target) {
       } catch {
         return reply(400, { error: "invalid_request" });
       }
-      if (name === "claim" || name === "claimDictation" || name === "claimDocument")
+      if (["claim", "claimDictation", "claimDocument", "claimPath"].includes(name))
         args.lease = crypto.randomUUID();
       // Request time comes from this action. Cached reads must never extend a session.
       if (name === "session" || name === "dictationStatus") args.now = Date.now();
@@ -85,6 +85,13 @@ function route(name: string, role: Role, target: Target) {
 }
 
 route("upload", "either", { mutation: internal.storage.upload });
+route("createPath", "gateway", { mutation: internal.paths.createPath });
+route("paths", "gateway", { query: internal.paths.paths });
+route("path", "gateway", { query: internal.paths.path });
+route("saveProgress", "gateway", { mutation: internal.paths.saveProgress });
+route("deletePath", "gateway", { mutation: internal.paths.deletePath });
+route("claimPath", "worker", { mutation: internal.paths.claimPath });
+route("finishPath", "worker", { mutation: internal.paths.finishPath });
 route("putDocument", "gateway", { mutation: internal.documents.putDocument });
 route("document", "either", { query: internal.documents.document });
 route("documents", "gateway", { query: internal.documents.documents });

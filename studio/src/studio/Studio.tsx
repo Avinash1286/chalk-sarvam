@@ -72,6 +72,7 @@ import {
   restoreNotes,
   type StudyNotes,
 } from "./study";
+import { Paths } from "./Paths";
 import "./wbev.css";
 
 type Session = Awaited<ReturnType<typeof bootstrap>>;
@@ -255,6 +256,7 @@ function Workspace({
     review?: boolean;
   } | null>(null);
   const request = { ...draft, topic };
+  const [pathId, setPathId] = useState<string | null>(null);
   const [view, setView] = useState<StudioView>("chat"),
     [collapsed, setCollapsed] = useState(false),
     [mobileOpen, setMobileOpen] = useState(false),
@@ -834,6 +836,7 @@ function Workspace({
         onNewChat={newChat}
         onSelectChat={openJob}
         onDeleteChat={requestDelete}
+        onOpenPaths={() => openView("paths")}
         onOpenGallery={() => openView("gallery")}
         onOpenSettings={() => openSettings()}
         userLabel={user.display_name}
@@ -868,16 +871,20 @@ function Workspace({
             <p className="truncate text-sm font-semibold text-foreground">
               {view === "gallery"
                 ? "Gallery"
-                : view === "settings"
-                  ? "Settings"
-                  : "Chalk AI studio"}
+                : view === "paths"
+                  ? "Learning paths"
+                  : view === "settings"
+                    ? "Settings"
+                    : "Chalk AI studio"}
             </p>
             <p className="truncate text-xs text-muted-foreground">
               {view === "gallery"
                 ? "Browse finished explainers"
-                : view === "settings"
-                  ? "Defaults, images and narration"
-                  : "Create a visual explanation"}
+                : view === "paths"
+                  ? "Choose your next chapter"
+                  : view === "settings"
+                    ? "Defaults, images and narration"
+                    : "Create a visual explanation"}
             </p>
           </div>
         </header>
@@ -910,10 +917,28 @@ function Workspace({
         <div
           className={
             "min-h-0 flex-1" +
-            (view === "settings" ? " overflow-y-auto scrollbar-thin" : "")
+            (view === "settings" || view === "paths"
+              ? " overflow-y-auto scrollbar-thin"
+              : "")
           }
         >
-          {view === "settings" ? (
+          {view === "paths" ? (
+            <Paths
+              defaults={defaults}
+              config={config}
+              locked={busy || !!pending}
+              selected={pathId}
+              select={setPathId}
+              open={(job, intent) => {
+                setJobs((prev) => [
+                  job,
+                  ...prev.filter((j) => j.id !== job.id),
+                ]);
+                openJob(job.id);
+                setPlayback(intent);
+              }}
+            />
+          ) : view === "settings" ? (
             <SettingsPage
               key={settingsSection}
               initialSection={settingsSection}

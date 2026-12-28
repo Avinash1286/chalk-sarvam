@@ -39,6 +39,23 @@ const study = v.object({
   last: v.optional(v.number()),
 });
 export const details = v.object({ topic: v.string(), ...options, study: v.optional(study) });
+export const pathRequest = {
+  goal: v.string(),
+  level: v.union(v.literal("beginner"), v.literal("intermediate"), v.literal("advanced")),
+  language: languageCode,
+};
+export const chapterContent = { title: v.string(), objective: v.string() };
+export const chapterRef = v.object({ id: v.string(), index: v.number() });
+export const pathReceipt = v.object({
+  status: v.union(v.literal("complete"), v.literal("unknown"), v.literal("rejected")),
+  request_sha256: v.string(),
+  response_sha256: v.optional(v.string()),
+  prompt_tokens: v.optional(v.number()),
+  completion_tokens: v.optional(v.number()),
+  total_tokens: v.optional(v.number()),
+  elapsed_ms: v.number(),
+  http_status: v.optional(v.number()),
+});
 // One group of concept identifiers per scene. The PDF and evidence stay in document storage.
 export const sourceIds = v.optional(v.array(v.array(v.string())));
 
@@ -65,6 +82,32 @@ export const cueMaps = v.optional(v.array(v.object({
 })));
 
 export default defineSchema({
+  // Keep only the idempotency binding after a learner removes a path.
+  pathKeys: defineTable({
+    owner: v.string(),
+    key: v.string(),
+    path: v.id("paths"),
+  }).index("by_owner_key", ["owner", "key"]),
+  paths: defineTable({
+    owner: v.string(),
+    ...pathRequest,
+    status: v.union(
+      v.literal("queued"), v.literal("running"), v.literal("ready"), v.literal("failed"),
+    ),
+    title: v.optional(v.string()),
+    chapters: v.array(v.object({
+      ...chapterContent,
+      jobId: v.union(v.id("jobs"), v.null()),
+      completed: v.boolean(),
+    })),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    lease: v.optional(v.string()),
+    expires: v.optional(v.number()),
+    receipt: v.optional(pathReceipt),
+  })
+    .index("by_owner", ["owner"])
+    .index("by_queue", ["status", "expires"]),
   tutorRequests: defineTable({
     digest: v.string(),
     started: v.number(),
@@ -128,6 +171,7 @@ export default defineSchema({
     segments: v.array(v.number()),
     totalSeconds: v.optional(v.number()),
     details: v.optional(details),
+    chapter: v.optional(chapterRef),
     title: v.optional(v.string()),
     checkpoint: v.optional(v.boolean()),
     hasPoster: v.optional(v.boolean()),

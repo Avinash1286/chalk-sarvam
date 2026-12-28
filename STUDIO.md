@@ -182,3 +182,9 @@ Short documents use local matching. For documents over 12 pages or 18,000 charac
 In an attached PDF, expand **Study by chapter** to choose a small group of related concepts in reading order. Chapters are study groups created from the outline. Selecting one replaces any page filters. Review the selection and press Generate when ready. Each new lesson uses credits. Use **Continue studying these notes** to pick up the next group, or open a completed lesson that already covers it.
 
 After a lesson finishes, choose **Practice** below the player. Answer questions, replay the explanation and retry the items you missed. Questions follow the original excerpt language. If an older analysis lacks questions, practice generation failed, or the chosen pages omit some evidence, Chalk builds a recall exercise from the included passages. Opening practice does not submit a new request to an AI provider. Private answers stay in the open player. Use **Sources** to check a question against the original.
+
+## Learning paths
+
+Open **Learning paths → New path** in private Studio. Choose an experience level and language and describe one skill. Planning sends your goal to Sarvam once and saves a three to six chapter outline. No chapter video starts automatically. Choose the video length and select **Generate video** on a chapter. The path keeps a link back to the lesson, including an unfinished one. Use **Mark complete** to record your own progress and **Mark incomplete** to revisit it.
+
+Deleting a path removes its outline and progress. Its generated videos are separate library entries. Deleting a video unlinks the chapter and permits a new explicit generation. A path is private to your signed-in account. Local generation requires the same worker and paid switch as a single Studio lesson.
