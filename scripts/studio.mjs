@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMedia } from "./media-events.mjs";
+import { checkVisualPractice } from "../studio/tests/visual.mjs";
 
 const savedOnly = process.env.CHECK_MODE === "saved";
 const fresh = process.env.CHECK_MODE === "fresh";
@@ -601,6 +602,10 @@ async function gallery(items) {
   assert.equal(await video.getAttribute("src"), items[1].url);
   // Offline browser contract. The preceding review used the real owner endpoint.
   const reviewUrl = "**/context?atMs=*";
+  step = "visual-practice";
+  await checkVisualPractice(page, reviewUrl, cue);
+  report.visualPractice = true;
+  step = "pause-and-review";
   const tutorUrl = "**/tutor";
   await page.route(reviewUrl, (route) =>
     route.fulfill({
@@ -687,8 +692,13 @@ async function gallery(items) {
   await page.getByLabel("Ask and answer in").selectOption("hi-IN");
   await button("Explain this part").click();
   assert.equal(await ask.inputValue(), "What does this part do?");
-  await ask.fill("Which way?");
-  await button("Ask Chalk").click();
+  await ask.fill("");
+  await page.getByText("What if something changes?", { exact: true }).click();
+  await page.getByLabel("Change one thing about the selected part").fill("The arrow reverses.");
+  assert.ok(await button("Ask Chalk to check").isDisabled());
+  await page.getByLabel("What do you predict will happen?").fill("It points left.");
+  assert.equal(requests.length, 0);
+  await button("Ask Chalk to check").click();
   await page.locator(".chalk-live-board").waitFor();
   await button("Stop answer").waitFor({ state: "hidden", timeout: 20000 });
   await button(/1 · Motion/).click();
@@ -759,7 +769,8 @@ async function gallery(items) {
   assert.equal(requests.at(-1).intent, "check");
   assert.equal(requests.at(-1).region, undefined);
   assert.equal(requests.at(-1).previous.length, 1);
-  assert.equal(requests.at(-1).previous[0].question, "Which way?");
+  assert.match(requests[0].question, /The arrow reverses[.]\s+My prediction: It points left[.]/);
+  assert.equal(requests.at(-1).previous[0].question, requests[0].question);
   await button("Close review and stay paused").click();
   if (!live) {
     step = "teach-back";

@@ -379,3 +379,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Earlier tests found that showing the evaluator a previous answer could cause it to repeat a mistake the learner had already fixed. The gateway now rejects history on teach-back turns. The evaluator focuses on one finding and uses a required explanation, which also addresses blank feedback observed in two development trials.
 - Live Sarvam 105B test using a synthetic learner and the neuron lesson. A claim that electricity jumped across the gap received a correction in 2.125 s. A new answer describing calcium, vesicles and neurotransmitters was accepted in 1.203 s. These are two example requests, not a learner outcome study.
 - In a separate speech check, Saaras returned the words of a 7.06 s synthetic sample. From sending that transcript to the live worker, the first drawing arrived at 1.344 s, first complete Bulbul phrase at 2.016 s and all three phrases at 3.500 s. These worker timings exclude dictation and playback. Automated Chrome tests use offline responses and cover replay, return and revision.
+
+## Stage 20 · Practice on a paused drawing
+
+- Added phrase identification, ordering, label placement and next-line prediction on the actual video frame. The board highlights answers and the retry round includes only missed questions. The original player stays paused and is the only media element.
+- A separate private tutor exercise takes the learner’s own proposed change and predicted outcome for a selected region. It requires an explicit send. Local rounds need no provider call.
+- Offline coverage check on 17 saved renders with unique video hashes. At the last frame of each of 39 scenes, 34 offered an exercise. Identification and ordering were available in 32 scenes, next-line prediction in 29 and label placement in 16. Five scenes abstained. These counts measure availability, not grading accuracy.
+- Browser coverage compares the held pixels with the video and uses a controlled cue map to test all four modes, deliberate errors, retry, keyboard focus, mobile layout and return to the same timestamp.

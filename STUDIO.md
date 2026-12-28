@@ -202,3 +202,11 @@ These are AI-generated study aids. Verify important details against your course 
 Enable the private live tutor as above and open a completed Studio lesson. Choose **Teach back**. Type an explanation or dictate it, check the transcript and press **Check my explanation**. Chalk uses the finished lesson’s numbered narration to identify a strength, a missing link or a specific misconception. The answer includes a corrective drawing, optional spoken guidance and a line you can replay from the original lesson.
 
 Use **Revise my answer** to edit your original words. Only the new answer is assessed. Ordinary tutor history, old drafts and the former assessment stay out of that request. Feedback is a study aid and may be wrong. Compare against the cited evidence before relying on it. Opening or replaying a drawing does not start another assessment.
+
+### Practice on a diagram
+
+Pause after several parts of a drawing have appeared and select **Pause & review → Visual practice**. Depending on the board, you can predict the next line, find the drawing that matches a phrase, put the steps in order or put the labels back. Select a region directly or use the keyboard-accessible choices below the frame. Check the answer, compare it with the highlighted parts, then retry the missed questions. Closing the exercise returns to the same point in the video.
+
+These rounds are graded locally. They use the current video frame and the original region map. They never send the image to a model. An early pause, missing region data, or too few distinct targets can leave a scene with no fair question. In that case, continue to the next drawing.
+
+For a different challenge, select a visible part with the private tutor enabled. Open **What if something changes?** and enter one change and a prediction. **Ask Chalk to check** requests an explanation and drawing from the tutor. This is a live tutor turn, separate from local scoring. The tutor can explain missing assumptions when the prediction cannot be evaluated.

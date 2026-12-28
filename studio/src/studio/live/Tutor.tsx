@@ -21,6 +21,7 @@ import {
   type Level,
   type LessonSession,
 } from "./lesson";
+import { Prediction } from "./Prediction";
 import "./tutor.css";
 
 export function Tutor({
@@ -500,6 +501,9 @@ export function Tutor({
           </label>
         )}
       </div>
+      {!teachBack && !busy && mic === "off" && selected && !draft.trim() && (
+        <Prediction key={selected.id} ask={(text) => void ask(text)} />
+      )}
       {!teachBack && !busy && mic === "off" && (
         <div className="moment-row">
           {selected && (

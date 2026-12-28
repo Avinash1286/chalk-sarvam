@@ -6,6 +6,8 @@ import type { LessonLine, TeachBackResult } from "./teachBack";
 import { Tutor } from "./Tutor";
 import { clock, type Cue, type Pause, type Region } from "./moment";
 import { Point } from "./Point";
+import { VisualPractice } from "./VisualPractice";
+import type { VisualAttempt } from "./visual";
 import "./moment.css";
 
 export function Moment({
@@ -16,6 +18,7 @@ export function Moment({
   pause,
   leave,
   replaying,
+  onVisualAttempt,
 }: {
   teaching: boolean;
   onTeachBack?: (result: TeachBackResult) => void;
@@ -24,6 +27,7 @@ export function Moment({
   pause: Pause;
   leave: (resume: boolean) => void;
   replaying: { current: boolean };
+  onVisualAttempt?: (result: VisualAttempt) => void;
 }) {
   const [cue, setCue] = useState<Cue>();
   const [error, setError] = useState(false);
@@ -113,6 +117,14 @@ export function Moment({
             ? cue?.title || "Teach back"
             : cue?.heading || (cue ? "Scene " + cue.scene : "Lesson paused")}
         </strong>
+        {cue && (
+          <VisualPractice
+            cue={cue}
+            video={video}
+            disabled={busy || playing}
+            onVisualAttempt={onVisualAttempt}
+          />
+        )}
         <button
           type="button"
           className="moment-close"
