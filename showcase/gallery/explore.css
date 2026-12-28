@@ -1,0 +1,318 @@
+.explore {
+  max-width: 1150px;
+  overflow-wrap: anywhere;
+}
+.explore p {
+  line-height: 1.55;
+  color: #516079;
+}
+.explore-intro span,
+.explore-map button,
+.explore-key li,
+.explore-controls,
+.explore-report button,
+.explore-report span,
+.explore-report strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.explore-intro span {
+  color: #19695a;
+  font-size: 13px;
+  font-weight: 600;
+}
+.explore h1 {
+  margin-top: 7px;
+}
+.explore .lesson-tools .back {
+  width: auto;
+  white-space: nowrap;
+}
+.explore-sheet:focus-visible {
+  outline: 2px solid #506383;
+  outline-offset: 2px;
+}
+.explore h2 {
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+.explore-map {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  background: #edf0f5;
+  border-radius: 16px;
+  padding: 5px;
+}
+.explore-map button {
+  font-weight: 550;
+  min-height: 48px;
+  padding: 8px 4px;
+  justify-content: center;
+  border-radius: 11px;
+  color: #455169;
+}
+.explore-map button:hover {
+  background: white;
+}
+.explore-map button[aria-current] {
+  background: var(--ink);
+  color: white;
+}
+.explore-map span,
+.explore-key span,
+.explore-diagram button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  width: 25px;
+  height: 25px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.explore-map [aria-current] span {
+  background: #ffca49;
+}
+.explore-map span:has(svg),
+.explore-key [data-found="true"] span {
+  background: #c4f0df;
+  color: #075944;
+}
+.explore-map svg {
+  width: 15px;
+  stroke-width: 2.5;
+}
+.explore-sheet {
+  background: white;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  padding: clamp(16px, 2vw, 28px);
+  box-shadow: 0 4px 18px #17213a06;
+}
+.explore-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(298px, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+.explore-grid .note-pages {
+  margin: 0;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.explore-grid section,
+.explore-report {
+  display: grid;
+  gap: 12px;
+}
+.explore-grid .action {
+  justify-self: start;
+}
+.explore-picture,
+.explore-diagram {
+  border: 1px solid var(--line);
+  position: relative;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+}
+.explore-diagram img {
+  width: 100%;
+}
+.explore-diagram button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: clamp(30px, 4vw, 42px);
+  height: clamp(30px, 4vw, 42px);
+  border: 2px solid var(--ink);
+  color: var(--ink);
+  background: #ffca49;
+  font-size: 16px;
+}
+.explore-diagram button:enabled:hover,
+.explore-diagram button:focus-visible {
+  color: white;
+  background: var(--ink);
+}
+.explore-diagram button:disabled {
+  opacity: 1;
+  background: #076f56;
+  color: white;
+  border-color: #076f56;
+}
+.explore-diagram button::after {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  width: 2px;
+  height: var(--line-length);
+  background: var(--ink);
+}
+.explore-diagram {
+  container-type: inline-size;
+}
+.explore-diagram [data-explore-spot="axon"] {
+  --line-length: calc(12cqw - clamp(15px, 2vw, 21px));
+  left: 40%;
+  top: 80%;
+}
+.explore-diagram [data-explore-spot="gap"] {
+  --line-length: calc(8cqw - clamp(15px, 2vw, 21px));
+  left: 62.6%;
+  top: 32%;
+}
+.explore-diagram [data-explore-spot="gap"]::after {
+  top: 100%;
+  bottom: auto;
+}
+.explore-diagram [data-explore-spot="receptor"] {
+  --line-length: calc(9cqw - clamp(15px, 2vw, 21px));
+  left: 68%;
+  top: 83%;
+}
+.explore .explore-hint {
+  background: #fff5d5;
+  color: #664417;
+  font-size: 14px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 12px;
+}
+.explore .explore-hint[data-correct="true"] {
+  color: #0d5745;
+  background: #e8f9f0;
+}
+.explore-key li {
+  padding: 8px 0;
+}
+.explore-key span {
+  background: #ffefbd;
+}
+.explore-key svg,
+.explore-report span svg {
+  color: #077257;
+}
+.explore-sheet .board-example {
+  margin-top: 12px;
+  padding: 0;
+}
+.explore-sheet .board-example small {
+  color: #516079;
+}
+@media (min-width: 1080px) {
+  .explore-sheet .board-example {
+    grid-template-columns: minmax(0, 1.55fr) minmax(318px, 1fr);
+    gap: 12px 24px;
+  }
+  .explore-sheet .board-example > :first-child {
+    grid-column: 1;
+    grid-row: 1 / span 5;
+    align-self: center;
+  }
+  .explore-sheet .board-example > :not(:first-child) {
+    grid-column: 2;
+  }
+  .explore-sheet .board-tabs button {
+    padding-inline: 9px;
+  }
+}
+
+.explore-sheet legend {
+  font-weight: 600;
+}
+.explore-sheet label {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding-block: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.explore-sheet input {
+  accent-color: #077257;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  margin-top: 2px;
+}
+.explore-report button,
+.explore-controls {
+  justify-content: space-between;
+}
+.explore-report button {
+  text-align: left;
+  border-radius: 12px;
+  background: #f5f7fb;
+  padding: 14px;
+}
+.explore-report button:hover {
+  background: #fff2cb;
+}
+.explore-report strong {
+  font-size: 13px;
+  white-space: nowrap;
+  color: #096b54;
+}
+.explore-controls {
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.explore .footnote {
+  margin: 16px 0 0;
+}
+@media (min-width: 800px) and (max-width: 1000px) {
+  .explore-map button {
+    gap: 4px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 980px) and (min-width: 881px), (max-width: 799px) {
+  .explore-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .explore-grid .note-pages {
+    grid-template-columns: repeat(auto-fit, minmax(min(254px, 100%), 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .explore-map {
+    gap: 2px;
+    margin: 18px 0;
+    padding: 4px;
+  }
+  .explore-map button {
+    flex-direction: column;
+    justify-content: start;
+    line-height: 1.35;
+    padding-inline: 1px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .explore-sheet {
+    padding: 12px;
+  }
+  .explore h2 {
+    font-size: 18px;
+  }
+  .explore-report button {
+    padding: 10px;
+  }
+  .explore-controls p {
+    font-size: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .explore-map button {
+    font-size: 11px;
+  }
+  .explore-controls .action {
+    font-size: 12px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}

@@ -878,7 +878,7 @@ dialog::backdrop {
   min-height: 42px;
   font-size: 13px;
 }
-.welcome button,
+.welcome .explore-link,
 .tour a {
   background: #ffc445;
   color: var(--ink);
@@ -886,14 +886,16 @@ dialog::backdrop {
   padding: 9px 14px;
   width: fit-content;
 }
-.welcome button:hover,
+.welcome .explore-link:hover,
 .tour a:hover {
   background: #ffda86;
+  text-decoration: none;
 }
 .welcome button span {
-  border-left: 1px solid #89633080;
+  border-left: 1px solid #ffffff77;
   padding-left: 9px;
 }
+.welcome button:hover,
 .welcome a:hover {
   text-decoration: underline;
 }

@@ -404,3 +404,9 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - The paired assessment probes are developmental examples. An early Hindi response showed a correction but marked the answer understood. The evaluator now checks contradictions first. In the last paired check, it identified the wrong claim in English and Hindi and accepted the revised English explanation. The revised Hindi turn returned three drawings but exceeded the bounded board parser before verified feedback arrived. Incomplete feedback earns no grade. This remains a limitation, and tutor assessments should be treated as guidance.
 
 - [Five new languages](LANGUAGES.md) were exercised twice with real generation. All ten 1080p lessons streamed to the end in Chrome without waits. The revised median start was 16.486 s. Visual checks found faulty lettering, geometry and late reveals. These examples stay private.
+
+## Stage 23 · Explore Chalk
+
+- The [public walkthrough](https://chalk-sarvam.vercel.app/lesson/neurons#explore) pairs the neuron recording with two pages of notes, a diagram exercise, a guided drawing, a teach-back checklist and a progress summary. English and Hindi share the same selections.
+- The walkthrough labels prepared tutor answers and self-assessment. Visitors can repeat a step or reset everything. Leaving clears the preview, no personal data is uploaded and generation remains private.
+- Chrome checks cover keyboard navigation, pointer selection, changing languages, clearing progress and keeping the microphone and private API inaccessible. The three standalone demo recordings have a separate hash-checked packaging step.

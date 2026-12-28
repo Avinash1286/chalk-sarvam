@@ -27,6 +27,7 @@ import {
   PanelLeftOpen,
   Play,
   Plus,
+  Route,
   Search,
   SearchX,
   Share2,
@@ -41,6 +42,7 @@ import {
 } from "./promptLanguages";
 import { lengthLabel, useReplay } from "./player";
 import { Example } from "./Example";
+import { Explore, explorePath } from "./Explore";
 import { StudyGuide, notesPath } from "./StudyGuide";
 import "./gallery.css";
 import "./practice.css";
@@ -510,6 +512,7 @@ function readPath() {
   return (
     location.pathname +
     (location.hash === "#ask" ||
+    location.pathname + location.hash === explorePath ||
     location.pathname + location.hash === notesPath ||
     location.pathname + location.hash === guidedPath
       ? location.hash
@@ -529,6 +532,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   const [toast, setToast] = useState(0);
   const main = useRef<HTMLElement>(null);
   const guided = path === guidedPath;
+  const exploring = path === explorePath;
   const selected = lessons.find((l) => urlFor(l) === path.split("#")[0]);
   const [start, setStart] = useState(false);
   const chat = path === "/#ask";
@@ -562,10 +566,12 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   }, []);
   useEffect(() => {
     document.title =
-      (selected?.title ?? (chat ? "New chat" : "Gallery")) + " · Chalk AI";
+      (exploring
+        ? "Explore Chalk"
+        : (selected?.title ?? (chat ? "New chat" : "Gallery"))) + " · Chalk AI";
     main.current?.scrollTo(0, 0);
     if (chat) main.current?.querySelector("textarea")?.focus();
-  }, [path, selected, chat]);
+  }, [path, selected, chat, exploring]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(0), 7500);
@@ -599,7 +605,10 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
     e.preventDefault();
     const to = a.pathname + a.hash;
     setStart(
-      to.startsWith("/lesson/") && to !== guidedPath && to !== notesPath,
+      to.startsWith("/lesson/") &&
+        to !== guidedPath &&
+        to !== notesPath &&
+        to !== explorePath,
     );
     if (to !== path) history.pushState(null, "", to);
     setPopup(null);
@@ -635,6 +644,16 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
           <span>Gallery</span>
           <small>{lessons.length}</small>
         </a>
+        <a
+          className="nav-link"
+          href={explorePath}
+          aria-label="Explore Chalk"
+          aria-current={exploring ? "page" : undefined}
+          title="Explore Chalk"
+        >
+          <Route />
+          <span>Explore Chalk</span>
+        </a>
       </nav>
       <section className="shortcuts scrollbar-thin">
         <h2>Lessons</h2>
@@ -642,7 +661,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
           <a
             key={l.slug}
             href={urlFor(l)}
-            aria-current={l === selected ? "page" : undefined}
+            aria-current={!exploring && l === selected ? "page" : undefined}
           >
             <span>{l.title}</span>
             <Play />
@@ -693,7 +712,9 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
         </button>
       </header>
       <main ref={main} tabIndex={-1} className="scrollbar-thin">
-        {selected ? (
+        {exploring && selected ? (
+          <Explore />
+        ) : selected ? (
           <LessonView
             key={path}
             guided={guided}
@@ -783,11 +804,14 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 <div>
                   <h2>See an idea take shape</h2>
                   <p>
-                    Watch a drawing unfold, then try a question in English or
-                    Hindi.
+                    Follow a signal between neurons, then explain it back in
+                    English or Hindi.
                   </p>
                 </div>
                 <div className="welcome-links">
+                  <a href={explorePath} className="explore-link">
+                    <Route /> Explore Chalk
+                  </a>
                   <button type="button" onClick={() => setPopup("preview")}>
                     <Play fill="currentColor" /> See how it works{" "}
                     <span>15s</span>

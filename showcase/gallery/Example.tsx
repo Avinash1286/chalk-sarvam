@@ -1,4 +1,11 @@
-import { useState, useEffect, useRef, type RefObject } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import {
   PenLine,
   Play,
@@ -282,13 +289,10 @@ export function Example({
   const [bookmark, save] = useState<{ time: number; rate: number } | null>(
     null,
   );
-  const [index, select] = useState(0);
   const [branch, setBranch] = useState<Branch>("blocked");
-  const originalStep = useRef(0);
-  const [progress, set] = useState(0);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const lang = hi ? "hi" : "en";
-  const { steps, title } = lessons[lang][branch];
+  const { title } = lessons[lang][branch];
   useEffect(() => {
     const player = video.current;
     if (!openOnMount || !player) return;
@@ -320,40 +324,12 @@ export function Example({
     toggleRef.current?.focus({ preventScroll: true });
     toggleRef.current?.scrollIntoView({ block: "start" });
   }, [bookmark, branch]);
-  useEffect(() => {
-    if (!bookmark) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-      return set(1);
-    let frame = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - start) / 1400);
-      set(progress);
-      if (progress < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [bookmark, branch, index]);
-  function follow(next: Branch) {
-    if (branch === "blocked") originalStep.current = index;
-    select(next === "blocked" ? originalStep.current : 0);
-    set(0);
-    setBranch(next);
-  }
-  function pick(i: number) {
-    if (i !== index) {
-      set(0);
-      select(i);
-    }
-  }
   function toggle() {
     const player = video.current;
     if (!player) return;
     if (bookmark) return save(null);
     stop();
     setBranch("blocked");
-    select(0);
-    set(0);
     save({ time: player.currentTime, rate: player.playbackRate });
   }
   function resume() {
@@ -382,68 +358,165 @@ export function Example({
         {bookmark ? <X size={17} /> : <ArrowRight size={17} />}
       </button>
       {bookmark && (
-        <div className="board-example" data-board-example lang={lang}>
-          <Board steps={steps} index={index} progress={progress} lang={lang} />
-          <div className="board-tabs">
-            {steps.map((s, i) => (
-              <button
-                key={i}
-                data-board-step
-                aria-pressed={index === i}
-                onClick={() => pick(i)}
-              >
-                {i + 1} · {s.heading}
-              </button>
-            ))}
-          </div>
-          <p aria-live="polite">{steps[index].say}</p>
-          <div className="board-tabs">
+        <PreparedAnswer
+          hi={hi}
+          branch={branch}
+          setBranch={setBranch}
+          onSwitchLanguage={onSwitchLanguage}
+          resume={
             <button data-board-resume onClick={resume}>
               <Play size={14} />
               {hi ? "वीडियो जारी रखें" : "Resume at"} {clock(bookmark.time)}
             </button>
-            {index < steps.length - 1 && (
-              <button className="board-next" onClick={() => pick(index + 1)}>
-                {hi ? "आगे" : "Next step"}
-                <ArrowRight size={14} />
-              </button>
-            )}
-          </div>
-          <div className="board-questions">
-            <div className="board-questions-heading">
-              <strong>{hi ? "अगला सवाल चुनें" : "Choose a follow-up"}</strong>
-              {onSwitchLanguage && (
-                <button
-                  data-board-language
-                  onClick={onSwitchLanguage}
-                  lang={hi ? "en" : "hi"}
-                >
-                  <Languages />
-                  {hi ? "English" : "हिन्दी"}
-                </button>
-              )}
-            </div>
-            {branches
-              .filter((key) => key !== branch)
-              .map((key) => (
-                <button
-                  key={key}
-                  data-board-followup={key === "blocked" ? undefined : key}
-                  data-board-original={key === "blocked" ? true : undefined}
-                  onClick={() => follow(key)}
-                >
-                  {key === "blocked" ? <CornerUpLeft /> : <ArrowRight />}
-                  {lessons[lang][key].title}
-                </button>
-              ))}
-          </div>
-          <small>
-            {hi
-              ? "यह पहले से तैयार उदाहरण है। लाइव सवाल निजी स्टूडियो में उपलब्ध हैं।"
-              : "This example is prepared in advance. Live questions are private to Studio."}
-          </small>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+// The same prepared questions also work without a video or a playback bookmark.
+export function GuidedTutor({
+  hi,
+  onFinished,
+}: {
+  hi: boolean;
+  onFinished: () => void;
+}) {
+  const [branch, setBranch] = useState<Branch>("blocked");
+  return (
+    <>
+      <h2 aria-live="polite">{lessons[hi ? "hi" : "en"][branch].title}</h2>
+      <PreparedAnswer
+        hi={hi}
+        branch={branch}
+        setBranch={setBranch}
+        onFinished={onFinished}
+      />
+    </>
+  );
+}
+
+function PreparedAnswer({
+  hi,
+  branch,
+  setBranch,
+  onSwitchLanguage,
+  onFinished,
+  resume,
+}: {
+  hi: boolean;
+  branch: Branch;
+  setBranch: (branch: Branch) => void;
+  onSwitchLanguage?: () => void;
+  onFinished?: () => void;
+  resume?: ReactNode;
+}) {
+  const lang = hi ? "hi" : "en";
+  const { steps } = lessons[lang][branch];
+  const [index, select] = useState(0);
+  const originalStep = useRef(0);
+  const [progress, set] = useState(0);
+  const activeStep = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  // The last Next button and a chosen follow-up disappear after activation.
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    activeStep.current?.focus();
+  }, [branch, index]);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return set(1);
+    let frame = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / 1400);
+      set(progress);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [branch, index]);
+  function follow(next: Branch) {
+    // The video view already returns focus to its question toggle.
+    refocus.current = !resume;
+    if (branch === "blocked") originalStep.current = index;
+    select(next === "blocked" ? originalStep.current : 0);
+    set(0);
+    setBranch(next);
+  }
+  function pick(i: number) {
+    if (i !== index) {
+      set(0);
+      select(i);
+      if (i === steps.length - 1) {
+        refocus.current = true;
+        onFinished?.();
+      }
+    }
+  }
+  return (
+    <div className="board-example" data-board-example lang={lang}>
+      <Board steps={steps} index={index} progress={progress} lang={lang} />
+      <div className="board-tabs">
+        {steps.map((s, i) => (
+          <button
+            key={i}
+            data-board-step
+            ref={index === i ? activeStep : undefined}
+            aria-pressed={index === i}
+            onClick={() => pick(i)}
+          >
+            {i + 1} · {s.heading}
+          </button>
+        ))}
+      </div>
+      <p aria-live="polite">{steps[index].say}</p>
+      {(resume || index < steps.length - 1) && (
+        <div className="board-tabs">
+          {resume}
+          {index < steps.length - 1 && (
+            <button className="board-next" onClick={() => pick(index + 1)}>
+              {hi ? "आगे" : "Next step"}
+              <ArrowRight size={14} />
+            </button>
+          )}
         </div>
       )}
+      <div className="board-questions">
+        <div className="board-questions-heading">
+          <strong>{hi ? "अगला सवाल चुनें" : "Choose a follow-up"}</strong>
+          {onSwitchLanguage && (
+            <button
+              data-board-language
+              onClick={onSwitchLanguage}
+              lang={hi ? "en" : "hi"}
+            >
+              <Languages />
+              {hi ? "English" : "हिन्दी"}
+            </button>
+          )}
+        </div>
+        {branches
+          .filter((key) => key !== branch)
+          .map((key) => (
+            <button
+              key={key}
+              data-board-followup={key === "blocked" ? undefined : key}
+              data-board-original={key === "blocked" ? true : undefined}
+              onClick={() => follow(key)}
+            >
+              {key === "blocked" ? <CornerUpLeft /> : <ArrowRight />}
+              {lessons[lang][key].title}
+            </button>
+          ))}
+      </div>
+      <small>
+        {hi
+          ? "यह पहले से तैयार उदाहरण है। लाइव सवाल निजी स्टूडियो में उपलब्ध हैं।"
+          : "This example is prepared in advance. Live questions are private to Studio."}
+      </small>
     </div>
   );
 }

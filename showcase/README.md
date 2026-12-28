@@ -4,6 +4,12 @@
 
 The standalone React app reads only a public catalog on the same origin. Both prompt boxes preview 14 languages. [New chat](https://chalk-sarvam.vercel.app/#ask) shows matching recordings for six of them. Assamese, Gujarati, Kannada, Malayalam, Nepali, Odia, Punjabi and Urdu have localized prompts only. The page keeps drafts in memory and displays a notice for Enter, Generate and the microphone. The site has no account, worker or generation endpoints. Its permissions policy blocks microphone access. Only publish lessons intended for anyone to watch, save and share.
 
+## Explore Chalk
+
+[Try the guided preview](https://chalk-sarvam.vercel.app/lesson/neurons#explore) in English or Hindi. Pick a topic from the sample notes, trace a signal on the recording’s diagram, explore a prepared tutor answer, then explain the process yourself and compare it with three key ideas. Progress reflects actions in this preview and the learner’s own checkmarks. Leaving the preview or reloading clears them. The site never records your voice, uploads answers or runs inference.
+
+The diagram uses the approved neuron poster at frame 519. Recheck the three markers in [explore.css](gallery/explore.css) if the poster changes. The Chrome check exercises the complete roadmap with keyboard and pointer inputs, switches languages mid-activity and verifies the reset.
+
 ## Study notes
 
 [How Neurons Communicate](https://chalk-sarvam.vercel.app/lesson/neurons#notes) pairs a curated two-page English PDF with four timestamped concepts. The guide labels are available in English and Hindi. Each jump uses the lesson's existing player. The recording predates the PDF. The static build verifies the file hash in `gallery/vite.config.ts` and copies just that example. Keep uploaded PDFs and private analysis outside the public directory.
@@ -42,6 +48,10 @@ node showcase/gallery-check.mjs https://chalk-sarvam.vercel.app
 ~~~
 
 ## Publish
+
+The release also offers a [90-second walkthrough](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Guided-Tour.mp4) and two short clips, [Trace the signal](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Trace-the-Signal.mp4) and [Calcium](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Calcium.mp4). These are recordings of public examples. All activities in Explore work independently of the three videos.
+
+To include the approved walkthroughs in a release, keep the three MP4s in the ignored `outputs/jury28/` folder, run `uv run --frozen python showcase/tourpack.py` **after** the full gallery build and repeat the gallery checks. The script verifies all three SHA-256 digests before copying any recording to `demo/`. Rebuilding the gallery clears this folder. Do not publish other output directories.
 
 Deploy only the contents of `showcase/gallery-dist` to the standalone Vercel project `chalk-sarvam`. The build copies [vercel.json](gallery/public/vercel.json) for direct lesson routes and security headers. Keep the repository root, Studio, private libraries and source media directories out of the upload. After publishing, repeat the HTTPS check above.
 

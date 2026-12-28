@@ -42,14 +42,6 @@ export function StudyGuide({
   expanded: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
-  function jump(start: number) {
-    const v = video.current;
-    if (!v) return;
-    stop();
-    v.currentTime = start;
-    v.scrollIntoView({ block: "nearest" });
-    void v.play().catch(() => v.focus());
-  }
   return (
     <section className="note-guide" lang={hi ? "hi" : "en"}>
       <button
@@ -71,29 +63,7 @@ export function StudyGuide({
             ? "इस पाठ के लिए तैयार किए गए नोट्स पढ़ें। कोई विचार चुनकर उसका चित्र देखें।"
             : "A curated companion to this recording. Pick an idea to watch it take shape."}
         </p>
-        <div className="note-pages">
-          {pages.map((items, index) => (
-            <div className="note-page" key={index}>
-              <a
-                href={"/neurons-study-notes.pdf#page=" + (index + 1)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={stop}
-              >
-                <BookOpen />
-                {hi ? "PDF पढ़ें · पन्ना " : "Open PDF · Page "}
-                {index + 1}
-              </a>
-              {items.map(({ start, title, hi: label }) => (
-                <button type="button" key={start} onClick={() => jump(start)}>
-                  <Play fill="currentColor" />
-                  <time>{lengthLabel(start)}</time>
-                  {hi ? label : title}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
+        <NoteChapters hi={hi} stop={stop} video={video} />
         <p>
           {hi
             ? "नीचे दिए गए बोर्ड पर कैल्शियम का असर देखें या अभ्यास के सवाल हल करें।"
@@ -101,5 +71,49 @@ export function StudyGuide({
         </p>
       </div>
     </section>
+  );
+}
+
+export function NoteChapters({
+  hi,
+  stop,
+  video,
+}: {
+  hi: boolean;
+  stop: () => void;
+  video: RefObject<HTMLVideoElement | null>;
+}) {
+  function jump(start: number) {
+    const v = video.current;
+    if (!v) return;
+    stop();
+    v.currentTime = start;
+    v.scrollIntoView({ block: "nearest" });
+    void v.play().catch(() => v.focus());
+  }
+  return (
+    <div className="note-pages">
+      {pages.map((items, index) => (
+        <div className="note-page" key={index}>
+          <a
+            href={"/neurons-study-notes.pdf#page=" + (index + 1)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={stop}
+          >
+            <BookOpen />
+            {hi ? "PDF पढ़ें · पन्ना " : "Open PDF · Page "}
+            {index + 1}
+          </a>
+          {items.map(({ start, title, hi: label }) => (
+            <button type="button" key={start} onClick={() => jump(start)}>
+              <Play fill="currentColor" />
+              <time>{lengthLabel(start)}</time>
+              {hi ? label : title}
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }

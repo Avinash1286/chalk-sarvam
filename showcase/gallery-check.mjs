@@ -176,6 +176,113 @@ function card(page, lesson) {
   return page.locator('a[data-lesson][href="/lesson/' + lesson.slug + '"]');
 }
 
+async function checkExplore(page, width) {
+  const path = "/lesson/neurons#explore";
+  const shell = page.locator("[data-explore]");
+  const step = (key) => page.locator("[data-explore-step=" + key + "]");
+  const next = async (key) => {
+    await page.locator("[data-explore-next]").press("Enter");
+    await page.locator("[data-explore=" + key + "]").waitFor();
+    await shell.locator(".explore-sheet:focus").waitFor();
+    assert.equal(await step(key).getAttribute("aria-current"), "step");
+    assert.equal(await shell.locator("video").count(), key === "notes" ? 1 : 0);
+    assert(
+      await page
+        .locator("main")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+  };
+  await page.locator('.welcome a[href="' + path + '"]').click();
+  await page.waitForURL(path);
+  await page.reload();
+  await shell.waitFor();
+  assert.equal(await shell.locator("[data-explore-step]").count(), 5);
+  assert.equal(await page.locator("input[type=file],textarea,form").count(), 0);
+  assert(
+    await shell
+      .locator(".back")
+      .evaluate((a) => a.scrollHeight <= a.clientHeight + 1),
+  );
+  await checkLayout(page, "explore-notes", width);
+  const player = await shell.locator("video").elementHandle();
+  assert(await player.evaluate((v) => v.paused));
+  assert.equal(
+    await shell.locator(".note-page a").last().getAttribute("href"),
+    "/neurons-study-notes.pdf#page=2",
+  );
+  await page.locator("[data-explore-language]").click();
+  await page.waitForFunction(
+    () => document.querySelector("video").textTracks[1].mode === "showing",
+  );
+  await page.locator("[data-explore-language]").click();
+  await shell.locator(".note-page button").nth(2).press("Enter");
+  await page.waitForFunction(() => {
+    const v = document.querySelector("video");
+    const cue = v.textTracks[0].cues?.[6];
+    return (
+      !v.paused &&
+      !v.seeking &&
+      cue &&
+      Math.abs(v.currentTime - cue.startTime) < 1.5
+    );
+  });
+  // A seek can settle before the first playing event updates progress.
+  await shell.getByRole("button", { name: "Notes · completed" }).waitFor();
+  await next("spot");
+  assert(await player.evaluate((v) => !v.isConnected && v.paused));
+  await player.dispose();
+  const pin = (id) => page.locator("[data-explore-spot=" + id + "]");
+  await pin("gap").press("Enter");
+  await shell.locator("[data-correct=false]").waitFor();
+  await checkLayout(page, "explore-spot", width);
+  await pin("axon").click();
+  await page.locator("[data-explore-language]").click();
+  assert.equal(await shell.getAttribute("lang"), "hi");
+  assert(await pin("axon").isDisabled());
+  await pin("gap").press("Space");
+  await pin("receptor").click();
+  assert.equal(await shell.locator("[data-explore-spot]:disabled").count(), 3);
+  await next("tutor");
+  await shell.locator("canvas.chalk-live-board").waitFor();
+  await shell.locator("[data-board-followup=release]").click();
+  await shell.locator("[data-board-step]:focus").waitFor();
+  await shell.locator(".board-next").press("Enter");
+  await shell.locator(".board-next").press("Enter");
+  await shell.locator("[data-board-step]:focus").waitFor();
+  assert.equal(
+    await shell.locator("[data-board-step]:focus").textContent(),
+    await shell.locator("[data-board-step]").last().textContent(),
+  );
+  await checkLayout(page, "explore-tutor-hi", width);
+  await next("teach");
+  const compare = page.locator("[data-explore-teach]");
+  await compare.press("Space");
+  const checks = shell.getByRole("checkbox");
+  assert.equal(await checks.count(), 3);
+  await checks.first().check();
+  await page.locator("[data-explore-language]").click();
+  assert(await checks.first().isChecked());
+  await checkLayout(page, "explore-teach", width);
+  await next("progress");
+  assert.match(await shell.locator("h2").textContent(), /3\/4/);
+  await shell.locator("[data-explore-review=teach]").click();
+  await checks.nth(1).check();
+  await checks.nth(2).check();
+  await next("progress");
+  assert.match(await shell.locator("h2").textContent(), /4\/4/);
+  await checkLayout(page, "explore-progress", width);
+  await shell.locator("[data-explore-reset]").click();
+  await step("progress").press("Enter");
+  assert.match(await shell.locator("h2").textContent(), /0\/4/);
+  await page.goBack();
+  await page.locator(".welcome").waitFor();
+  assert.equal(await page.locator("video").count(), 0);
+  console.log(
+    width +
+      "px sample roadmap, notes, diagram, tutor, teach-back and progress passed",
+  );
+}
+
 async function checkLayout(page, view, width) {
   assert(
     await page.evaluate(
@@ -771,6 +878,7 @@ try {
     await page.setViewportSize({ width, height: width < 500 ? 740 : 900 });
     await page.goto("/");
     await gallery(page, lessons, width);
+    await checkExplore(page, width);
     await checkTour(page, width);
     await checkNotes(page, width);
     await checkLanguages(page, lessons, width, false);
