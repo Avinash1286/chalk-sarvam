@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "convex": "convex dev --local-cloud-port 3290 --local-site-port 3291 --tail-logs disable",
+    "convex": "node --require ./scripts/convex-loopback.cjs node_modules/convex/bin/main.js dev --local-cloud-port 3290 --local-site-port 3291 --tail-logs disable",
     "check": "tsc --noEmit -p convex/tsconfig.json && node --check chalk/player/player.js && node --check scripts/playback.mjs && node --check scripts/studio.mjs && node --check scripts/media-events.mjs && npm run build && npm run test:studio && npm run test:control",
     "dev": "vite studio",
     "build": "tsc --noEmit -p studio && vite build studio",

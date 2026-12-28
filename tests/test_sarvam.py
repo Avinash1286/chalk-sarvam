@@ -9,6 +9,7 @@ from chalk.brief import subject_rules
 from chalk.lesson import LessonRequest
 from chalk.run import RunError, submit
 from chalk.sarvam import ENDPOINT, ReplyError, read_reply, request_body
+from tests.plan_stream import plan_response
 
 REQUEST = LessonRequest(topic="Why do satellites orbit?", seconds=60)
 TEST_KEY = "unit-test-header-value"
@@ -43,8 +44,8 @@ def test_real_http_contract_and_no_resubmission(tmp_path, orbit):
         assert json.loads((directory / "receipt.json").read_text())["status"] == "submitted"
         body = json.loads(request.content)
         assert body["model"] == "sarvam-105b"
-        assert not body["stream"]
-        assert "stream_options" not in body
+        assert body["stream"]
+        assert body["stream_options"] == {"include_usage": True}
         assert "max_tokens" not in body and "max_completion_tokens" not in body
         assert json.loads(body["messages"][1]["content"])["scene_count"] == 3
         spec = body["response_format"]["json_schema"]
@@ -55,7 +56,7 @@ def test_real_http_contract_and_no_resubmission(tmp_path, orbit):
         assert "id" not in scenes["items"]["properties"]
         for scene in orbit["scenes"]:
             del scene["id"]
-        return httpx.Response(200, json=reply(orbit))
+        return plan_response(orbit)
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         plan = submit(REQUEST, key=TEST_KEY, root=tmp_path, run_id="one", client=client)
@@ -80,7 +81,7 @@ def test_request_failure_is_private_and_never_retried(tmp_path, status, orbit):
         if status == "timeout":
             raise httpx.ReadTimeout("private", request=request)
         if status == "truncated":
-            return httpx.Response(200, json=reply(orbit, "length"))
+            return plan_response(orbit, "length")
         return httpx.Response(
             status, text="private", headers={"retry-after": "2", "location": "https://example.org/"}
         )
@@ -188,7 +189,7 @@ def test_output_does_not_leak_keys_or_topic(tmp_path, monkeypatch, capsys, orbit
 
     def fake_send(self, request, **kwargs):
         assert request.headers["api-subscription-key"] == TEST_KEY
-        return httpx.Response(200, json=reply(orbit))
+        return plan_response(orbit)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake_send)
     assert main(["plan", "--topic", REQUEST.topic, "--run-id", "sample", "--seconds", "60"]) == 0

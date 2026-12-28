@@ -4,8 +4,10 @@ import json
 import re
 from typing import Any
 
+from pydantic import ValidationError
+from pydantic_core import from_json
+
 from .brief import SYNAPSE_RELEASE, diagram_guidance, lesson_brief, planner_system, visual_key
-from .languages import DEFAULT_LANGUAGE
 from .lesson import LessonPlan, LessonRequest
 from .planning import normalize_plan
 
@@ -35,6 +37,11 @@ def _inline(node: dict, definitions: dict) -> dict:
 
 def request_body(request: LessonRequest) -> dict:
     schema = LessonPlan.model_json_schema()
+    # A level is a classification, never another paragraph of the lesson.
+    schema["$defs"]["Arc"]["properties"]["learner_level"] = {
+        "type": "string",
+        "enum": ["beginner", "intermediate", "advanced"],
+    }
     # Scene identity belongs to the application. The model supplies only creative decisions.
     scene = schema["$defs"]["Scene"]
     del scene["properties"]["id"]
@@ -84,26 +91,31 @@ def request_body(request: LessonRequest) -> dict:
             + "\nUse these facts to check the order of events. "
             + SYNAPSE_RELEASE
         )
+    instructions += (
+        "\nAvoid repetitions. Keep strings concise. Begin directly with the JSON object. "
+        "Stop after the final closing brace."
+    )
     body = {
         "model": MODEL,
         "messages": [
             {"role": "system", "content": instructions},
-            {"role": "user", "content": json.dumps(lesson_brief(request), ensure_ascii=False)},
+            {
+                "role": "user",
+                "content": json.dumps(lesson_brief(request), ensure_ascii=False, indent=2),
+            },
         ],
         "reasoning_effort": "low",
-        "temperature": 0.4,
+        "temperature": 0.65,
+        "frequency_penalty": 0.025,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "lesson_plan", "strict": True, "schema": schema},
         },
-        # Keep the connection active during longer native-script completions.
-        # A full stop event and the final usage packet still precede any scene work.
-        "stream": bool(request.notes)
-        or request.language != DEFAULT_LANGUAGE
-        or request.scene_count >= 4,
+        # Receive provider progress even on short plans. Only a complete,
+        # valid plan with a stop event can start paid scene work.
+        "stream": True,
+        "stream_options": {"include_usage": True},
     }
-    if body["stream"]:
-        body["stream_options"] = {"include_usage": True}
     return body
 
 
@@ -123,6 +135,58 @@ def _object(raw: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Expected JSON object")
     return value
+
+
+class PlanProgress:
+    """Stop a runaway stream once it cannot fit the existing plan contract.
+
+    Only inspect complete SSE lines and only the assistant's answer. Incomplete
+    JSON, missing fields and split UTF-8 characters are normal while streaming.
+    The complete response still goes through read_reply before anything runs.
+    """
+
+    def __init__(self):
+        self.pending = bytearray()
+        self.answer = []
+        self.new_chars = 0
+
+    def feed(self, chunk: bytes) -> None:
+        self.pending.extend(chunk)
+        if b"\n" not in chunk:
+            return
+        *lines, self.pending = self.pending.split(b"\n")
+        for line in lines:
+            if not line.startswith(b"data:"):
+                continue
+            event = line[5:].strip()
+            if not event or event == b"[DONE]":
+                continue
+            try:
+                packet = json.loads(event)
+                for choice in packet["choices"]:
+                    content = choice["delta"].get("content")
+                    if isinstance(content, str):
+                        self.answer.append(content)
+                        self.new_chars += len(content)
+            except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+                # A full parse at the end determines the original error.
+                continue
+        # Amortize validation over many network chunks. This is a sampling
+        # interval, not a limit on the answer or on the provider's tokens.
+        if self.new_chars < 512:
+            return
+        self.new_chars = 0
+        try:
+            plan = from_json("".join(self.answer), allow_partial="trailing-strings")
+            LessonPlan.model_validate(plan)
+        except ValidationError as exc:
+            if any(
+                issue["type"] in ("string_too_long", "too_long")
+                for issue in exc.errors(include_input=False, include_url=False)
+            ):
+                raise ReplyError("invalid_plan") from None
+        except (ValueError, RecursionError):
+            pass
 
 
 def _events(text: str):

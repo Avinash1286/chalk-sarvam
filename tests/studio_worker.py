@@ -24,6 +24,7 @@ from chalk.alignment import SAMPLE_RATE
 from chalk.control import origin
 from chalk.paid import STT, TTS
 from chalk.sarvam import ENDPOINT
+from tests.plan_stream import plan_response
 from tests.test_assets import P_KEY, S_KEY, answer
 
 QUESTION = "आयत का क्षेत्रफल कैसे निकालते हैं?"
@@ -157,14 +158,8 @@ def fixture(request):
                             proposal["scenes"], brief["notes"]["concepts"], strict=True
                         ):
                             scene["source_ids"] = [concept["id"]]
-                    if body["stream"]:
-                        choice = {
-                            "delta": {"content": json.dumps(proposal)},
-                            "finish_reason": "stop",
-                        }
-                        event = json.dumps({"choices": [choice]})
-                        return httpx.Response(200, text=f"data: {event}\n\ndata: [DONE]\n\n")
-                    return answer(proposal)
+                    assert body["stream"]
+                    return plan_response(proposal)
             case "lesson_voiceover":
                 lesson = next(scene for topic, scene in LESSONS.items() if topic in content)
                 return answer({f"s0{i}": v for i, v in enumerate(lesson.values(), 1)})

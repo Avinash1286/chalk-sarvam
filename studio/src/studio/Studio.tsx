@@ -278,6 +278,12 @@ function Workspace({
   function changeNotes(item: StudyNotes | null) {
     setError("");
     setNotes(item);
+    if (item && item.id !== notes?.id) {
+      requestAnimationFrame(() => {
+        composerRef.current?.focus({ preventScroll: true });
+        composerRef.current?.scrollIntoView({ block: "start" });
+      });
+    }
   }
   const [jobs, setJobs] = useState<VideoJob[]>([]),
     [selectedId, setSelected] = useState<string | null>(
@@ -291,6 +297,7 @@ function Workspace({
     [deleteError, setDeleteError] = useState(""),
     [deleting, setDeleting] = useState(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null),
+    composerRef = useRef<HTMLFormElement>(null),
     topicRef = useRef<HTMLTextAreaElement>(null),
     navigation = useRef(0),
     lock = useRef(false),
@@ -592,9 +599,12 @@ function Workspace({
     Boolean(pending || ((!notes || study) && !disabled && !issue));
   const composer = (
     <form
+      ref={composerRef}
+      aria-label="Lesson composer"
+      tabIndex={-1}
       onSubmit={generate}
       aria-busy={busy}
-      className="rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
+      className="relative scroll-mt-3 rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
     >
       {!notes && selected?.study && (
         <ContinueNotes
@@ -940,6 +950,7 @@ function Workspace({
               job={selected}
               playback={playback}
               composer={composer}
+              hasNotes={Boolean(notes)}
               onExample={(topic) => {
                 update("topic", topic);
                 topicRef.current?.focus();

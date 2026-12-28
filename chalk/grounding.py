@@ -48,12 +48,16 @@ def _position(text):
     return None
 
 
-def _shape(part, width, height):
+def _shape(part, width, height, *, layered=False):
     x, y, r, b = part["box"]
     long = max(r - x, b - y)
     short = min(r - x, b - y)
     if long < 0.055 * min(width, height):
         return "dot"
+    if layered and part["pixels"] > long * height * 0.055 and long < 6 * short:
+        # A solid, upright figure can be tall enough to resemble a shaft.
+        # Account for its painted thickness before calling it a line.
+        return "body"
     if long >= 3 * short:
         return "line"
     if long < width * 0.12 and short > 0.73 * long:
@@ -61,13 +65,26 @@ def _shape(part, width, height):
     return "body"
 
 
-def _groups(parts, hosts, width, height):
+def _clusters(group, width, height):
+    """Keep two distant collections of similar accents independently teachable."""
+    if len(group) >= 4:
+        for axis, scale in ((0, width), (1, height)):
+            ranked = sorted(group, key=lambda p: p["box"][axis])
+            near = ranked[0]["box"][axis + 2]
+            for i in range(2, len(ranked) - 1):
+                near = max(near, ranked[i - 1]["box"][axis + 2])
+                if ranked[i]["box"][axis] - near > scale * 0.12:
+                    return [ranked[:i], ranked[i:]]
+    return [group]
+
+
+def _groups(parts, hosts, width, height, *, layered=False):
     # Repeated small shapes (a collection of dots, pips, etc.) are a single
     # visual sentence. Disconnected parts on opposite sides stay independent.
     groups = defaultdict(list)
     for p in parts:
         x, y, r, b = p["box"]
-        shape = _shape(p, width, height)
+        shape = _shape(p, width, height, layered=layered)
         k = (
             shape,
             tuple(sorted(_colors(p["rgb"]))),
@@ -83,6 +100,8 @@ def _groups(parts, hosts, width, height):
         elif shape not in ("dot", "round"):
             k = p["id"]
         groups[k].append(p)
+    if layered:
+        return [c for g in groups.values() for c in _clusters(g, width, height)]
     return list(groups.values())
 
 
@@ -91,6 +110,8 @@ def host_for(part, parts):
     x, y, r, b = part["box"]
 
     def contains(g):
+        if g["id"] == part.get("branch_of"):
+            return False
         a, c, u, v = g["box"]
         return (
             g["pixels"] >= 4 * part["pixels"]
@@ -179,12 +200,58 @@ def _label_targets(labels, parts, beats, width):
     return {k: next(iter(v)) for k, v in targets.items() if len(v) == 1}
 
 
+def _placement(text, center):
+    """Score the absolute position, not the anchor being described.
+
+    In "upper left, near the right edge of the leaf" the first two words
+    locate the mark. The rest describes its relationship to the leaf.
+    """
+    head = re.split(r"[,;:]|\b(?:near|beside|anchored|next to)\b", text.casefold(), maxsplit=1)[0]
+    tokens = _tokens(head)
+    x, y = center
+    value = 0.0
+    horizontal = _position(head)
+    if horizontal is not None and not {"left", "right"} <= tokens:
+        value += 1.9 - 5 * abs(x - horizontal)
+    above = bool(tokens & {"top", "upper"} or "above the upper" in text.casefold())
+    below = bool(tokens & {"bottom", "lower"} or "below the lower" in text.casefold())
+    if above != below:
+        value += 1.8 - 6 * abs(y - (0.35 if above else 0.8))
+    return value
+
+
+def _shape_fit(terms, shape, box, width, height):
+    """Keep small arrows off large bodies and distinguish long paths from dots."""
+    x, y, r, b = box
+    w, h = r - x, b - y
+    if shape == "line":
+        if terms & {"arrow", "ray", "filament", "path", "rod", "string", "axon", "wire"}:
+            return 2.2
+        if terms & {"circle", "dot", "ball", "disc", "sphere", "square"}:
+            return -2.0
+    elif shape == "body" and w * h > 0.06 * width * height:
+        if terms & {"arrow", "dot", "particle", "tiny"} and not terms & {
+            "cell",
+            "body",
+            "membrane",
+            "shape",
+            "outline",
+            "boundary",
+            "broad",
+        }:
+            return -2.4
+        if terms & {"body", "membrane", "soma", "outline", "rectangle", "silhouette"}:
+            return 0.9
+    return 0.0
+
+
 def local_assignment(parts, director, palette, size, labels=()):
     """Match color, shape, placement and spoken nouns. Prefer a distinct anchor per beat."""
     width, height = size
     beats = director["beats"]
+    layered = director.get("reveal_version", 1) >= 2
     hosts = {p["id"]: host_for(p, parts) for p in parts}
-    groups = _groups(parts, hosts, width, height)
+    groups = _groups(parts, hosts, width, height, layered=layered)
     if not groups or not beats:
         raise RunError("Each scene needs at least one drawing and one spoken phrase.")
     targets = _label_targets(labels, parts, beats, width)
@@ -198,13 +265,19 @@ def local_assignment(parts, director, palette, size, labels=()):
     for i, group in enumerate(groups):
         part = max(group, key=lambda p: p["pixels"])
         colors = _colors(part["rgb"])
-        shape = _shape(part, width, height)
+        if layered and "orange" in colors and max(part["rgb"]) < 200:
+            colors.add("brown")
+        shape = _shape(part, width, height, layered=layered)
         x, y, r, b = part["box"]
         norms = ((x + r) / (2 * width), (y + b) / (2 * height))
         horizontal = norms[0]
         if compact and left <= x < r <= right:
             horizontal = ((x + r) / 2 - left) / (right - left)
         aliases = _aliases(colors, palette)
+        if layered and isinstance(palette, dict):
+            # A shared noun such as "cell" does not distinguish opposite
+            # sides of a synapse. Keep "sending" and "receiving" instead.
+            aliases = {a for a in aliases if sum(a in _tokens(k) for k in palette) == 1}
         introduced = set()
         for j, beat in enumerate(beats):
             drawing = _tokens(beat["drawing"].split(" with ")[0])
@@ -214,9 +287,25 @@ def local_assignment(parts, director, palette, size, labels=()):
             score += 3.0 * bool(terms & aliases) + 1.2 * bool(aliases & _tokens(beat["drawing"]))
             if aliases & terms & introduced:
                 score -= 1.2  # A recap should rarely own the first sight of an object.
-            introduced.update(terms)
-            if position is not None:
+            if layered:
+                score += _placement(beat["position"], (horizontal, norms[1]))
+                score += _shape_fit(drawing, shape, part["box"], width, height)
+                # Match named connectors to the spoken noun rather than a
+                # neighboring mark that happens to mention that connector.
+                connectors = {"axon", "filament", "wire", "rod", "ray", "string", "shaft"}
+                if shape == "line" and ((terms & drawing & connectors) - introduced):
+                    score += 2.1
+                if shape == "body" and drawing & {"silhouette", "figure", "person"}:
+                    score += 1.5
+                if shape == "dot" and len(group) >= 3 and "dashed" in drawing:
+                    score += 2.5
+                    if "arc" in drawing and y > height * 0.55:
+                        score += 1.5
+            elif position is not None:
                 score += 1.6 - 4 * abs(horizontal - position)
+            introduced.update(terms)
+            if layered and "dotted" in drawing and shape == "dot" and len(group) > 1:
+                score += 3.0
             if targets.get(part["id"]) == j and len(group) == 1:
                 score += 3.5
             conflicting = drawing & {
@@ -242,7 +331,7 @@ def local_assignment(parts, director, palette, size, labels=()):
             else:
                 score += 1.5 * bool(drawing & {"large", "broad", "whole", "big", "main"})
                 if part["pixels"] > width * height * 0.05:
-                    score += 2.0 * (j == 0)
+                    score += (0.5 if layered else 2.0) * (j == 0)
             if "arrow" in drawing and shape in {"round", "body"}:
                 # Separate a small directional mark from the much wider object
                 # immediately above or below it, even on a compact diagram.
@@ -265,8 +354,17 @@ def local_assignment(parts, director, palette, size, labels=()):
     # a recap has no independent ink. Only settle close calls across phrases.
     loss = scores.max(axis=1, keepdims=True) - scores
     for i, j in zip(*linear_sum_assignment(loss), strict=True):
-        if loss[i, j] <= 0.35:
+        if loss[i, j] <= (1.1 if layered else 0.35):
             chosen[i] = j
+    if layered:
+        # A tiny inset may win the first phrase, only to move back to its
+        # host during grouping. Open with a visible supporting stroke.
+        mass = np.array([sum(p["pixels"] for p in g) for g in groups])
+        substantial = mass >= mass.sum() * 0.01
+        if not np.any((chosen == 0) & substantial):
+            eligible = [i for i, g in enumerate(groups) if substantial[i] and not hosts[g[0]["id"]]]
+            if eligible:
+                chosen[min(eligible, key=lambda i: loss[i, 0])] = 0
     if not np.any(chosen == 0):
         chosen[np.argmin(loss[:, 0])] = 0
     mapped = {p["id"]: int(j) for g, j in zip(groups, chosen, strict=True) for p in g}
@@ -278,8 +376,15 @@ def local_assignment(parts, director, palette, size, labels=()):
         base = parent["id"]
         # Floating insets need their supporting drawing first. A single inset
         # using the parent's color (e.g. shading) has no separate spoken cue.
-        if mapped[base] > mapped[child] and _shape(parent, width, height) == "body":
-            mapped[base] = mapped[child]
+        if (
+            mapped[base] > mapped[child]
+            and _shape(parent, width, height, layered=layered) == "body"
+        ):
+            # A neutral sliver of the outline is not an independent arrow.
+            if layered and child not in targets and _colors(parent["rgb"]) == _colors(part["rgb"]):
+                mapped[child] = mapped[base]
+            else:
+                mapped[base] = mapped[child]
         if _colors(parent["rgb"]) == _colors(part["rgb"]):
             peers = [
                 p
@@ -310,6 +415,28 @@ def local_assignment(parts, director, palette, size, labels=()):
             ):
                 mapped[part["id"]] = mapped[other["id"]]
                 break
+    if layered:
+        # A fan of offshoots belongs to its trunk unless a later cue
+        # explicitly explains the other branches. Do not scatter them
+        # across beats based on arbitrary color or reading-order ties.
+        branches = [p for p in parts if "branch_of" in p]
+        for part in branches:
+            base = mapped[part["branch_of"]]
+            mapped[part["id"]] = next(
+                (
+                    i
+                    for i, beat in enumerate(beats)
+                    if i >= base
+                    and re.search(
+                        r"\b(?:branches|dendrites|twigs|roots|offshoots)\b", beat["drawing"], re.I
+                    )
+                ),
+                base,
+            )
+        if branches:
+            for pid, host in hosts.items():
+                if host and "branch_of" in host:
+                    mapped[pid] = max(mapped[pid], mapped[host["id"]])
     return {k: beats[j]["id"] for k, j in mapped.items()}
 
 

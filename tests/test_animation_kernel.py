@@ -1,6 +1,9 @@
 """Pixel, cue, and cache invariants for the whiteboard renderer."""
 
+import gc
+import weakref
 from copy import deepcopy
+from hashlib import sha256
 
 import numpy as np
 import pytest
@@ -75,6 +78,24 @@ def test_instant_text_and_exact_source_ownership(canvas):
     assert not any(a.flags.writeable for a in [source, renderer.timing, *renderer.masks.values()])
 
 
+def test_streaming_iterator_does_not_pin_scene_analysis(canvas):
+    renderer = ImageSceneRenderer(*canvas)
+    expected = [renderer.render_rgb(i) for i in range(renderer.count)]
+    reference = weakref.ref(renderer)
+    mask = weakref.ref(renderer.masks["box"])
+    timing = weakref.ref(renderer.timing)
+    frames = renderer.frames()
+    del renderer
+    gc.collect()
+    assert reference() is None and mask() is None
+    shown = None
+    for frame, wanted in zip(frames, expected, strict=True):
+        if frame is not None:
+            shown = frame
+        assert timing() is None
+        assert np.array_equal(shown, wanted)
+
+
 def test_marker_precedes_fill_and_graphic_reveal_is_incremental(canvas):
     renderer = ImageSceneRenderer(*canvas)
     outline = renderer.masks["box"] & (renderer.source[..., 0] == 14)
@@ -98,6 +119,66 @@ def test_fast_component_depth_matches_padded_euclidean_reference():
         assert part["max_depth"] == float(reference.max())
     # A 24-pixel line touches the fill threshold exactly.
     assert parts[0]["max_depth"] == 12 and not parts[0]["is_fill"]
+
+
+def test_scheduled_components_store_only_their_bounds_and_match_full_canvas():
+    mask = np.zeros((310, 560), bool)
+    mask[:22, :180] = True
+    mask[48:260, 59:348] = True
+    mask[110:130, 110:150] = False
+    mask[35:, 424:430] = mask[131:138, 375:539] = True
+    animator = Animator(brush_fill_min_probability=1, brush_fill_max_probability=1)
+    full = animator.build_connected_components(mask)
+    crops = image_scene._scheduled_components(animator, mask, 16)
+    assert len(full) == len(crops) == 3
+    for part, crop in zip(full, crops, strict=True):
+        area = image_scene._bounds(part)
+        assert image_scene._bounds(crop) == area
+        assert np.array_equal(crop["mask"], part["mask"][area])
+        assert np.array_equal(crop["solid_mask"], part["solid_mask"][area])
+        expected = animator.trace_component(part, 0.11, 0.78)[area]
+        measured = image_scene._trace_crop(animator, crop, 0.11, 0.78)
+        np.testing.assert_array_equal(measured, expected)
+
+
+def test_original_branch_loop_brush_and_antialias_timings():
+    rgb = np.full((274, 486, 3), 255, np.uint8)
+    rgb[20:249, 19:238] = 18
+    rgb[26:243, 25:232] = (174, 220, 248)
+    rgb[84:89, 25:127] = 18
+    rgb[130:211, 77:82] = rgb[162:168, 49:105] = 18
+    rgb[72:213, 338:343] = (13, 48, 156)
+    rgb[147:152, 275:394] = rgb[72:77, 300:385] = (13, 48, 156)
+    rgb[150:206, 420:475] = 17
+    rgb[153:203, 423:472] = 255
+    rgb[255:258, 445:448] = 242
+    rgb[16:18, 20:22] = 252
+    values = image_scene._trace_progress("ink", source_content(rgb), rgb, False, None)
+    # All ink reveal frames from f751b00, including the 43,698-pixel brush fill.
+    frames = np.ceil(values * 127).astype(np.uint8)
+    assert sha256(frames).hexdigest() == (
+        "83378cfab699191eac196a04de40c5ac45678cac4739860d6f9f037b86796682"
+    )
+
+
+def test_skeleton_links_include_diagonals_and_stop_at_canvas_edges():
+    skeleton = np.zeros((19, 23), bool)
+    skeleton[0, :12] = skeleton[:13, 11] = True
+    np.fill_diagonal(skeleton, True)
+    skeleton[-1, -1] = True  # Disconnected, even from the opposite corner.
+    kernel = np.ones((3, 3), np.int16)
+    kernel[1, 1] = 0
+    degree = ndimage.convolve(skeleton.astype(np.int16), kernel, mode="constant")
+    np.testing.assert_array_equal(Animator._skeleton_degree(skeleton), degree)
+    frontier = np.zeros_like(skeleton)
+    frontier[0, 0] = True
+    expected = np.full(skeleton.shape, np.inf, np.float32)
+    distance = 0
+    while frontier.any():
+        expected[frontier] = distance
+        frontier = ndimage.binary_dilation(frontier, kernel) & skeleton & ~np.isfinite(expected)
+        distance += 1
+    np.testing.assert_array_equal(Animator._bfs_skeleton(skeleton, (0, 0)), expected)
 
 
 def test_small_fill_and_stroke_timing_ignore_outer_margins():
@@ -129,6 +210,34 @@ def test_borrowed_sequential_frames_match_random_access_and_hold_tail(canvas):
         assert np.array_equal(last[~on_paper], renderer.source[~on_paper])
     assert index + 1 == canvas[0]["frame_count"]
     assert held[-5:] == [49, 50, 51, 52, 53]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "paper", "changes"),
+    [(0, 0, False, [0]), (2, 8, True, [0, 2, 8]), (65536, 65540, False, [0, 65536])],
+)
+def test_first_frame_and_completion_hold_for_single_pixel(tmp_path, start, end, paper, changes):
+    rgb = np.full((5, 12, 3), 255, np.uint8)
+    rgb[1, 0] = (16, 61, 144)
+    if paper:
+        rgb[4, 11] = 252
+    Image.fromarray(rgb).save(tmp_path / "ink.png")
+    region = dict(
+        id="dot",
+        kind="graphic" if end else "text",
+        box=dict(x=0, y=0, width=1000, height=1000),
+    )
+    scene = dict(image="ink.png", regions=[region], frame_count=end + 3)
+    event = dict(
+        region_id="dot", action="reveal" if end else "show", start_frame=start, end_frame=end
+    )
+    renderer = ImageSceneRenderer(scene, [event], 12, 5, 25, tmp_path)
+    emitted = []
+    for index, frame in enumerate(renderer.frames()):
+        if frame is not None:
+            emitted.append(index)
+            np.testing.assert_array_equal(frame, renderer.render_rgb(index))
+    assert emitted == changes and index + 1 == scene["frame_count"]
 
 
 def test_warm_traces_can_be_retimed_without_retracing(canvas, monkeypatch):

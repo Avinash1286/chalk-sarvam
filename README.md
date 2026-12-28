@@ -20,9 +20,11 @@ Browse seven narrated examples in six languages without signing in. Open a lesso
 
 Ask “Why is the sky blue?” and watch a ray of sunlight reach an air molecule. As the tutor explains scattering, the whiteboard fills in the path of the blue light. Chalk turns a question into a narrated lesson you can pause, replay and download.
 
-[Watch the 15-second demo](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md) · [Chrome benchmarks](IMPLEMENTATION_STATUS.md#stage-6) · [Release notes](RELEASE.md)
+[Watch the 15-second demo](https://drive.google.com/file/d/1MichEs5SUhDemVTjlgQHoR3wZP_-l6Wt/view) · [Run Studio](STUDIO.md) · [Measured quality and playback](QUALITY_REPORT.md) · [Release notes](RELEASE.md)
 
 Sarvam 105B plans the lesson and directs each board. Bulbul speaks the script, Saaras measures the words, and Chalk reveals the matching parts of each Pruna drawing as you listen. The player can start before the last scene finishes. In ten consecutive local Chrome trials with live providers, median time from Generate to playback was **21.98 seconds**. [See all attempts and limitations](IMPLEMENTATION_STATUS.md#stage-6).
+
+[See the latest tests](QUALITY_REPORT.md) for a side-by-side comparison of 73 drawn boards, fresh generation in Chrome, PDF study and playback under memory pressure. The public gallery keeps its reviewed recordings.
 
 **Stage 8 · Ask out loud or type.** Choose English, हिन्दी, বাংলা, मराठी, தமிழ் or తెలుగు in [Studio](STUDIO.md). Ask a question in that language, review the Saaras transcript and press Generate. You can also type in English and ask for a lesson in a different language. Sarvam writes the script, speaks it in your selected voice and times each reveal. Pruna draws the diagrams and their labels in a single image per scene.
 

@@ -47,6 +47,29 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
     language = LANGUAGES[code]
     system = _SYSTEM.format(language=language.name)
     notes = first.get("notes")
+    teaching = first["quality_contract"].get("teaching") if not legacy else None
+    if notes and teaching is not None:
+        system = (
+            f"Teach a connected mini lesson in natural {language.name} using only the quoted "
+            "evidence supplied for each scene. Return one array of short spoken phrases per "
+            "scene. Keep each phrase about one visible change. Answer each part of the "
+            "question. Where scenes share a passage, teach a different result in each. "
+            "Describe what was held fixed, what changed and what was observed, even if the "
+            "result was unchanged. Finish with any relevant limits on what the evidence shows. "
+            "Never read out directions, describe the writing task or assume an unreported cause."
+        )
+    elif teaching is not None:
+        system += """
+Think like a teacher sharing one drawing. Begin with the learner's concrete
+question. Stay with ONE familiar example, using the same simple names from
+start to finish. No stock opening such as "Imagine", no robot or magic
+analogy. Each new phrase should earn a different mark on the diagram.
+Explain a change through the intermediate step a beginner is likely to miss.
+A useful pattern is: what stays fixed, what changes, how that affects the next
+part, what we can predict. Never use "so" to hide a missing cause. Avoid
+repeating a result in different words. Do not invent measurements or overstate
+certainty. End with the actual outcome for the example, in plain speech.
+"""
     if notes:
         system += notes_guidance(notes["mode"]) + (
             " Follow the scene_sources mapping. Paraphrase only what each scene's "
@@ -74,6 +97,22 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
         idea = scene["micro_idea"]
         if not notes and neuron_pair(first["topic"]) and wrong_synapse_path(idea):
             idea = SYNAPSE_RELEASE
+        if notes and teaching is not None:
+            idea = scene["title"]
+        if teaching:
+            if trials := teaching.get("comparisons_in_order"):
+                if job["is_opening"] or job["is_finale"]:
+                    trial = trials[int(job["is_finale"])]
+                    idea = f"Change ONLY {trial['vary']}. Keep {trial['fixed']}. "
+                    if notes:
+                        idea += (
+                            "Report the observed effect on one full swing from the cited evidence."
+                        )
+                    else:
+                        idea += trial["result"]
+            elif sequence := teaching.get("progression"):
+                if job["is_opening"] or job["is_finale"]:
+                    idea = sequence[int(job["is_finale"])]["teach"]
         words = job["target_words"]
         phrases = max(2, round(words / 9))
         if legacy:
@@ -85,7 +124,10 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
                 f"about {words} spoken words altogether."
             )
         outline[scene["id"]] = f"{scene['id']} needs {budget} Teach {idea}"
-        if code != DEFAULT_LANGUAGE:
+        if code != DEFAULT_LANGUAGE and not (
+            teaching
+            and (notes or teaching.get("progression") or teaching.get("comparisons_in_order"))
+        ):
             outline[scene["id"]] += f" Board vocabulary: {scene['title']}"
     schema = {
         "type": "object",
@@ -102,7 +144,7 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
         "required": list(outline),
     }
     brief = [f"Explain this learner question in natural speech: {first['topic']}"]
-    if not legacy:
+    if not legacy and not (notes and teaching is not None):
         arc = first["lesson_plan"]["lesson_arc"]
         if code == DEFAULT_LANGUAGE:
             example = (
@@ -114,7 +156,10 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
                 "never copy these notes. "
                 f"Setting: {arc['running_example']} Concept: {arc['aha_sentence']}"
             )
-        if not neuron_pair(first["topic"]) or not wrong_synapse_path(example):
+        if (
+            not teaching
+            or not (teaching.get("comparisons_in_order") or teaching.get("progression"))
+        ) and (not neuron_pair(first["topic"]) or not wrong_synapse_path(example)):
             brief.append(example)
         brief.append(
             "Give each phrase one thing the learner can picture. Name it as it appears. "
@@ -146,7 +191,11 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
                 job["scene_plan"]["id"]: job["scene_plan"]["source_ids"] for job in jobs
             },
             "concepts": {
-                concept["id"]: concept for job in jobs for concept in job["notes"]["concepts"]
+                concept["id"]: (
+                    {"evidence": concept["evidence"]} if teaching is not None else concept
+                )
+                for job in jobs
+                for concept in job["notes"]["concepts"]
             },
         }
         brief.append(json.dumps(packet, ensure_ascii=False))
@@ -177,6 +226,20 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
                 "as those molecules arrive. Next show other inputs arriving on different "
                 "branches. Only then explain how the cell can fire its own signal."
             )
+    if teaching is not None and teaching["explanation"]:
+        brief.append("Keep the relevant mechanism precise. " + teaching["explanation"])
+    if teaching is not None and not notes:
+        brief.append(
+            "Use the actual objects from the learner's question. Never substitute another "
+            "object or personify it. Speak like a teacher giving a short demonstration. "
+            "Use clues the learner can see. No filler such as 'now' or 'here'."
+        )
+    if notes and teaching is not None:
+        brief.append(
+            "Follow each scene's focus. Use only the exact quantities, comparisons and "
+            "conditions supported by the quoted evidence for that scene. A pattern in a "
+            "particular sample is not a general rule. Keep the author's limits on the result."
+        )
     if repair:
         brief.append(repair)
     total = sum(job["target_words"] for job in jobs)
@@ -198,7 +261,7 @@ def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> d
         ],
         "reasoning_effort": "low",
         "temperature": 0.45,
-        "frequency_penalty": 0.15,
+        "frequency_penalty": 0.025 if teaching is not None else 0.15,
         "response_format": {
             "type": "json_schema",
             "json_schema": {
@@ -245,6 +308,54 @@ def _direct_sun_view(text: str) -> bool:
             re.IGNORECASE,
         )
     )
+
+
+def _teaching_repair(jobs, data, language):
+    """Reject observed script failures before paying for speech or artwork."""
+    first = jobs[0]
+    teaching = first["quality_contract"].get("teaching")
+    if not teaching:
+        return None
+    if first.get("notes"):
+        seen = set()
+        for lines in data.values():
+            phrases = [tuple(spoken_words(line)) for line in lines]
+            normalized = tuple(word for line in phrases for word in line)
+            if (
+                normalized in seen
+                or len(set(phrases)) == 1
+                or all(re.fullmatch(r"s0?\d+[-_]p\d+", line.strip(), re.I) for line in lines)
+            ):
+                return (
+                    "Replace placeholder or repeated speech. Each scene needs a distinct "
+                    "observation from its own cited evidence. Never read out field names."
+                )
+            seen.add(normalized)
+    # The change in weight and the change in acceleration are different claims.
+    # Keep this narrow. A valid explanation can say "the same acceleration".
+    if language == DEFAULT_LANGUAGE and (trials := teaching.get("comparisons_in_order")):
+        for job, trial in zip((first, jobs[-1]), trials, strict=True):
+            speech = " ".join(data[job["scene_plan"]["id"]])
+            if trial["vary"] == "bob mass" and re.search(
+                r"\bgravity pulls? (?:it|both(?: bobs)?|the (?:heavy|heavier) bob) "
+                r"with (?:the )?same (?:force|strength)\b",
+                speech,
+                re.I,
+            ):
+                return (
+                    "Revisit the comparison changing only mass. Do not equate force with "
+                    "acceleration. State the supported result for the period."
+                )
+            if trial["vary"] == "bob mass" and re.search(
+                r"\b(?:short|shorter) (?:pendulum|string) takes (?:more time|longer)\b",
+                speech,
+                re.I,
+            ):
+                return (
+                    "Do not repeat the length experiment in the mass comparison. "
+                    "Keep lengths equal and give the observed effect of changing only mass."
+                )
+    return None
 
 
 def write_script(
@@ -322,6 +433,9 @@ def write_script(
                 "Include the term neurotransmitter. " + SYNAPSE_RELEASE
             )
             continue
+        if not legacy and (feedback := _teaching_repair(jobs, data, code)):
+            repair = feedback
+            continue
         # Budget only the text Bulbul will speak. Previously the duplicate
         # closing line could trigger a paid rewrite before being removed.
         draft = {scene_id: [p.strip() for p in lines] for scene_id, lines in data.items()}
@@ -342,6 +456,12 @@ def write_script(
                 f"Your {count}-word draft was too short. Expand it to {target} spoken words. "
                 "Add the missing cause or a concrete example in every scene. Use the full "
                 "phrase budgets. Explain why the example answers the learner's question."
+            )
+        if jobs[0].get("notes") and "teaching" in jobs[0]["quality_contract"]:
+            repair = (
+                f"The previous draft had {count} words. Aim for {target} in total. "
+                "Give only observations supported by each scene's cited evidence. "
+                "Keep the conditions and limitations with their result. Do not invent causes."
             )
     if best is None:
         raise RunError("Voiceover still incomplete after one correction. No media submitted.")

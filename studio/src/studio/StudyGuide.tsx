@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Practice } from "./Practice";
 import { ListChecks, FileText, X } from "lucide-react";
 import { ApiError, request, type VideoJob } from "./api";
 import { clock } from "./live/moment";
-import { PdfPage } from "./PdfPage";
+import { PdfPage, PdfZoom } from "./PdfPage";
 import {
   currentScene,
   published,
@@ -26,7 +32,7 @@ export function StudyGuide(props: Props & { onPractice: () => void }) {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className="moment-launch"
+          className="moment-launch aria-expanded:border-amber-400 aria-expanded:bg-amber-50"
           aria-expanded={panel === "sources"}
           onClick={() => setPanel(panel === "sources" ? null : "sources")}
         >
@@ -35,7 +41,7 @@ export function StudyGuide(props: Props & { onPractice: () => void }) {
         {props.job.status === "ready" && (
           <button
             type="button"
-            className="moment-launch"
+            className="moment-launch aria-expanded:border-amber-400 aria-expanded:bg-amber-50"
             aria-expanded={panel === "practice"}
             onClick={() => {
               if (panel === "practice") {
@@ -69,7 +75,14 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
     citation: number;
   }>();
   const source = job.study!.document;
+  const [zoomed, setZoomed] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const pin = useRef<HTMLDivElement>(null);
+  const pageLink = useRef<HTMLButtonElement>(null);
+  const ready = Boolean(data && active !== undefined);
+  useLayoutEffect(() => {
+    if (ready) section.current?.scrollIntoView({ block: "nearest" });
+  }, [ready]);
 
   useEffect(() => {
     let closed = false;
@@ -164,11 +177,17 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
     if (pinned !== undefined) setPinned(scene.number);
     onSeek(scene.startMs / 1000);
   }
+  function closePage() {
+    pageLink.current?.focus();
+    setSelection(undefined);
+    setZoomed(false);
+  }
 
   return (
     <section
+      ref={section}
       aria-label="Lesson sources"
-      className="space-y-3 rounded-2xl border bg-card p-3 text-sm sm:p-4"
+      className="scroll-my-3 space-y-3 rounded-2xl border bg-card p-3 text-sm wrap-anywhere sm:p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3
@@ -245,6 +264,7 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
                     className="flex flex-wrap items-baseline gap-1.5 rounded-lg bg-muted/60 p-2.5"
                   >
                     <button
+                      ref={current === citation ? pageLink : undefined}
                       type="button"
                       aria-pressed={current === citation}
                       className="inline-flex min-h-9 items-center gap-1 rounded-lg border bg-card px-2 text-xs font-medium hover:bg-accent aria-pressed:border-amber-400"
@@ -253,7 +273,10 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
                           scene: shown.number,
                           citation: citations.indexOf(citation),
                         });
-                        requestAnimationFrame(() => pin.current?.focus());
+                        requestAnimationFrame(() => {
+                          pin.current?.focus({ preventScroll: true });
+                          pin.current?.scrollIntoView({ block: "start" });
+                        });
                       }}
                     >
                       <FileText size={14} aria-hidden />
@@ -261,7 +284,7 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
                     </button>
                     <blockquote
                       dir="auto"
-                      className="min-w-[min(100%,12rem)] flex-1 text-sm leading-relaxed break-words"
+                      className="min-w-[min(100%,12rem)] flex-1 text-sm leading-relaxed"
                     >
                       {current === citation ? (
                         <mark className="bg-amber-100 text-foreground">
@@ -282,21 +305,32 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
               tabIndex={-1}
               role="region"
               aria-label="Original document page"
-              className="overflow-hidden rounded-xl border bg-muted"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") closePage();
+              }}
+              className="scroll-mt-3 overflow-hidden rounded-xl border bg-muted"
             >
-              <div className="flex items-center justify-between gap-2 border-b bg-card px-3 py-1 text-xs">
-                <span>Original PDF · Page {current.page}</span>
+              <div className="flex items-center gap-1 border-b bg-card px-2 py-1 text-xs">
+                <span className="mr-auto pl-1">
+                  Original PDF · Page {current.page}
+                </span>
+                <PdfZoom zoomed={zoomed} onChange={setZoomed} />
                 <button
                   type="button"
                   aria-label="Close source page"
-                  className="grid size-9 place-items-center rounded-lg hover:bg-muted"
-                  onClick={() => setSelection(undefined)}
+                  className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-muted"
+                  onClick={closePage}
                 >
                   <X size={16} />
                 </button>
               </div>
-              <div tabIndex={0} className="max-h-[50dvh] overflow-auto p-2">
-                <PdfPage id={source} number={current.page} citation={current} />
+              <div tabIndex={0} className="max-h-[60dvh] overflow-auto p-2">
+                <PdfPage
+                  id={source}
+                  number={current.page}
+                  citation={current}
+                  zoomed={zoomed}
+                />
               </div>
             </div>
           )}

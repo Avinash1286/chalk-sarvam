@@ -13,6 +13,7 @@ import os
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from itertools import repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -56,8 +57,8 @@ def _scheduled_components(animator: Animator, mask: np.ndarray, threshold: int) 
     assigned their nearest scheduled ink timing by the caller.
     """
     return animator.build_connected_components(
-        mask, min_area=threshold
-    ) or animator.build_connected_components(mask, min_area=1)
+        mask, min_area=threshold, cropped=True
+    ) or animator.build_connected_components(mask, min_area=1, cropped=True)
 
 
 def _bounds(component: dict) -> tuple[slice, slice]:
@@ -65,6 +66,67 @@ def _bounds(component: dict) -> tuple[slice, slice]:
         slice(component["top"], component["bottom"] + 1),
         slice(component["left"], component["right"] + 1),
     )
+
+
+def _canvas_mask(component: dict, key: str = "mask") -> np.ndarray:
+    if component[key].shape == component["canvas_shape"]:
+        return component[key]
+    mask = np.zeros(component["canvas_shape"], dtype=bool)
+    mask[_bounds(component)] = component[key]
+    return mask
+
+
+def _trace_crop(animator: Animator, component: dict, start: float, duration: float) -> np.ndarray:
+    """Preserve absolute fill seeds and canvas-edge erosion. Only strokes are local."""
+    if component["is_fill"] and not animator.is_marker_stroke(component):
+        full = dict(
+            component,
+            mask=_canvas_mask(component),
+            solid_mask=_canvas_mask(component, "solid_mask"),
+        )
+        return animator.trace_component(full, start, duration)[_bounds(component)]
+    height, width = component["mask"].shape
+    local = dict(
+        component,
+        top=0,
+        bottom=height - 1,
+        left=0,
+        right=width - 1,
+        skel_start=(0, 0),
+        is_fill=False,
+    )
+    return animator.trace_stroke(local, start, duration)
+
+
+def _outline_ink(mask: np.ndarray, rgb: np.ndarray) -> np.ndarray | None:
+    """Classify the marker outline before allocating stroke and fill timing maps."""
+    # The weighted sum can reach 255000. Promote only the weighted result.
+    luma = (rgb @ np.array([299, 587, 114], dtype=np.int32)) // 1000
+    brightest = np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+    chroma = brightest - darkest_channel(rgb)
+    dark_core = mask & (luma < 115) & (chroma < 52)
+    if not dark_core.any():
+        return None
+    # Attach background-facing neutral antialias fringe and dark transition
+    # edges to ink, leaving pastel and light interiors cleanly in the fill.
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    near_bg = cv2.dilate((~mask).view(np.uint8), cross).view(bool)
+    dark_dil = cv2.dilate(dark_core.view(np.uint8), cross).view(bool)
+    return dark_core | (dark_dil & mask & (chroma < 42) & (near_bg | (luma < 155)))
+
+
+def _inherit_timing(timing: np.ndarray, mask: np.ndarray, fallback: float = np.inf) -> None:
+    """Assign tiny antialias specks to their closest scheduled pixels in this phase."""
+    assigned = mask & np.isfinite(timing)
+    missing = mask & ~assigned
+    if not missing.any():
+        return
+    if not assigned.any():
+        timing[missing] = fallback
+        return
+    nearest = ndimage.distance_transform_edt(~assigned, return_distances=False, return_indices=True)
+    ys, xs = np.where(missing)
+    timing[ys, xs] = timing[nearest[0, ys, xs], nearest[1, ys, xs]]
 
 
 def _trace_component_two_phase(
@@ -83,36 +145,22 @@ def _trace_component_two_phase(
     Every pixel keeps its exact original source position and RGB color. Monochrome
     strokes and unoutlined shapes fall back cleanly to standard Animator tracing.
     """
-    comp_mask = component["mask"]
+    cm = component["mask"]
     sl = _bounds(component)
-    cm = comp_mask[sl]
-    total_pixels = int(cm.sum())
+    total_pixels = component["area"]
     if total_pixels < 96 or duration <= 1e-6:
-        return animator.trace_component(component, component_start, duration)
+        return _trace_crop(animator, component, component_start, duration)
 
-    # The weighted sum can reach 255000. Keep enough bits for light grays.
-    pix = rgb_local[sl].astype(np.int32)
-    luma = (pix[:, :, 0] * 299 + pix[:, :, 1] * 587 + pix[:, :, 2] * 114) // 1000
-    brightest = np.maximum(np.maximum(pix[..., 0], pix[..., 1]), pix[..., 2])
-    chroma = brightest - darkest_channel(pix)
-    dark_core = cm & (luma < 115) & (chroma < 52)
-    if not dark_core.any():
-        return animator.trace_component(component, component_start, duration)
+    ink_crop = _outline_ink(cm, rgb_local[sl])
+    if ink_crop is None:
+        return _trace_crop(animator, component, component_start, duration)
 
-    # Attach background-facing neutral antialias fringe and dark transition edges to
-    # ink_crop so outlines stay razor-sharp with no gray halo, while keeping all
-    # pastel and light interior fill pixels cleanly in fill_crop.
-    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    near_bg = cv2.dilate((~cm).view(np.uint8), cross).view(bool)
-    dark_dil = cv2.dilate(dark_core.view(np.uint8), cross).view(bool)
-    ink_crop = dark_core | (dark_dil & cm & (chroma < 42) & (near_bg | (luma < 155)))
-    fill_crop = cm & ~ink_crop
-    ink_pixels = int(ink_crop.sum())
-    fill_pixels = int(fill_crop.sum())
+    ink_pixels = np.count_nonzero(ink_crop)
+    fill_pixels = total_pixels - ink_pixels
     ink_ratio = ink_pixels / total_pixels
     fill_ratio = fill_pixels / total_pixels
     if ink_pixels < 32 or fill_pixels < 64 or not (0.05 <= ink_ratio <= 0.88) or fill_ratio < 0.08:
-        return animator.trace_component(component, component_start, duration)
+        return _trace_crop(animator, component, component_start, duration)
 
     outline_share = float(np.clip(0.58 + 0.14 * ink_ratio, 0.60, 0.68))
     outline_dur = duration * outline_share
@@ -125,7 +173,7 @@ def _trace_component_two_phase(
     # Phase 1: sketch dark ink outlines (outer perimeter + internal linework).
     main_ink = _scheduled_components(animator, ink_crop, 16)
     if not main_ink:
-        return animator.trace_component(component, component_start, duration)
+        return _trace_crop(animator, component, component_start, duration)
     if order_ltr:
         main_ink.sort(key=lambda c: (c["left"], c["top"]))
     else:
@@ -133,23 +181,14 @@ def _trace_component_two_phase(
     for part, p_start, p_dur in animator.schedule_components_fitted(
         main_ink, outline_dur, start=component_start
     ):
-        traced = animator.trace_component(part, p_start, p_dur)
+        traced = _trace_crop(animator, part, p_start, p_dur)
         area = _bounds(part)
-        pm = part["mask"][area]
-        crop_timing[area][pm] = np.clip(traced[area][pm], component_start, fill_start)
-    assigned_ink = ink_crop & np.isfinite(crop_timing)
-    missing_ink = ink_crop & ~assigned_ink
-    if missing_ink.any():
-        if assigned_ink.any():
-            nearest = ndimage.distance_transform_edt(
-                ~assigned_ink, return_distances=False, return_indices=True
-            )
-            ys_m, xs_m = np.where(missing_ink)
-            crop_timing[ys_m, xs_m] = crop_timing[nearest[0, ys_m, xs_m], nearest[1, ys_m, xs_m]]
-        else:
-            crop_timing[missing_ink] = fill_start
+        pm = part["mask"]
+        crop_timing[area][pm] = np.clip(traced[pm], component_start, fill_start)
+    _inherit_timing(crop_timing, ink_crop, fill_start)
 
     # Phase 2: sweep/flood flat pastel fills smoothly inside the completed outline.
+    fill_crop = cm & ~ink_crop
     main_fills = _scheduled_components(animator, fill_crop, 20)
     if order_ltr:
         main_fills.sort(key=lambda c: (c["left"], c["top"]))
@@ -160,7 +199,7 @@ def _trace_component_two_phase(
         main_fills, fill_dur, start=fill_start
     ):
         area = _bounds(sub)
-        sm = sub["mask"][area]
+        sm = sub["mask"]
         sw = max(sub["right"] - sub["left"] + 1, 1)
         sh = max(sub["bottom"] - sub["top"] + 1, 1)
         aspect = max(sw, sh) / max(min(sw, sh), 1)
@@ -172,35 +211,22 @@ def _trace_component_two_phase(
             and fill_density < 0.45
         )
         if is_thin_colored_stroke or animator.is_marker_stroke(sub):
-            stroke_sub = dict(sub, is_fill=False)
-            traced = animator.trace_stroke(stroke_sub, p_start, p_dur)[area]
+            traced = _trace_crop(animator, sub, p_start, p_dur)
         elif sub["area"] >= 18000:
             # Brush seeds depend on absolute positions. Only legacy sweeps
             # use relative coordinates and can run on the tight crop.
-            traced = animator.mixed_fill_timing(sub, sub["mask"], p_start, p_dur)[area]
+            traced = animator.mixed_fill_timing(sub, _canvas_mask(sub), p_start, p_dur)[area]
         else:
             traced = animator.fill_legacy_sweep_timing(sm, p_start, p_dur)
         crop_timing[area][sm] = np.clip(traced[sm], fill_start, comp_end)
 
-    # Snap any tiny <20px antialias slivers inside fill_crop to their nearest fill pixel.
-    assigned_fill = fill_crop & np.isfinite(crop_timing)
-    missing_fill = fill_crop & ~assigned_fill
-    if missing_fill.any():
-        if assigned_fill.any():
-            nearest = ndimage.distance_transform_edt(
-                ~assigned_fill, return_distances=False, return_indices=True
-            )
-            ys_m, xs_m = np.where(missing_fill)
-            crop_timing[ys_m, xs_m] = crop_timing[nearest[0, ys_m, xs_m], nearest[1, ys_m, xs_m]]
-        else:
-            crop_timing[missing_fill] = comp_end
+    _inherit_timing(crop_timing, fill_crop, comp_end)
 
     if not np.isfinite(crop_timing[cm]).all():
-        return animator.trace_component(component, component_start, duration)
+        return _trace_crop(animator, component, component_start, duration)
 
-    out = np.full(comp_mask.shape, np.inf, dtype=np.float32)
-    out[sl][cm] = np.clip(crop_timing[cm], component_start, comp_end)
-    return out
+    crop_timing[cm] = np.clip(crop_timing[cm], component_start, comp_end)
+    return crop_timing
 
 
 class ImageSceneError(ValueError):
@@ -244,21 +270,12 @@ def _staged(base: Path, filename: str) -> Path:
     return candidate
 
 
-def _trace_progress(
-    rid: str,
-    local: np.ndarray,
-    rgb_local: np.ndarray,
-    order_ltr: bool,
-    cancelled: Callable[[], bool] | None,
-) -> np.ndarray | None:
-    """Compute outline and fill progress before rounding to the cue's frame range."""
-    animator = Animator(fade_duration=0, outline_time_fraction=0.58)
+def _eligible_ink(local: np.ndarray, rgb_local: np.ndarray) -> np.ndarray:
     # Faint paper grain is part of the exact source, but tracing hundreds of
     # near-white islands before the first visible stroke wastes the spoken cue.
     # Keep each visible component intact, including its antialiased edges.
     # Unscheduled paper inherits the nearest stroke below. A pale-only graphic
     # still gets its own normal trace.
-    eligible = local
     minimum = darkest_channel(rgb_local)
     # Pale cyan ringing can have one low channel yet look like white
     # paper in video. Use perceived contrast, retaining saturated ink
@@ -269,7 +286,20 @@ def _trace_progress(
         labels, count = ndimage.label(local)
         keep = np.zeros(count + 1, dtype=bool)
         keep[labels[visible]] = True
-        eligible = keep[labels]
+        return keep[labels]
+    return local
+
+
+def _trace_progress(
+    rid: str,
+    local: np.ndarray,
+    rgb_local: np.ndarray,
+    order_ltr: bool,
+    cancelled: Callable[[], bool] | None,
+) -> np.ndarray | None:
+    """Compute outline and fill progress before rounding to the cue's frame range."""
+    animator = Animator(fade_duration=0, outline_time_fraction=0.58)
+    eligible = _eligible_ink(local, rgb_local)
     main_components = _scheduled_components(animator, eligible, 16)
     if order_ltr:
         main_components.sort(key=lambda c: (c["left"], c["top"]))
@@ -289,18 +319,9 @@ def _trace_progress(
             order_ltr=order_ltr,
         )
         area = _bounds(component)
-        component_mask = component["mask"][area]
-        progress[area][component_mask] = traced[area][component_mask]
-    # Snap any tiny <16px antialias specks to their nearest scheduled ink pixel
-    # so invisible edge specks never steal start/end timeline budget.
-    assigned = local & np.isfinite(progress)
-    missing = local & ~assigned
-    if missing.any() and assigned.any():
-        nearest = ndimage.distance_transform_edt(
-            ~assigned, return_distances=False, return_indices=True
-        )
-        ys_m, xs_m = np.where(missing)
-        progress[ys_m, xs_m] = progress[nearest[0, ys_m, xs_m], nearest[1, ys_m, xs_m]]
+        component_mask = component["mask"]
+        progress[area][component_mask] = traced[component_mask]
+    _inherit_timing(progress, local)
     values = progress[local]
     if not np.isfinite(values).all():
         raise ImageSceneError(f"{rid}: Animator trace omitted source pixels.")
@@ -355,13 +376,14 @@ class _ScenePixels:
         }
 
     def _selector(self, region: dict) -> np.ndarray:
-        selector = np.zeros((self.height, self.width), dtype=np.uint8)
         boxes = list(region.get("boxes", []))
         if "box" in region:
             boxes.append(region["box"])
         polygons = list(region.get("polygons", []))
         if "polygon" in region:
             polygons.append(region["polygon"])
+        if boxes or polygons:
+            selector = np.zeros((self.height, self.width), dtype=np.uint8)
         for box in boxes:
             # Identical normalized boundaries must map to the same pixel
             # boundary. floor(left)/ceil(right) would give touching regions
@@ -395,12 +417,12 @@ class _ScenePixels:
                 )
             external = opened.gray((self.width, self.height)) >= 128
             if boxes or polygons:
-                selector = selector.astype(bool) & external
-            else:
-                selector = external
+                np.logical_and(selector, external, out=external)
+            selector = external
         elif not boxes and not polygons:
             raise ImageSceneError(f"{region['id']}: a source mask selector is required.")
-        selected = selector.astype(bool, copy=False) & self.content
+        selected = selector.astype(bool, copy=False)
+        selected &= self.content
         mode = region.get("pixel_mode", "all")
         if mode == "dark":
             if not hasattr(self, "_neutral_core"):
@@ -749,23 +771,45 @@ class ImageSceneRenderer(_ScenePixels):
         Consume each array before requesting the next frame. Copy it to retain
         a snapshot, or call render_rgb for an independent random-access frame.
         """
-        if type(self.count) is not int or self.count <= 0:
-            raise ImageSceneError("Scene frame_count must be a positive integer.")
-        buffer = np.full_like(self.source, 255)
-        flat_source = self.source.reshape(-1, 3)
-        flat_buffer = buffer.reshape(-1, 3)
-        selected = np.flatnonzero(darkest_channel(self.source) < 255)
-        times = self.timing.ravel()[selected]
-        order = np.argsort(times, kind="stable")
-        selected, times = selected[order], times[order]
+        # Holding a bound generator would also retain all per-region masks
+        # during encoding and while a second board is being traced.
+        return _frames(self.source, self.timing, self.completion_frame, self.count)
 
-        committed = 0
-        for frame, newly_visible in enumerate(
-            np.searchsorted(times, np.arange(self.count), side="right")
-        ):
-            changed = newly_visible > committed
-            if changed:
-                indices = selected[committed:newly_visible]
-                flat_buffer[indices] = flat_source[indices]
-                committed = newly_visible
-            yield buffer if changed or frame == 0 else None
+
+def _frames(
+    source: np.ndarray, timing: np.ndarray, completion_frame: int, count: int
+) -> Iterator[np.ndarray | None]:
+    if type(count) is not int or count <= 0:
+        raise ImageSceneError("Scene frame_count must be a positive integer.")
+    buffer = np.full_like(source, 255)
+    # Treat each RGB triplet as one opaque pixel for indexed copies.
+    flat_source = source.view("V3").ravel()
+    flat_buffer = buffer.view("V3").ravel()
+
+    # Only sort the ink that appears before completion. The remaining
+    # paper and antialiasing can cover nearly the entire canvas.
+    selected = np.flatnonzero(timing < completion_frame)
+    dtype = np.uint16 if completion_frame <= 65535 else np.int32
+    times = timing.ravel()[selected].astype(dtype, copy=False)
+    order = np.argsort(times, kind="stable")
+    selected = selected[order]
+    ends = np.searchsorted(times[order], np.arange(completion_frame, dtype=dtype), side="right")
+    del times, order, timing
+
+    committed = 0
+    for frame, newly_visible in enumerate(ends):
+        changed = newly_visible > committed
+        if changed:
+            indices = selected[committed:newly_visible]
+            flat_buffer[indices] = flat_source[indices]
+            committed = newly_visible
+        yield buffer if changed or frame == 0 else None
+
+    # A tiny stroke can finish before the cue ends. Preserve the hold
+    # signal if there are no background or final ink pixels left to add.
+    if completion_frame == 0 or not np.array_equal(buffer, source):
+        np.copyto(buffer, source)
+        yield buffer
+    else:
+        yield None
+    yield from repeat(None, count - completion_frame - 1)

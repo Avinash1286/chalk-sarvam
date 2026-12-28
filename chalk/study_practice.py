@@ -4,7 +4,9 @@ import json
 import random
 import re
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from itertools import batched
 from pathlib import Path
 from typing import Annotated
@@ -27,10 +29,14 @@ Keep technical terms, signs, units, conditions and qualifications intact.
 
 For each concept, pick one numbered excerpt that supports the entire answer.
 Set evidence to its local numeric ID. Titles and summaries are orientation only.
-Ask about cause, prediction or application where possible. Ask a focused question
-with one unambiguous correct answer. Do not reveal the answer in the question.
-Provide the correct answer and two plausible but wrong alternatives based on
-distinct misconceptions. All three must have parallel grammar, length and detail.
+Ask distinct, self-contained questions about causes, predictions or applications.
+State the relevant conditions so exactly one answer follows from that excerpt.
+Use the excerpt's wording for key terms. Copy any measured values, signs and units
+in the correct answer and explanation directly from it. Do not invent a calculation.
+If the excerpt is incomplete, choose a simpler fact it supports. Never reveal the
+answer in the question. Supply two plausible but wrong alternatives based on
+distinct misconceptions. Check that no choices are synonyms, equivalent values or
+also true under the stated conditions. Use parallel grammar, length and detail.
 No option letters or numbers, answer markers, page references, hints, trick wording,
 or all/none-of-the-above choices. The program will shuffle the options.
 Explain why the answer follows in one short sentence, without referring to an option
@@ -105,8 +111,76 @@ def _request(topics):
     }
 
 
+# Compare explicit measurements without interpreting formulas or translating prose.
+# Preserve symbol case (mW vs MW). NFKC renders superscript ² and ³ as digits.
+_PREFIX = {"p": -12, "n": -9, "u": -6, "μ": -6, "m": -3, "c": -2, "d": -1, "k": 3, "M": 6, "G": 9}
+_QUANTITY = re.compile(
+    r"(?<![\w.])(?P<number>[+-]?(?:\d+/\d+|\d+(?:\.\d+)?|\.\d+))"
+    rf"(?:\s*(?P<unit>%|°[CF]?|(?P<prefix>[{''.join(_PREFIX)}])?"
+    r"(?:[smghlLKNVAWJΩ]|Hz|Pa)(?P<power>[23])?(?:/[smh][23]?)?))?"
+    r"(?!\w|[.]\d)"
+)
+
+
+def _clean(text):
+    text = unicodedata.normalize("NFKC", text).replace("−", "-").replace("⁄", "/")
+    text = "".join(str(unicodedata.decimal(c, c)) for c in text if unicodedata.category(c) != "Cf")
+    # Keep Indian and international digit groups together (1,25,000 and 125,000).
+    text = re.sub(r"(?<=\d),(?=(?:\d{2,3},)*\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<!\w)([+-])\s+(?=\d)", r"\1", text)
+    return " ".join(text.split()).rstrip(".!?।")
+
+
 def _key(text):
-    return " ".join(unicodedata.normalize("NFKC", text).casefold().split()).rstrip(".!?à¥¤")
+    return _clean(text).casefold()
+
+
+def _quantity(match):
+    try:
+        value = Fraction(match["number"])
+    except ZeroDivisionError:
+        raise ValueError from None
+    unit = match["unit"]
+    if unit == "%":
+        return value / 100, None
+    if prefix := match["prefix"]:
+        value *= Fraction(10) ** (_PREFIX[prefix] * int(match["power"] or 1))
+        unit = unit[1:]
+    return value, unit
+
+
+def _choice_key(text):
+    cleaned = _clean(text)
+    if match := _QUANTITY.fullmatch(cleaned):
+        return _quantity(match)
+    return cleaned.casefold()
+
+
+def _reveals_answer(question, correct):
+    # Compare whole measurements. A positive answer can be a substring of the
+    # negative value in the question, and "10 mW" is different from "10 MW".
+    if value := _QUANTITY.fullmatch(_clean(correct)):
+        return any(
+            m["unit"] == value["unit"] and _quantity(m) == _quantity(value)
+            for m in _QUANTITY.finditer(_clean(question))
+        )
+    return re.search(r"(?<!\w)" + re.escape(_key(correct)) + r"(?!\w)", _key(question))
+
+
+def _quantities_supported(quote, *claims):
+    values = [m for text in claims for m in _QUANTITY.finditer(_clean(text))]
+    if not values:
+        return True
+    source = list(_QUANTITY.finditer(_clean(quote)))
+    measurements = {_quantity(m) for m in source}
+    for m in values:
+        if _quantity(m) in measurements:
+            continue
+        # A unit may be written out or translated. Only compare symbols when
+        # both are explicit. Otherwise require the same printed number.
+        if not any(m["number"] == s["number"] and not (m["unit"] and s["unit"]) for s in source):
+            return False
+    return True
 
 
 def _mix(topic, question, correct, alternatives, explanation, page):
@@ -124,15 +198,20 @@ def _mix(topic, question, correct, alternatives, explanation, page):
 
 
 def _validate(topic, item):
+    if item.evidence > len(topic.evidence):
+        raise ValueError
+    source = topic.evidence[item.evidence - 1]
     choices = [item.correct, *item.distractors]
-    normalized = {_key(choice) for choice in choices}
+    normalized = {_choice_key(choice) for choice in choices}
     if (
-        item.evidence > len(topic.evidence)
-        or "" in normalized
+        "" in normalized
+        or not any(c.isalnum() for c in item.question)
+        or not any(c.isalnum() for c in item.explanation)
+        or not _quantities_supported(source.quote, item.correct, item.explanation)
         or len(normalized) != 3
         or any(re.match(r"^(?:\([ABC123]\)|[ABC123][.)])\s+", c, re.I) for c in choices)
         or re.search(r"\b(?:option|answer)\s+[ABC123]\b", item.explanation, re.I)
-        or re.search(r"(?<!\w)" + re.escape(_key(item.correct)) + r"(?!\w)", _key(item.question))
+        or _reveals_answer(item.question, item.correct)
     ):
         raise ValueError
     return _mix(
@@ -141,14 +220,14 @@ def _validate(topic, item):
         item.correct,
         item.distractors,
         item.explanation,
-        topic.evidence[item.evidence - 1].page,
+        source.page,
     )
 
 
 def create_practice(
     concepts: list[dict], root: Path, api_key: str, client: httpx.Client, *, check=None
 ) -> list[dict]:
-    """Return one verified question per concept in stable order, without a paid retry."""
+    """Keep verified questions in source order. Missing IDs use local recall at playback."""
 
     def prepare(task):
         number, topics = task
@@ -163,18 +242,42 @@ def create_practice(
         )
         try:
             data, _ = read_completion(raw, streaming=False)
-            if set(data) != {c.id for c in topics}:
-                raise ValueError
-            return [_validate(c, _Item.model_validate(data[c.id])) for c in topics]
-        except (ReplyError, ValueError):
-            raise RunError("Unable to verify these questions against the selected notes.") from None
+        except ReplyError:
+            return []
+        if set(data) != {c.id for c in topics}:
+            return []
+        rows = []
+        for topic in topics:
+            try:
+                rows.append(_validate(topic, _Item.model_validate(data[topic.id])))
+            except ValueError:
+                continue
+        return rows
 
-    result = []
+    questions = []
     sections = enumerate(batched(_topics(concepts), _PER_TURN), 1)
     with ThreadPoolExecutor(max_workers=_PARALLEL) as pool:
         for wave in batched(sections, _PARALLEL):
-            for rows in pool.map(prepare, wave):
-                result.extend(rows)
+            rows = [row for batch in pool.map(prepare, wave) for row in batch]
+            questions.extend(rows)
+            if len(rows) < sum(len(topics) for _, topics in wave):
+                # Keep paid results, without retrying or starting another wave.
+                break
+
+    def answer(row):
+        return _choice_key(row["choices"][row["answer"]])
+
+    # Keep the first occurrence unless the answers conflict across batches.
+    unique = {}
+    for row in questions:
+        key = _key(row["question"])
+        if key not in unique:
+            unique[key] = row
+        elif unique[key] and answer(unique[key]) != answer(row):
+            unique[key] = None
+    result = [row for row in unique.values() if row]
+    if concepts and not result:
+        raise RunError("Unable to verify these questions against the selected notes.")
     return result
 
 
@@ -183,12 +286,14 @@ def recall_practice(concepts: list[dict]) -> list[dict]:
     topics = _topics(concepts)
     titles = list({_key(t.title): t.title for t in topics}.items())
     positions = {key: pos for pos, (key, _) in enumerate(titles)}
+    clues = [
+        re.sub(r"(?<!\w)" + re.escape(t.title) + r"(?!\w)", "____", t.summary, flags=re.I)
+        for t in topics
+    ]
+    counts = Counter(_key(clue) for clue in clues)
     result = []
-    for topic in topics:
+    for topic, clue in zip(topics, clues, strict=True):
         source = topic.evidence[0]
-        clue = re.sub(
-            r"(?<!\w)" + re.escape(topic.title) + r"(?!\w)", "____", topic.summary, flags=re.I
-        )
         # Neighbouring topics give plausible alternatives in a long document.
         title, hint = _key(topic.title), _key(clue)
         alternatives = []
@@ -198,7 +303,15 @@ def recall_practice(concepts: list[dict]) -> list[dict]:
                 alternatives.append(other)
                 if len(alternatives) == 2:
                     break
-        if alternatives and any(c.isalnum() for c in clue) and title not in hint:
+        # Only ask a fill-in question when the title really filled this blank
+        # and another title in the study set could not produce the same clue.
+        if (
+            alternatives
+            and clue != topic.summary
+            and counts[hint] == 1
+            and any(c.isalnum() for c in clue)
+            and title not in hint
+        ):
             result.append(_mix(topic, clue, topic.title, alternatives, source.quote, source.page))
         else:
             result.append(

@@ -146,6 +146,14 @@ def should_group_components(a: dict, b: dict) -> bool:
 
 
 def contains_component(outer: dict, inner: dict, pad: int = 10) -> bool:
+    # Most parts are side by side. Reject those before measuring coverage.
+    left, right = outer["left"] - pad, outer["right"] + pad
+    if not left <= (inner["left"] + inner["right"]) / 2 <= right:
+        return False
+    top, bottom = outer["top"] - pad, outer["bottom"] + pad
+    if not top <= (inner["top"] + inner["bottom"]) / 2 <= bottom:
+        return False
+
     outer_w = max(outer["right"] - outer["left"], 1)
     outer_h = max(outer["bottom"] - outer["top"], 1)
     inner_w = max(inner["right"] - inner["left"], 1)
@@ -155,19 +163,9 @@ def contains_component(outer: dict, inner: dict, pad: int = 10) -> bool:
     if outer_area <= inner_area * 1.08:
         return False
 
-    left = outer["left"] - pad
-    right = outer["right"] + pad
-    top = outer["top"] - pad
-    bottom = outer["bottom"] + pad
-
     inter_w = max(0, min(right, inner["right"]) - max(left, inner["left"]))
     inter_h = max(0, min(bottom, inner["bottom"]) - max(top, inner["top"]))
-    coverage = (inter_w * inter_h) / max(inner_area, 1)
-
-    cx = (inner["left"] + inner["right"]) / 2
-    cy = (inner["top"] + inner["bottom"]) / 2
-    center_inside = left <= cx <= right and top <= cy <= bottom
-    return center_inside and coverage >= 0.85
+    return (inter_w * inter_h) / inner_area >= 0.85
 
 
 def sort_components_reading_order(components: list) -> list:

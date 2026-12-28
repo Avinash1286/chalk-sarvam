@@ -106,3 +106,36 @@ def test_audio_must_fit_frame_schedule(tmp_path, samples, rate):
     _narration(wav, samples, rate)
     with pytest.raises(RunError, match="narration"):
         encode_video(tmp_path / "bad.mp4", _frames(1), wav, frame_count=1, threads=1)
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_conversion_memory_pressure_never_replays_encoded_packets(
+    tmp_path, monkeypatch, persistent
+):
+    path, wav = tmp_path / "lesson.mp4", tmp_path / "voice.wav"
+    _narration(wav, 9600)
+    encode_video(path, _frames(10), wav, frame_count=10, threads=1)
+    expected = path.read_bytes()
+    converter = av.video.reformatter.VideoReformatter()
+    calls = []
+    delays = []
+
+    class Fault:
+        def reformat(self, frame, **kwargs):
+            calls.append(frame)
+            if len(calls) == 2 or (persistent and len(calls) > 2):
+                raise av.error.MemoryError(12, "temporary allocation failure")
+            return converter.reformat(frame, **kwargs)
+
+    monkeypatch.setattr(av.video.reformatter, "VideoReformatter", Fault)
+    monkeypatch.setattr("chalk.encode.time.sleep", delays.append)
+    if persistent:
+        with pytest.raises(RunError, match="Insufficient memory"):
+            encode_video(path, _frames(10), wav, frame_count=10, threads=1)
+        assert len(calls) == 5 and sum(delays) < 1
+    else:
+        path.unlink()
+        encode_video(path, _frames(10), wav, frame_count=10, threads=1)
+        assert len(calls) == 3 and len(delays) == 1
+        verify_video(path, frame_count=10, duration_samples=9600, sample_rate=24_000)
+    assert path.read_bytes() == expected

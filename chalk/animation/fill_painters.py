@@ -197,10 +197,13 @@ def brush_strokes_timing(
     dx = np.cos(angle_rad)
     dy = np.sin(angle_rad)
 
-    rel_y = yf - y_min
-    rel_x = xf - x_min
-    along = rel_x * dx + rel_y * dy
-    across = rel_y * dx - rel_x * dy
+    # A large wash can cover most of a board. Release each group of
+    # per-pixel temporaries before computing the next brush effect.
+    yf -= y_min
+    xf -= x_min
+    along = xf * dx + yf * dy
+    across = yf * dx - xf * dy
+    del yf, xf
 
     along_min = float(along.min())
     along_max = float(along.max())
@@ -223,16 +226,16 @@ def brush_strokes_timing(
     )
     n_lanes = len(lane_widths)
     lane_idx = np.searchsorted(lane_edges[1:], across, side="right")
-    lane_idx = np.clip(lane_idx, 0, n_lanes - 1).astype(np.int32)
+    np.clip(lane_idx, 0, n_lanes - 1, out=lane_idx)
 
-    lane_y_min = np.full(n_lanes, np.inf, dtype=np.float32)
-    lane_y_max = np.full(n_lanes, -np.inf, dtype=np.float32)
-    for lane in range(n_lanes):
-        lane_along = along[lane_idx == lane]
-        if len(lane_along) == 0:
-            continue
-        lane_y_min[lane] = lane_along.min()
-        lane_y_max[lane] = lane_along.max()
+    # Reduce in projection precision and round only the final extrema,
+    # exactly as when scanning all pixels separately for each lane.
+    lane_y_min = np.full(n_lanes, np.inf, dtype=along.dtype)
+    lane_y_max = np.full(n_lanes, -np.inf, dtype=along.dtype)
+    np.minimum.at(lane_y_min, lane_idx, along)
+    np.maximum.at(lane_y_max, lane_idx, along)
+    lane_y_min = lane_y_min.astype(np.float32)
+    lane_y_max = lane_y_max.astype(np.float32)
 
     missing_lanes = ~np.isfinite(lane_y_min)
     lane_y_min[missing_lanes] = along_min
@@ -242,7 +245,8 @@ def brush_strokes_timing(
     down_progress = (along - lane_y_min[lane_idx]) / lane_span
     up_progress = (lane_y_max[lane_idx] - along) / lane_span
     vertical_progress = np.where((lane_idx % 2) == 0, down_progress, up_progress)
-    vertical_progress = np.clip(vertical_progress, 0.0, 1.0)
+    np.clip(vertical_progress, 0.0, 1.0, out=vertical_progress)
+    del lane_span, down_progress, up_progress
 
     lane_left = lane_edges[lane_idx]
     lane_right = lane_edges[lane_idx + 1]
@@ -255,6 +259,7 @@ def brush_strokes_timing(
         0.0,
         1.0,
     )
+    del lane_left, lane_right, lane_width_at_pixel, local_across, edge_distance
     brush_taper = np.power(edge_proximity, 1.35) * 0.095
 
     bristle_width = max(brush_width * 0.11, 2.0)
@@ -264,6 +269,7 @@ def brush_strokes_timing(
     bristle_offsets = rng.uniform(-0.045, 0.04, size=n_bristles).astype(np.float32)
     bristle_texture = bristle_offsets[bristle_idx] * (1.0 - local_across_norm * 0.12)
 
+    del bristle_idx, local_across_norm
     grain_along = max(brush_width * 0.42, 5.0)
     grain_across = max(brush_width * 0.16, 3.0)
     grain_y = np.floor((along - along_min) / grain_along).astype(np.int32)
@@ -272,6 +278,7 @@ def brush_strokes_timing(
     grain_x -= int(grain_x.min())
     grain_cols = int(grain_x.max()) + 1
     grain_idx = grain_y * grain_cols + grain_x
+    del grain_y, grain_x, along, across
     n_grains = int(grain_idx.max()) + 1
     grain_values = rng.uniform(0.0, 1.0, size=n_grains).astype(np.float32)
     grain_lags = rng.uniform(0.035, 0.105, size=n_grains).astype(np.float32)

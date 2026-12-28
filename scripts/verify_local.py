@@ -173,6 +173,14 @@ def verify(src, env):
     run("node", "-e", "if (process.versions.node.split('.')[0] !== '24') process.exit(1)")
     run("uv", "sync", "--locked")
     run(NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
+    if os.environ.get("CHALK_VERIFY_SERIAL") == "1":
+        # Useful on laptops with little memory to spare for multiple Chrome
+        # profiles, media encoders and local ONNX sessions at the same time.
+        env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+        check_python(run)
+        check_gallery(src, run)
+        check_studio(src, run)
+        return
     # The gallery, unit suite and Studio integration have separate outputs.
     # Join every task and propagate failures before allowing a push.
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -234,6 +242,8 @@ def check_backend(src, run):
     try:
         run(
             "node",
+            "--require",
+            "./scripts/convex-loopback.cjs",
             "node_modules/convex/bin/main.js",
             "dev",
             "--once",

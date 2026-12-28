@@ -1,5 +1,11 @@
 import { attachNotes, type StudyNotes } from "./study";
-import { useEffectEvent, useEffect, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -11,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, request, uploadNotes } from "./api";
-import { PdfPage } from "./PdfPage";
+import { PdfPage, PdfZoom } from "./PdfPage";
 import {
   NoteConcepts,
   type DocumentText,
@@ -32,6 +38,75 @@ const primary =
 const count = (item: Notes) =>
   item.pages + (item.pages === 1 ? " page" : " pages");
 const path = (item: Notes) => "documents/" + encodeURIComponent(item.id);
+
+function PageNavigation({
+  page,
+  total,
+  onPage,
+}: {
+  page: number;
+  total: number;
+  onPage: (page: number) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <div className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-label="Previous page"
+        disabled={page === 1}
+        className={action}
+        onClick={() => onPage(page - 1)}
+      >
+        <ChevronLeft size={16} />
+      </button>
+      <label className="inline-flex items-center gap-1.5 text-sm tabular-nums">
+        Page
+        <input
+          type="number"
+          min={1}
+          max={total}
+          required
+          inputMode="numeric"
+          enterKeyHint="go"
+          aria-label="Go to page"
+          className="min-h-10 w-12 rounded-lg border bg-card text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+          value={draft ?? page}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={(e) => {
+            if (draft === undefined) return;
+            if (e.currentTarget.validity.valid)
+              onPage(e.currentTarget.valueAsNumber);
+            setDraft(undefined);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && draft !== undefined) {
+              e.preventDefault();
+              setDraft(undefined);
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              if (e.currentTarget.reportValidity()) e.currentTarget.blur();
+            }
+          }}
+        />
+        of {total}
+      </label>
+      <span className="sr-only" aria-live="polite">
+        Page {page} of {total}
+      </span>
+      <button
+        type="button"
+        aria-label="Next page"
+        disabled={page === total}
+        className={action}
+        onClick={() => onPage(page + 1)}
+      >
+        <ChevronRight size={16} />
+      </button>
+    </div>
+  );
+}
 
 export function Attachment({
   item,
@@ -162,7 +237,10 @@ export function NotesDialog({
   const [detail, setDetail] = useState<DocumentText>();
   const [index, setIndex] = useState(0);
   const [panel, setPanel] = useState<"pdf" | "text" | "concepts">("pdf");
+  const [previewed, setPreviewed] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
+  const conceptTop = useRef(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -176,7 +254,11 @@ export function NotesDialog({
     let stale = false;
     setDetail(undefined);
     setItems(undefined);
-    setPanel(review && selected === initial ? "concepts" : "pdf");
+    const reviewing = review && selected === initial;
+    setPanel(reviewing ? "concepts" : "pdf");
+    setPreviewed(!reviewing);
+    setZoomed(false);
+    conceptTop.current = 0;
     setIndex(0);
     setConfirm(false);
     setError("");
@@ -194,9 +276,25 @@ export function NotesDialog({
       stale = true;
     };
   }, [selected, retry, review, initial]);
-  useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
+  useLayoutEffect(() => {
+    scroll.current?.scrollTo(0, panel === "concepts" ? conceptTop.current : 0);
   }, [index, panel]);
+  function showPanel(next: typeof panel) {
+    if (panel === "concepts")
+      conceptTop.current = scroll.current?.scrollTop ?? 0;
+    if (next === "pdf") setPreviewed(true);
+    setPanel(next);
+    scroll.current?.focus({ preventScroll: true });
+  }
+  function resizePreview(enlarge: boolean) {
+    // Measure before changing width, while the old scroll range still exists.
+    const viewport = scroll.current!;
+    const position = viewport.scrollTop / viewport.scrollHeight;
+    setZoomed(enlarge);
+    requestAnimationFrame(() => {
+      viewport.scrollTop = position * viewport.scrollHeight;
+    });
+  }
 
   useAnalysisProgress(
     detail,
@@ -218,7 +316,8 @@ export function NotesDialog({
   }, [attached, selected, detail, onChange]);
 
   async function analyze(item: Notes, language: string) {
-    if (!enabled || busy || error || detail?.status !== "idle") return;
+    if (!enabled || busy || error || confirm || detail?.status !== "idle")
+      return;
     setBusy("Requesting analysis…");
     try {
       const base = path(item);
@@ -279,7 +378,9 @@ export function NotesDialog({
       aria-labelledby="notes-heading"
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        if (busy) return;
+        if (confirm) setConfirm(false);
+        else onClose();
       }}
       className="m-auto max-h-none w-[min(52rem,96vw)] max-w-none rounded-2xl border bg-card text-foreground shadow-xl backdrop:bg-foreground/40"
     >
@@ -396,50 +497,39 @@ export function NotesDialog({
           <>
             {page && detail ? (
               <>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b px-3 py-2">
                   {panel !== "concepts" && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Previous page"
-                        disabled={!index}
-                        className={action}
-                        onClick={() => setIndex((i) => i - 1)}
-                      >
-                        <ChevronLeft size={16} />
-                      </button>
-                      <span className="text-sm tabular-nums" aria-live="polite">
-                        Page {page.number} of {detail.pages.length}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="Next page"
-                        disabled={index + 1 >= detail.pages.length}
-                        className={action}
-                        onClick={() => setIndex((i) => i + 1)}
-                      >
-                        <ChevronRight size={16} />
-                      </button>
-                    </>
+                    <div className="flex items-center gap-1.5">
+                      <PageNavigation
+                        page={page.number}
+                        total={detail.pages.length}
+                        onPage={(number) => setIndex(number - 1)}
+                      />
+                      {panel === "pdf" && (
+                        <PdfZoom zoomed={zoomed} onChange={resizePreview} />
+                      )}
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    className={
-                      action + (panel === "concepts" ? "" : " ml-auto")
-                    }
-                    onClick={() => setPanel(panel === "pdf" ? "text" : "pdf")}
-                  >
-                    {panel === "pdf" ? "Extracted text" : "Original PDF"}
-                  </button>
-                  {panel !== "concepts" && (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      className={primary}
-                      onClick={() => setPanel("concepts")}
+                      className={action}
+                      onClick={() =>
+                        showPanel(panel === "pdf" ? "text" : "pdf")
+                      }
                     >
-                      Key concepts
+                      {panel === "pdf" ? "Extracted text" : "Original PDF"}
                     </button>
-                  )}
+                    {panel !== "concepts" && (
+                      <button
+                        type="button"
+                        className={primary}
+                        onClick={() => showPanel("concepts")}
+                      >
+                        Key concepts
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div
                   className="min-h-0 overflow-auto bg-muted p-3 text-sm"
@@ -450,7 +540,8 @@ export function NotesDialog({
                     <NoteConcepts
                       key={selected.id}
                       detail={detail}
-                      enabled={enabled && !busy && !error && !confirm}
+                      enabled={enabled}
+                      blocked={!!busy || !!error || confirm}
                       onAnalyze={(language) => void analyze(selected, language)}
                       onPage={(number) => {
                         const position = detail.pages.findIndex(
@@ -458,18 +549,20 @@ export function NotesDialog({
                         );
                         if (position >= 0) {
                           setIndex(position);
-                          setPanel("pdf");
+                          showPanel("pdf");
                         }
                       }}
                     />
                   )}
-                  <div hidden={panel !== "pdf"}>
+                  {previewed && (
                     <PdfPage
                       key={selected.id}
                       id={selected.id}
                       number={page.number}
+                      visible={panel === "pdf"}
+                      zoomed={zoomed}
                     />
-                  </div>
+                  )}
                   {panel === "text" && (
                     <div
                       className="rounded-xl bg-card p-4 leading-relaxed whitespace-pre-wrap break-words"

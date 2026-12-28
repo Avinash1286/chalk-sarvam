@@ -6,13 +6,15 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 
+from .control import ControlError
 from .lesson import LessonPlan, LessonRequest
 from .planning import director_inputs
-from .sarvam import ENDPOINT, MODEL, ReplyError, read_reply, request_body
+from .sarvam import ENDPOINT, MODEL, PlanProgress, ReplyError, read_reply, request_body
 
 
 class RunError(Exception):
@@ -55,7 +57,13 @@ def run_directory(root: Path, run_id: str) -> Path:
 
 
 def submit(
-    request: LessonRequest, *, key: str, root: Path, run_id: str, client: httpx.Client
+    request: LessonRequest,
+    *,
+    key: str,
+    root: Path,
+    run_id: str,
+    client: httpx.Client,
+    check: Callable[[], None] | None = None,
 ) -> LessonPlan:
     if not key or not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
         raise RunError("Configure SARVAM_API_KEY in the environment or local .env.")
@@ -91,12 +99,43 @@ def submit(
             receipt["http_status"] = response.status_code
             data = bytearray()
             if response.is_success:
+                progress = PlanProgress()
+                next_check = started + 1
                 for chunk in response.iter_bytes():
+                    now = time.perf_counter()
+                    if check is not None and now >= next_check:
+                        check()
+                        next_check = now + 1
+                    # A continuous trickle never hits the per-read timeout.
+                    # Apply the same worker deadline to the whole planning turn.
+                    if client.timeout.read is not None and now - started > client.timeout.read:
+                        raise httpx.ReadTimeout("Incomplete planning stream")
                     if not data:
                         receipt["first_body_ms"] = round((time.perf_counter() - started) * 1000)
                     if len(data) + len(chunk) > 32 * 1024 * 1024:
                         raise httpx.DecodingError("Oversize response")
                     data.extend(chunk)
+                    progress.feed(chunk)
+    except ControlError:
+        # Deletion or lease expiry cannot prove whether the request was billed.
+        receipt.update(
+            status="unknown",
+            elapsed_ms=round((time.perf_counter() - started) * 1000),
+            failure="lease_lost",
+        )
+        _save(path, _encode(receipt))
+        raise
+    except ReplyError as exc:
+        receipt.update(
+            status=str(exc),
+            elapsed_ms=round((time.perf_counter() - started) * 1000),
+            incomplete=True,
+        )
+        if key.encode() not in data:
+            _save(directory / "response.bin", bytes(data))
+            receipt["response_sha256"] = hashlib.sha256(data).hexdigest()
+        _save(path, _encode(receipt))
+        raise RunError("The provider exceeded the plan schema. No retry was sent.") from None
     except httpx.RequestError as exc:
         receipt["status"] = "unknown"
         receipt["elapsed_ms"] = round((time.perf_counter() - started) * 1000)

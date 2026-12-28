@@ -1,7 +1,6 @@
 """Select excerpts for one private tutor question. Never send a whole book to a model."""
 
 import asyncio
-import json
 import math
 import re
 import unicodedata
@@ -10,10 +9,12 @@ from collections import Counter
 import httpx
 
 from .concepts import _CHARS, _PAGES, _excerpts
+from .sarvam import _object
 
 _MODEL = "embeddinggemma-2"
 _URL = "https://api.sarvam.ai/v2/embeddings"
 _CANDIDATES = 24
+_RESULTS = 4
 # The page marker can precede or follow the number. Python's \d and int both
 # recognize the decimal digits used in all six Studio languages.
 _PAGE = (
@@ -22,10 +23,12 @@ _PAGE = (
 )
 _RANGE = r"(\d{1,6})(?!\d)(?:\s*(?:[-–—]|to|through|से|ते|থেকে|முதல்|నుండి)\s*(\d{1,6})(?!\d))?"
 _REFERENCE = re.compile(
-    rf"(?<!\w){_PAGE}\s*(?:no\.?|number|क्रमांक|संख्या|নম্বর|எண்|నంబర్|[:#])?\s*{_RANGE}"
-    rf"|(?<!\w){_RANGE}\s*(?:st|nd|rd|th|वीं|वें|वा|व्या|ম|নম্বর|ஆம்|வது|వ)?\s*{_PAGE}",
+    rf"(?<!\w){_PAGE}\s*(?:no\.?|number|क्रमांक|संख्या|নম্বর|எண்|నంబర్)?\s*[:#]?\s*{_RANGE}"
+    rf"|(?<!\w){_RANGE}\s*(?:st|nd|rd|th|वीं|वें|वा|व्या|ম|নম্বর|ஆம்|வது|వ)?\s*{_PAGE}(?![a-z])",
     re.I,
 )
+_AND = r"(?:and|&|और|आणि|ও|এবং|மற்றும்|మరియు)"
+_MORE = re.compile(rf"\s*(?:,\s*{_AND}?|{_AND})\s*{_RANGE}(?!\.\d|\s*[%°])", re.I)
 # Keep combining vowel signs attached to their roots, unlike a plain \w+.
 _WORD = re.compile(r"[\w\u0900-\u0963\u0980-\u09ff\u0b80-\u0bff\u0c00-\u0c7f]+")
 _IGNORE = frozenset(
@@ -49,33 +52,33 @@ def _terms(text):
 
 
 def _references(question):
-    result = []
+    """Separate page selectors from search terms, including mixed lists and ranges."""
+    ranges, parts = [], []
+    end = 0
     for match in _REFERENCE.finditer(question):
-        prefix, last, suffix, end = match.groups()
-        start = int(prefix or suffix)
-        stop = int(last or end or start)
-        result.append((min(start, stop), max(start, stop)))
+        if match.start() < end:
+            continue
+        parts.append(question[end : match.start()])
+        prefix, last, suffix, stop = match.groups()
+        ranges.append((prefix or suffix, last or stop))
+        end = match.end()
         if prefix:
-            rest = question[match.end() :]
-            # Also accept lists, without treating "pages 1 and 9" as a range.
-            while more := re.match(
-                r"\s*(?:,|and|&|और|आणि|ও|এবং|மற்றும்|మరియు)\s*(\d{1,6})(?!\d)", rest, re.I
-            ):
-                number = int(more[1])
-                result.append((number, number))
-                rest = rest[more.end() :]
-    return result
+            while more := _MORE.match(question, end):
+                ranges.append(more.groups())
+                end = more.end()
+    parts.append(question[end:])
+    return [sorted((int(a), int(b or a))) for a, b in ranges], " ".join(parts)
 
 
 def _shortlist(pages, question, current):
-    references = _references(question)
+    references, query = _references(question)
     if references:
         # Never substitute a different page if the requested page is missing.
         pages = [p for p in pages if any(lo <= p["number"] <= hi for lo, hi in references)]
     spans = list(_excerpts(pages))
     if not spans:
         return [], []
-    terms = _terms(_REFERENCE.sub(" ", question))
+    terms = _terms(query)
     overlap = [_terms(span["quote"]) & terms for span in spans]
     counts = Counter(term for hits in overlap for term in hits)
     weights = {t: math.log1p(len(spans) / count) for t, count in counts.items()}
@@ -83,7 +86,7 @@ def _shortlist(pages, question, current):
 
     def rank(i):
         lexical = sum(weights[t] for t in overlap[i]) / maximum
-        return lexical + (0.12 if spans[i]["page"] in current else 0)
+        return lexical + (0.12 if not references and spans[i]["page"] in current else 0)
 
     scores = [rank(i) for i in range(len(spans))]
     ranked = sorted(range(len(spans)), key=scores.__getitem__, reverse=True)
@@ -94,16 +97,21 @@ def _shortlist(pages, question, current):
         page = spans[i]["page"]
         if references or page in current:
             chosen.setdefault(page, i)
-            if len(chosen) == _CANDIDATES:
-                break
     indexes = list(chosen.values())
+    available = range(len(spans))
+    if len(indexes) > _CANDIDATES:
+        # A range can span hundreds of pages. Keep the first result set,
+        # then sample the remaining pages instead of stopping at page 24.
+        ranked = indexes
+        available = sorted(ranked)
+        indexes = ranked[:_RESULTS]
     for i in ranked:
         if len(indexes) >= _CANDIDATES * 2 // 3 or not scores[i]:
             break
         if i not in indexes:
             indexes.append(i)
     selected = set(indexes)
-    remainder = [i for i in range(len(spans)) if i not in selected]
+    remainder = [i for i in available if i not in selected]
     slots = min(_CANDIDATES - len(indexes), len(remainder))
     for j in range(slots):
         indexes.append(remainder[round(j * (len(remainder) - 1) / max(1, slots - 1))])
@@ -129,13 +137,19 @@ async def _similarity(client, key, question, candidates):
             if len(raw) + len(chunk) > 1024 * 1024:
                 raise ValueError
             raw.extend(chunk)
-    result = json.loads(raw)
+    result = _object(raw.decode("utf-8"))
     if result["model"] != _MODEL or len(result["data"]) != len(inputs):
         raise ValueError
     vectors = []
     for i, item in enumerate(sorted(result["data"], key=lambda row: row["index"])):
         vector = item["embedding"]
-        if item["index"] != i or len(vector) != 768:
+        if type(item["index"]) is not int or item["index"] != i:
+            raise ValueError
+        if (
+            not isinstance(vector, list)
+            or len(vector) != 768
+            or any(type(x) not in (int, float) for x in vector)
+        ):
             raise ValueError
         if not math.isclose(math.sumprod(vector, vector), 1, abs_tol=0.01):
             raise ValueError
@@ -156,7 +170,7 @@ async def retrieve(search: dict, question: str, client: httpx.AsyncClient, key: 
     """Send only candidates for semantic ranking. Return original excerpts."""
     question = question[:600]
     candidates, lexical, large = search["candidates"], search["lexical"], search["large"]
-    explicit = _references(question)
+    explicit, query = _references(question)
 
     def best(scores):
         order = sorted(range(len(candidates)), key=scores.__getitem__, reverse=True)
@@ -166,9 +180,11 @@ async def retrieve(search: dict, question: str, client: httpx.AsyncClient, key: 
                 item = candidates[i]
                 ordered.setdefault(item["page"], item)
         if explicit:
-            # Preserve page order for ranges even when the later page scores higher.
-            return [ordered[p] for p in sorted(ordered)[:4]]
-        return list(ordered.values())[:4]
+            # Select the strongest matches before restoring PDF order. A broad
+            # range without a topic still starts at the beginning of the range.
+            pages = list(ordered) if _terms(query) else sorted(ordered)
+            return [ordered[p] for p in sorted(pages[:_RESULTS])]
+        return list(ordered.values())[:_RESULTS]
 
     if not large or not candidates:
         return best(lexical)

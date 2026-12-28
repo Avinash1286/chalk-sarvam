@@ -13,12 +13,13 @@ from PIL import Image
 from chalk import pruna, speech
 from chalk.__main__ import main
 from chalk.alignment import SAMPLE_RATE
-from chalk.assets import _exclusive, build
+from chalk.assets import _exclusive, _timing, build
 from chalk.direction import direct
 from chalk.lesson import LessonRequest
 from chalk.paid import STT, TTS, digest
 from chalk.run import RunError, submit
 from chalk.sarvam import ENDPOINT
+from tests.plan_stream import plan_response
 
 S_KEY = "test-sarvam-credential"
 P_KEY = "test-pruna-credential"
@@ -61,7 +62,9 @@ def answer(obj):
 @pytest.fixture
 def planned(tmp_path, orbit):
     root = tmp_path / "runs"
-    with httpx.Client(transport=httpx.MockTransport(lambda request: answer(orbit))) as client:
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda request: plan_response(orbit))
+    ) as client:
         submit(
             LessonRequest(topic=QUESTION, seconds=60),
             key=S_KEY,
@@ -182,7 +185,7 @@ def test_generation_worker_from_brief_to_stream_with_recorded_contracts(
         if not planned:
             assert str(request.url) == ENDPOINT
             planned = True
-            return answer(orbit)
+            return plan_response(orbit)
         return providers(request)
 
     original = httpx.Client
@@ -307,6 +310,35 @@ def test_resume_only_accepted_gets_after_interrupted_transfer(planned):
     assert api.calls[ENDPOINT] == 5
     for url in [TTS, STT, pruna.ENDPOINT]:
         assert api.calls[url] == 3
+
+
+def test_interrupted_classic_scene_replays_its_frozen_word_and_label_times(tmp_path):
+    script = "Choose the first mark."
+    director = {
+        "script": script,
+        "heading": {"text": "Marks"},
+        "beats": [{"id": "b1", "phrase": script, "labels": [{"text": "1st"}]}],
+    }
+    heard = [
+        {"text": w, "start": i / 2, "end": i / 2 + 0.4}
+        for i, w in enumerate("Choose the 1st mark".split())
+    ]
+    recording = 2 * SAMPLE_RATE, heard
+    saved = _timing(tmp_path, director, script, recording, classic=True)
+    assert saved["words"][2]["source"] == "interpolated"
+    assert saved["cues"][0]["labels"] == [{"text": "1st", "start_sample": 0, "source": "phrase"}]
+    assert _timing(tmp_path, director, script, recording, classic=True) == saved
+    with pytest.raises(RunError, match="Existing timing.json differs"):
+        _timing(tmp_path, director, script, recording)
+    assert read(tmp_path / "timing.json") == saved
+
+    current = tmp_path / "current"
+    current.mkdir()
+    track = _timing(current, director, script, recording)
+    assert track["words"][2]["source"] == "saaras"
+    assert track["cues"][0]["labels"] == [
+        {"text": "1st", "start_sample": 24_000, "source": "saaras"}
+    ]
 
 
 @pytest.mark.parametrize(

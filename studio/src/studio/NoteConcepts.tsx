@@ -49,11 +49,13 @@ const sources = {
 export function NoteConcepts({
   detail,
   enabled,
+  blocked,
   onAnalyze,
   onPage,
 }: {
   detail: DocumentText;
   enabled: boolean;
+  blocked: boolean;
   onAnalyze: (language: string) => void;
   onPage: (number: number) => void;
 }) {
@@ -91,18 +93,18 @@ export function NoteConcepts({
         <p className="mb-4 text-muted-foreground">
           Check each idea against the linked pages in your PDF.
         </p>
-        <ol className="grid gap-3">
+        <ol className="grid grid-cols-1 gap-3 wrap-anywhere">
           {concepts.map((c, i) => (
             <li key={c.id} className="rounded-xl border bg-card p-4">
               <div className="flex items-baseline gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {String(i + 1).padStart(2, "0")}
                 </span>
-                <h4 className="font-semibold break-words" dir="auto">
+                <h4 className="min-w-0 font-semibold" dir="auto">
                   {c.title}
                 </h4>
               </div>
-              <p className="mt-1 leading-relaxed break-words" dir="auto">
+              <p className="mt-1 leading-relaxed" dir="auto">
                 {c.summary}
               </p>
               {c.prerequisites.length > 0 && (
@@ -131,6 +133,7 @@ export function NoteConcepts({
     );
   }
   const flagged = pages.filter((p) => p.needsOcr).length;
+  const disabled = !enabled || blocked;
   return (
     <section className="rounded-xl bg-card p-4 sm:p-5">
       <h3 className="text-base font-semibold">
@@ -154,7 +157,7 @@ export function NoteConcepts({
         Document language
         <select
           className="mt-1 block min-h-10 w-full max-w-xs rounded-lg border bg-card px-2.5"
-          disabled={!enabled}
+          disabled={disabled}
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
         >
@@ -170,7 +173,7 @@ export function NoteConcepts({
           type="checkbox"
           className="size-4 shrink-0 accent-primary"
           checked={consent}
-          disabled={!enabled}
+          disabled={disabled}
           onChange={(e) => setConsent(e.target.checked)}
         />
         I agree to paid analysis with Sarvam
@@ -178,7 +181,7 @@ export function NoteConcepts({
       <button
         type="button"
         className="mt-2 min-h-10 rounded-xl bg-primary px-4 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-        disabled={!enabled || !consent}
+        disabled={disabled || !consent}
         onClick={() => {
           setConsent(false);
           onAnalyze(language);

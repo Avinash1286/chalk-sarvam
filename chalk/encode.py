@@ -1,5 +1,7 @@
 """Single-pass MP4 encoding and independent playback checks on the narration clock."""
 
+import gc
+import time
 import wave
 from collections.abc import Iterable
 from fractions import Fraction
@@ -24,6 +26,21 @@ def _check_length(count: int, samples: int, rate: int) -> None:
         raise RunError("Frame count, narration length and sample rate must be integers.")
     if rate != SAMPLE_RATE or samples <= 0 or count != (samples * FPS + rate - 1) // rate:
         raise RunError("Frame count must cover the 24 kHz narration to the next whole frame.")
+
+
+def _convert_frame(converter, rgb: np.ndarray) -> av.VideoFrame:
+    # Only this stateless step is safe to repeat. Once submitted, an encoder
+    # or muxer may already have consumed the frame, even when it raises.
+    for delay in (0.1, 0.25, 0.5, None):
+        try:
+            frame = av.VideoFrame.from_numpy_buffer(rgb, format="rgb24")
+            return converter.reformat(frame, format="yuv420p", interpolation="BICUBIC")
+        except MemoryError:
+            if delay is None:
+                raise RunError("Insufficient memory to convert a video frame.") from None
+            if delay == 0.1:
+                gc.collect()
+            time.sleep(delay)
 
 
 def _mux(
@@ -64,8 +81,8 @@ def _mux(
             ):
                 raise RunError("Expected a contiguous 1920 by 1080 RGB byte array.")
             # Conversion owns the YUV planes, so the renderer can reuse its RGB buffer.
-            frame = av.VideoFrame.from_numpy_buffer(rgb, format="rgb24")
-            picture = converter.reformat(frame, format="yuv420p", interpolation="BICUBIC")
+            picture = None  # Drop our previous YUV reference before allocating the next.
+            picture = _convert_frame(converter, rgb)
             picture.time_base = _FRAME_CLOCK
         if picture is None:
             raise RunError("The first frame must contain an image.")

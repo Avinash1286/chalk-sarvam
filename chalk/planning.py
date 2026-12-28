@@ -3,7 +3,7 @@
 import re
 from typing import get_args
 
-from .brief import subject_rules
+from .brief import cited_trials, quality_contract
 from .languages import DEFAULT_LANGUAGE
 from .lesson import Heading, LessonPlan, LessonRequest, Role
 
@@ -77,16 +77,29 @@ def normalize_plan(data: object, request: LessonRequest) -> LessonPlan:
     return plan
 
 
-def director_inputs(plan: LessonPlan, request: LessonRequest) -> list[dict]:
+def director_inputs(
+    plan: LessonPlan, request: LessonRequest, *, classic: bool = False
+) -> list[dict]:
     """Give every scene its neighbors without waiting for their artwork."""
     scenes = plan.scenes
     shared = plan.model_dump(exclude={"scenes"})
-    constraints = {"relevant_subject_rules": subject_rules(request.topic)}
+    constraints = quality_contract(request, classic=classic)
     outline = [
         s.model_dump(include={"id", "title", "micro_idea", "handoff_question"}) for s in scenes
     ]
     neighbors = [s.model_dump(exclude={"claims_risk", "target_words"}) for s in scenes]
     sources = {c.id: c.model_dump() for c in request.notes.concepts} if request.notes else {}
+    teaching = constraints.get("teaching", {})
+    if request.notes and (trials := teaching.get("comparisons_in_order")):
+        evidence = [
+            " ".join(e["quote"] for cid in scene.source_ids for e in sources[cid]["evidence"])
+            for scene in (scenes[0], scenes[-1])
+        ]
+        if order := cited_trials(trials, evidence):
+            teaching["comparisons_in_order"] = order
+        else:
+            del teaching["comparisons_in_order"]
+            teaching["geometry"] = ""
     jobs = []
     for i, scene in enumerate(scenes):
         first, last = i == 0, i == len(scenes) - 1

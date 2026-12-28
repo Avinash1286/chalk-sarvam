@@ -371,8 +371,36 @@ def _heading_fragments(detections, heading, height):
     return set()
 
 
+def _label_row(group, stats):
+    """Exclude a tall leader or repeating guide dash touching an OCR row.
+
+    Never erase the pixels. Components left out of the row remain available
+    to the graphic pass. Use several aligned letters as the reference.
+    """
+    if len(group) < 4:
+        return group
+    boxes = stats[group, :4]
+    height = np.median(boxes[:, 3])
+    top = np.median(boxes[:, 1])
+    result = []
+    for i in group:
+        x, y, w, h = stats[i, :4]
+        if h > 2.6 * height and y + h < top + height * 0.25:
+            continue
+        if h >= 3 * w and w < 0.18 * height:
+            # A dashed rule beside a word can read as the digit one. Require
+            # matching strokes above AND below before excluding this stroke.
+            a, b, u, v = stats[1:, :4].T
+            same = (abs(a - x) <= 2) & (abs(u - w) <= 2) & (abs(v - h) <= 0.45 * h)
+            distance = b[same] - y
+            if (abs(distance) < 5 * h).sum() >= 4 and distance.min() < 0 < distance.max():
+                continue
+        result.append(i)
+    return result
+
+
 def locate_text(
-    rgb: np.ndarray, heading: str | None, labels: list[str]
+    rgb: np.ndarray, heading: str | None, labels: list[str], guided: bool = False
 ) -> list[tuple[str, np.ndarray]]:
     """Return native boolean masks, heading first, then labels and confident extra text."""
     if uses_indic_layout(heading, labels):
@@ -383,6 +411,10 @@ def locate_text(
     lines = []
     single = any(len(_normal(s)) == 1 for s in [heading or "", *labels])
     for group in groups:
+        if guided:
+            group = _label_row(group, stats)
+            if not group:
+                continue
         boxes = stats[group, :4]
         x, y = boxes[:, :2].min(axis=0).tolist()
         right, bottom = (boxes[:, :2] + boxes[:, 2:]).max(axis=0).tolist()

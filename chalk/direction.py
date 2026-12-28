@@ -120,12 +120,61 @@ def _receiving_view(job: dict) -> str:
     )
 
 
+def _geometry(job: dict, teaching: dict) -> str:
+    if trials := teaching.get("comparisons_in_order") or teaching.get("progression"):
+        if job["is_opening"] or job["is_finale"]:
+            return trials[int(job["is_finale"])]["layout"]
+    return teaching["geometry"]
+
+
+def _synapse_view(job: dict) -> str:
+    """A wide view must not leak close-up events from a later board."""
+    if job.get("notes") or not visual_key(job["topic"]):
+        return ""
+    if job["is_finale"] and any(
+        _mentions(job, term) for term in ("receptor", "threshold", "receiving neuron", "dendrite")
+    ):
+        return _receiving_view(job)
+    if any(_mentions(job, word) for word in ("vesicle", "fuse", "fusion", "tiny sac")):
+        return (
+            "One magnified synapse. The blue terminal fills the LEFT half. A curved peach "
+            "membrane faces it across a narrow white space at right. Put a round vesicle "
+            "of teal dots INSIDE the blue terminal and an open pocket at its right edge. "
+            "Only small teal dots cross the gap. The vesicle stays on the blue side. "
+            + (
+                "Purple calcium dots enter through a pore in the TOP blue edge. "
+                "Keep all purple dots away from the gap."
+                if _mentions(job, "calcium")
+                else ""
+            )
+        )
+    if job["is_opening"]:
+        return (
+            "Single wide view of one sending neuron with branching dendrites on the left, "
+            "a blue soma and one long thin axon ending in a bulb on the right. Leave a "
+            "small white gap before the tip of a peach dendrite at far right. One short "
+            "amber arrow follows the axon and ends BEFORE the gap. Keep that gap empty. "
+            + (
+                "Show a few purple calcium dots immediately above a pore at the top of the terminal bulb. Keep them out of the gap."
+                if _mentions(job, "calcium")
+                else "Omit all microscopic details in this wide view."
+            )
+        )
+    return _receiving_view(job)
+
+
 def _mentions(job: dict, term: str) -> bool:
     # The director's internal science notes stay in English across languages.
     if job.get("language", DEFAULT_LANGUAGE) != DEFAULT_LANGUAGE:
         scene = job["scene_plan"]
-        return term in (scene["micro_idea"] + " " + scene["visual_topology"]).casefold()
-    return any(term in phrase.lower() for phrase in job["phrases"])
+        text = (scene["micro_idea"] + " " + scene["visual_topology"]).casefold()
+    else:
+        text = " ".join(job["phrases"]).casefold()
+    if "teaching" not in job.get("quality_contract", {}):
+        return term in text
+    # "Diffusion" and "diffuse" describe travel after release, not fusion.
+    pattern = r"fus(?:e[ds]?|ing)" if term == "fuse" else re.escape(term) + "s?"
+    return bool(re.search(rf"\b{pattern}\b", text))
 
 
 def _palette(job: dict) -> dict:
@@ -135,7 +184,16 @@ def _palette(job: dict) -> dict:
     return colors
 
 
+def _comparison(job: dict) -> dict | None:
+    trials = job.get("quality_contract", {}).get("teaching", {}).get("comparisons_in_order")
+    if trials and (job["is_opening"] or job["is_finale"]):
+        return trials[int(job["is_finale"])]
+    return None
+
+
 def _teaching_point(job: dict) -> str:
+    if trial := _comparison(job):
+        return f"Compare {trial['vary']}. Keep {trial['fixed']}. Show the spoken observation."
     idea = job["scene_plan"]["micro_idea"]
     if not job.get("notes") and visual_key(job["topic"]) and wrong_synapse_path(idea):
         return SYNAPSE_RELEASE
@@ -146,10 +204,19 @@ def _heading(job: dict, legacy: bool) -> str:
     """Keep a planner's internal hook label out of visible lettering."""
     scene = job["scene_plan"]
     title = scene["title"]
+    if not legacy and (trial := _comparison(job)):
+        return trial["heading"]
     if legacy or re.search(r"\bhooks?\b", job["topic"], re.I):
         return title
     if scene.get("story_role") == "hook":
         title = re.sub(r"\s+hook$", "", title, flags=re.I)
+    if "teaching" in job.get("quality_contract", {}) and re.fullmatch(
+        r"(hook|mechanism|misconception|comparison|resolution|payoff|conclusion|introduction)"
+        r"(?: (?:and|&) (hook|mechanism|misconception|comparison|resolution|payoff|conclusion))?",
+        title,
+        re.I,
+    ):
+        return job["lesson_plan"]["title"]
     if title.casefold() in {"hook", "misconception check", "hook and misconception"}:
         return job["lesson_plan"]["title"]
     return title
@@ -217,9 +284,59 @@ def _request(job: dict, correction: dict | None, *, legacy: bool = False) -> dic
             "white space. Ion channels are pores through the membrane. Depict threshold "
             "by an emerging impulse on the axon, never a physical line across the cell."
         )
+    teaching = job.get("quality_contract", {}).get("teaching") if not legacy else None
+    if teaching is not None:
+        if geometry := _geometry(job, teaching):
+            content["geometry"] = geometry
+            if _comparison(job) or (
+                teaching.get("progression") and (job["is_opening"] or job["is_finale"])
+            ):
+                # A neighboring view can show a different scale or variable.
+                if teaching.get("progression"):
+                    content["teaching_point"] = teaching["progression"][int(job["is_finale"])][
+                        "teach"
+                    ]
+                content["layout_guide"] = geometry
+                content.pop("previous_layout", None)
+                content.pop("visual_conventions", None)
+        if _comparison(job):
+            content["label_policy"] = (
+                "Label only a visible object or the changed property, using its spoken name. "
+                "No force arrows. Never label an action or conclusion such as cancel or change. "
+                "Give both cases the same baseline and scale."
+            )
+        if view := _synapse_view(job):
+            content["layout_guide"] = view
+            content.pop("scientific_drawing", None)
+            # Conventions for later scenes can introduce unspoken objects.
+            content.pop("visual_conventions", None)
     if correction:
         content["repair"] = correction
     system = _LEGACY_SYSTEM if legacy else _director_system(job.get("language", DEFAULT_LANGUAGE))
+    if teaching is not None:
+        system += """
+Work backwards from the finished picture. In composition, describe the single
+finished image: state the exact number and position of its main subjects,
+then identify what connects them. NEVER plan a separate picture per phrase.
+Draw a comparison with the same baseline, scale and viewpoint. Keep every
+condition fixed except the variable that is being compared.
+
+Each ink group is ONLY an addition to that picture. For example, after
+"One blue bicycle without pedals", use "Two orange pedals on the crank".
+Do not repeat the bicycle, even to give context. Refer to the existing object
+in position. Split a single object into visible pieces where needed. A
+physical effect such as inertia, speed or period is NOT a new object or an
+arrow. No extra decorations. Never write text, equation or numbers inside
+a drawing description. The labels list is the only place for lettering. Add a small physical detail if the same object is discussed
+again. A later conclusion can add a brace, direction arrow or boundary
+mark if it really explains the relationship. No invented digits or symbols.
+Use precise positions like "upper left above the axle" or "lower right".
+Name one or two important VISIBLE parts using short labels copied verbatim
+from the spoken phrases. Use fewer if there are no useful names. A part
+mentioned in passing but outside this view must have no mark or label.
+Label each part on its first spoken mention. Place text outside the shapes.
+Do not repeat the heading.
+"""
     if notes := job.get("notes"):
         content["notes"] = notes
         system += notes_guidance(notes["mode"]) + (
@@ -338,6 +455,53 @@ def _compile(job: dict, draft: Direction, *, legacy: bool = False) -> tuple[dict
                     "blue boundary, far from the fusion site. Leave the top margin empty. "
                 )
             board["anatomy"] += "No arrow across the gap."
+    teaching = job.get("quality_contract", {}).get("teaching") if not legacy else None
+    if teaching is not None:
+        director["reveal_version"] = 2
+        board["task"] = (
+            "ONE finished 16:9 textbook whiteboard drawing. The layout gives the object "
+            "count. Each feature is a detail of that SAME picture, never a separate "
+            "illustration. A repeated reference always means the existing object."
+        )
+        if geometry := _geometry(job, teaching):
+            if _comparison(job) or (
+                teaching.get("progression") and (job["is_opening"] or job["is_finale"])
+            ):
+                board["layout"] = geometry
+            else:
+                board["geometry"] = geometry
+        view = _synapse_view(job)
+        if view:
+            board["layout"] = view
+            if view == _receiving_view(job):
+                board.pop("anatomy", None)
+            if job["is_opening"] and "axon" in view:
+                board.pop("membranes", None)
+                board.pop("anatomy", None)
+                board["palette_for_visible_features_only"] = {
+                    k: v
+                    for k, v in palette.items()
+                    if k in ("sending cell", "receiving cell", "electrical impulse", "calcium ions")
+                }
+        comparison = _comparison(job)
+        guided_end = teaching.get("progression") and (job["is_opening"] or job["is_finale"])
+        if view or comparison or guided_end:
+            # These views have a complete physical layout already. Repeating
+            # per-phrase actions produced extra pivots and calcium crossing
+            # the synapse. Keep every reveal instruction in the director.
+            board["features"] = [
+                {"position": b.position, "labels": [label.model_dump() for label in b.labels]}
+                for b in draft.beats
+            ]
+            if comparison:
+                board["details"] = (
+                    "Two short shallow dashed swing arcs below the bobs, each centered "
+                    "on its own pivot. No arrows, no force vectors, no boxes or equations."
+                )
+        board["spacing"] += (
+            " Fit the illustration inside generous blank outer margins. Clip nothing. "
+            "Use the largest clear view of the mechanism below the heading."
+        )
     return director, json.dumps(board, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -421,17 +585,29 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
         for beat in draft.beats:
             beat.labels = []
         native = job.get("language", DEFAULT_LANGUAGE) != DEFAULT_LANGUAGE
-        enforce_spoken_names = native or bool(_palette(job))
+        enforce_spoken_names = native or bool(_palette(job)) or bool(_comparison(job))
+        prefer_spoken_names = not legacy and "teaching" in job.get("quality_contract", {})
         for index, group in enumerate(label_groups):
             for label in group:
                 key_text = label.text.casefold()
                 if len(key_text.split()) > 4 or key_text in seen:
                     continue
+                # A force diagram would falsely suggest gravity is balanced by inertia.
+                if _comparison(job) and key_text in {
+                    "force",
+                    "restoring force",
+                    "gravity",
+                    "inertia",
+                    "period",
+                    "cancel",
+                    "time",
+                }:
+                    continue
                 target = index
-                if enforce_spoken_names:
+                if enforce_spoken_names or prefer_spoken_names:
                     target = next(
                         (i for i, p in enumerate(job["phrases"]) if contains_name(p, key_text)),
-                        None,
+                        None if enforce_spoken_names else index,
                     )
                     if target is None:
                         continue

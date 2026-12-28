@@ -54,10 +54,12 @@ def _load(directory: Path) -> tuple[LessonRequest, list[dict]]:
             raise ValueError
         brief = LessonRequest.model_validate_json((directory / "brief.json").read_bytes())
         original = json.loads(body)
-        if json.loads(original["messages"][1]["content"]) != lesson_brief(brief):
+        sent = json.loads(original["messages"][1]["content"])
+        classic = "teaching" not in sent["quality_contract"]
+        if sent != lesson_brief(brief, classic=classic):
             raise ValueError
         plan, _ = read_reply(raw, brief, streaming=original["stream"])
-        jobs = director_inputs(plan, brief)
+        jobs = director_inputs(plan, brief, classic=classic)
         if (
             _encode(plan.model_dump()) != (directory / "plan.json").read_bytes()
             or _encode(jobs) != (directory / "directors.json").read_bytes()
@@ -94,13 +96,15 @@ def _listen(
     return len(speech.read_pcm(audio)) // 2, observations
 
 
-def _timing(directory, director, script, recording):
+def _timing(directory, director, script, recording, *, classic: bool = False):
     if script != director["script"]:
         raise RunError("The board and recording need the same spoken phrases.")
     frames, observations = recording
     beats = director["beats"]
     try:
-        track = align(script, observations, frames, [beat["phrase"] for beat in beats])
+        track = align(
+            script, observations, frames, [beat["phrase"] for beat in beats], classic=classic
+        )
     except ValueError:
         raise RunError(
             "Insufficient word timing evidence. Inspect the saved audio and transcript."
@@ -111,7 +115,8 @@ def _timing(directory, director, script, recording):
     for beat, cue in zip(beats, track["cues"], strict=True):
         cue["beat_id"] = beat["id"]
         cue["labels"] = [
-            label_onset(label["text"], cue, track["words"]) for label in beat["labels"]
+            label_onset(label["text"], cue, track["words"], classic=classic)
+            for label in beat["labels"]
         ]
     freeze(directory / "timing.json", _encode(track))
     return track
@@ -135,6 +140,8 @@ def _schedule(
     pending = {}
     committed = {job["scene_plan"]["id"]: Future() for job in jobs}
     scripts = {job["scene_plan"]["id"]: " ".join(job["phrases"]) for job in jobs}
+    # A partial scene can already have frozen word times while its board is pending.
+    classic = "teaching" not in jobs[0]["quality_contract"]
     recorded = set()
     timeline = None
     ready = {}
@@ -201,7 +208,11 @@ def _schedule(
                         parts["board"] = True
                     if "direction" in parts and "transcription" in parts:
                         parts["track"] = _timing(
-                            scene, parts["direction"], scripts[sid], parts.pop("transcription")
+                            scene,
+                            parts["direction"],
+                            scripts[sid],
+                            parts.pop("transcription"),
+                            classic=classic,
                         )
                     if "track" in parts and "board" in parts:
                         _commit_scene(scene, parts["track"])

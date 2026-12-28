@@ -40,8 +40,12 @@
   border-radius: 0.7rem;
 }
 .moment button:hover,
-.moment-launch:hover {
+.moment-launch:enabled:hover {
   box-shadow: 0 0 0 2px #dba42f66;
+}
+.moment-launch:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .moment .moment-close {
   margin-left: auto;

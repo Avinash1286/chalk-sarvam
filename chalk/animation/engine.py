@@ -143,8 +143,9 @@ class Animator:
         return self._attach_trailing_dots(ordered)
 
     def build_connected_components(
-        self, mask: np.ndarray, min_area: int = 1, is_text_override: bool = False
+        self, mask: np.ndarray, min_area: int = 1, is_text_override: bool = False, *, cropped=False
     ) -> list:
+        """Keep canvas coordinates for ordering, optionally storing only each ink crop."""
         labeled, n_labels = ndimage.label(mask)
         if n_labels == 0:
             return []
@@ -159,10 +160,23 @@ class Animator:
             area = int(np.count_nonzero(sub_local))
             if area < min_area:
                 continue
-            sub_mask = np.zeros(shape, dtype=bool)
-            sub_mask[sl] = sub_local
+            if cropped:
+                sub_mask = sub_local
+            else:
+                sub_mask = np.zeros(shape, dtype=bool)
+                sub_mask[sl] = sub_local
             comp = self.build_component(sub_mask, area, is_text_override=is_text_override)
             if comp:
+                if cropped:
+                    y, x = sl
+                    comp.update(
+                        top=y.start,
+                        bottom=y.stop - 1,
+                        left=x.start,
+                        right=x.stop - 1,
+                        skel_start=(y.start, x.start),
+                        canvas_shape=shape,
+                    )
                 components.append(comp)
         return components
 
@@ -318,24 +332,18 @@ class Animator:
             return self._simple_timing(mask, skel_start, start, dur)
 
         degree = self._skeleton_degree(skel_crop)
-        endpoints = np.column_stack(np.where(skel_crop & (degree == 1)))
-        if len(endpoints):
-            # Open marks always start from a real endpoint. The previous
-            # bbox-nearest seed often landed on the apex of a V or the hub of
-            # a diagram and produced the unmistakable middle-out effect.
-            endpoint = min(endpoints, key=lambda point: (int(point[0]), int(point[1])))
-            skel_start_c = (int(endpoint[0]), int(endpoint[1]))
+        endpoints = skel_crop & (degree == 1)
+        if endpoints.any():
+            # The first true pixel in row-major order is the top-left endpoint.
+            first = endpoints.argmax()
         else:
-            skel_points = np.column_stack(np.where(skel_crop))
-            canonical = min(skel_points, key=lambda point: (int(point[0]), int(point[1])))
-            skel_start_c = (int(canonical[0]), int(canonical[1]))
-
-            # A simple closed mark needs one front travelling around the
-            # contour. BFS would send two fronts in opposite directions.
+            # A closed mark needs one front travelling around the contour.
             if int(degree[skel_crop].max()) <= 2:
                 return self._contour_timing(mask, mask, start, dur)
+            first = skel_crop.argmax()
+        skel_start_c = divmod(int(first), skel_crop.shape[1])
 
-        if self.is_dense_line_art(comp, skel_crop):
+        if self.is_dense_line_art(comp, skel_crop, degree):
             dense_timing = self.trace_dense_line_art(mask_crop, skel_crop, start, dur)
             if dense_timing is not None:
                 timing[ys_c + ct, xs_c + cl] = dense_timing[ys_c, xs_c]
@@ -363,7 +371,9 @@ class Animator:
         timing[ys_c + ct, xs_c + cl] = start + prog * dur
         return timing
 
-    def is_dense_line_art(self, comp: dict, skel_crop: np.ndarray) -> bool:
+    def is_dense_line_art(
+        self, comp: dict, skel_crop: np.ndarray, degree: np.ndarray | None = None
+    ) -> bool:
         if comp.get("is_fill"):
             return False
 
@@ -371,10 +381,13 @@ class Animator:
         if skel_count < 4:
             return False
 
-        degree = self._skeleton_degree(skel_crop)
-        endpoint_count = int((skel_crop & (degree == 1)).sum())
+        if degree is None:
+            degree = self._skeleton_degree(skel_crop)
         junction_mask = skel_crop & (degree >= 3)
-        _, junction_count = ndimage.label(junction_mask.astype(np.uint8))
+        if self.dense_line_art_min_junctions == 1:
+            junction_count = int(junction_mask.any())
+        else:
+            _, junction_count = ndimage.label(junction_mask)
 
         # BFS reveals every outgoing arm at once after reaching a junction,
         # which creates a pinwheel/starburst. Always reconstruct continuous
@@ -389,6 +402,7 @@ class Animator:
             return False
         if skel_count < self.dense_line_art_min_skeleton:
             return False
+        endpoint_count = np.count_nonzero(skel_crop & (degree == 1))
         return endpoint_count >= self.dense_line_art_min_endpoints
 
     def trace_dense_line_art(

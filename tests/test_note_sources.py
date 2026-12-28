@@ -19,6 +19,20 @@ def test_highlight_only_unambiguous_source_blocks():
     assert locate({"blocks": [block, second]}, combined) == dict(combined, box=[0.1, 0.1, 0.8, 0.6])
 
 
+@pytest.mark.parametrize(
+    "blocks, quote",
+    [
+        (["light bends", "light", "bends"], "light bends"),
+        (["light bends twice if light bends"], "light bends"),
+        (["a a a"], "a a"),
+    ],
+)
+def test_ambiguous_ocr_does_not_guess_a_location(blocks, quote):
+    page = {"blocks": [{"text": text, "box": BOX} for text in blocks]}
+    evidence = {"page": 2, "quote": quote}
+    assert locate(page, evidence) == evidence and "box" not in evidence
+
+
 class Coordinator:
     lesson = {
         "status": "complete",

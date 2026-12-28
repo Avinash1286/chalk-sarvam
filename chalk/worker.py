@@ -10,7 +10,7 @@ from contextlib import contextmanager, suppress
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 import cv2
 import httpx
@@ -27,26 +27,41 @@ from .options import Generation
 from .render import render
 from .run import RunError, submit
 
+_PAID_LEASE_AGE = 0.25
+
 
 @contextmanager
 def renewing(service, lease):
     stop = Event()
     lost = Event()
+    lock = Lock()
+    renewed = float("-inf")
+
+    def check(*, max_age=None):
+        nonlocal renewed
+        # Share one lease proof across a burst of concurrent scene requests.
+        # Rendering and publication only need the local cancellation flag.
+        if max_age is not None:
+            with lock:
+                if not lost.is_set() and time.monotonic() - renewed >= max_age:
+                    try:
+                        service.call("heartbeat", **lease)
+                    except ControlError:
+                        lost.set()
+                        raise
+                    renewed = time.monotonic()
+        if lost.is_set():
+            raise ControlError(409)
 
     def beat():
         while not stop.wait(9):
             try:
-                service.call("heartbeat", **lease)
+                check(max_age=_PAID_LEASE_AGE)
             except ControlError:
-                lost.set()
                 return
 
     thread = Thread(target=beat, daemon=True)
     thread.start()
-
-    def check():
-        if lost.is_set():
-            raise ControlError(409)
 
     try:
         yield check
@@ -65,14 +80,27 @@ def generate(env, raw, root, run_id, check, start_stream):
         raise RunError("Provider credentials required.")
     options = Generation.model_validate_json(raw)
     brief = options.planner_request()
-    # Abort subsequent network operations if cancellation invalidates our lease.
+
+    def before_request(request):
+        # Stop new charges promptly. Status and delivery GETs can share a
+        # longer window while already accepted predictions are still running.
+        check(max_age=_PAID_LEASE_AGE if request.method == "POST" else 1)
+
     with httpx.Client(
         trust_env=False,
         timeout=httpx.Timeout(180, connect=15),
-        event_hooks={"request": [lambda request: check()]},
+        event_hooks={"request": [before_request]},
     ) as client:
-        plan = submit(brief, key=sarvam, root=root, run_id=run_id, client=client)
-        check()
+        check(max_age=0)
+        plan = submit(
+            brief,
+            key=sarvam,
+            root=root,
+            run_id=run_id,
+            client=client,
+            check=lambda: check(max_age=_PAID_LEASE_AGE),
+        )
+        check(max_age=0)
         build(
             root=root,
             run_id=run_id,
@@ -182,7 +210,7 @@ def process(service, job, env, threads=2):
                         raise RunError("Restore a verified generation checkpoint before resume.")
                     reason = "generation_failed"
                     title = generate(env, raw, root, run_id, check, start_stream)
-                    check()
+                    check(max_age=1)
                     reason = "storage_failed"
                     # Checkpoint as soon as the last asset commits, even if the
                     # renderer failed. A replacement can then replay without spending.

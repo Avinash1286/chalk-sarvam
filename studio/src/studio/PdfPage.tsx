@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ZoomIn, ZoomOut } from "lucide-react";
 import type {
   PDFDocumentProxy,
   PDFDocumentLoadingTask,
@@ -7,16 +8,42 @@ import type {
 import { quoteLines, validRect, type Rect, type Citation } from "./sources";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
+export function PdfZoom({
+  zoomed,
+  onChange,
+}: {
+  zoomed: boolean;
+  onChange: (zoomed: boolean) => void;
+}) {
+  const Icon = zoomed ? ZoomOut : ZoomIn;
+  const label = zoomed ? "Fit page width" : "Enlarge PDF";
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={() => onChange(!zoomed)}
+      className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card hover:bg-accent"
+    >
+      <Icon size={17} aria-hidden />
+    </button>
+  );
+}
+
 // Keep both PDF.js and the worker local. Only draw the selected page, with
 // no annotation links, embedded scripts or forms in the Studio DOM.
 export function PdfPage({
   id,
   number,
   citation,
+  visible = true,
+  zoomed = false,
 }: {
   id: string;
   number: number;
   citation?: Citation;
+  visible?: boolean;
+  zoomed?: boolean;
 }) {
   const [regions, setRegions] = useState<Rect[]>([]);
   const firstMark = useRef<HTMLDivElement>(null);
@@ -53,7 +80,7 @@ export function PdfPage({
   }, [id]);
 
   useEffect(() => {
-    if (!pdf) return;
+    if (!pdf || !visible) return;
     let render: RenderTask | undefined;
     let closed = false;
     setPainted(0);
@@ -80,7 +107,7 @@ export function PdfPage({
       closed = true;
       render?.cancel();
     };
-  }, [pdf, number]);
+  }, [pdf, number, visible]);
 
   useEffect(() => {
     let closed = false;
@@ -124,15 +151,24 @@ export function PdfPage({
     };
   }, [pdf, citation, number]);
 
-  useEffect(() => {
-    if (painted !== number) return;
+  useLayoutEffect(() => {
+    if (!citation || painted !== number) return;
     const mark = firstMark.current;
     const viewport = canvas.current?.parentElement?.parentElement;
-    if (viewport && citation)
+    if (viewport) {
       viewport.scrollTop = mark
         ? Math.max(0, mark.offsetTop - viewport.clientHeight / 3)
         : 0;
-  }, [regions, number, painted, citation]);
+      viewport.scrollLeft = mark
+        ? Math.max(
+            0,
+            mark.offsetLeft -
+              Math.max(12, (viewport.clientWidth - mark.offsetWidth) / 2),
+          )
+        : 0;
+    }
+  }, [regions, number, painted, citation, zoomed]);
+  if (!visible) return null;
   return (
     <>
       {failed || failedPage === number ? (
@@ -145,13 +181,18 @@ export function PdfPage({
       ) : (
         painted !== number && <p role="status">Opening page {number}…</p>
       )}
-      <div className="relative mx-auto max-w-3xl">
+      <div
+        className={
+          "relative mx-auto " +
+          (zoomed ? "w-[max(200%,48rem)] max-w-[102rem]" : "max-w-3xl")
+        }
+      >
         <canvas
           ref={canvas}
           role="img"
           hidden={painted !== number}
           aria-label={"PDF page " + number}
-          className="mx-auto h-auto w-full max-w-3xl shadow-sm"
+          className="mx-auto h-auto w-full shadow-sm"
         />
         {painted === number &&
           regions.map(([x1, y1, x2, y2], i) => (

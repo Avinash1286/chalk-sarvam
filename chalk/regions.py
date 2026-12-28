@@ -105,15 +105,161 @@ def _insets(rgb, mask):
             part.view(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
         )
         cv2.drawContours(hull, contours, -1, 1, -1)
-        layer = np.zeros_like(mask, np.uint8)
-        layer[y : y + h, x : x + w] = hull
+        # Dilation cannot reach beyond six pixels. On a board with
+        # hundreds of dots, no dot needs a full-size copy of its host.
+        left, top = max(x - 6, 0), max(y - 6, 0)
+        roi = np.s_[top : y + h + 6, left : x + w + 6]
+        layer = np.zeros_like(mask[roi], np.uint8)
+        layer[y - top : y - top + h, x - left : x - left + w] = hull
         rim = cv2.dilate(layer, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
-        selected = mask & ((layer > 0) | ((rim > 0) & ((val < 140) | (sat > base + 16))))
+        selected = mask[roi] & (
+            (layer > 0) | ((rim > 0) & ((val[roi] < 140) | (sat[roi] > base + 16)))
+        )
         if selected.sum() < 0.70 * area:
-            yield selected
+            yield left, top, selected
 
 
-def _graphics(rgb, ink):
+def _shared_support(mask):
+    """A thin beam can connect two otherwise independent hanging objects."""
+    height, width = mask.shape
+    if min(height, width) < 100:
+        return []
+    top = height // 6
+    occupied = mask[top:].any(axis=0)
+    for a, b in np.flatnonzero(np.diff(np.r_[False, ~occupied, False])).reshape(-1, 2):
+        if b - a < width * 0.20 or a < width * 0.10 or b > width * 0.90:
+            continue
+        middle = mask[:top, a:b]
+        if not middle.any(axis=0).all() or middle.mean() > 0.4:
+            continue
+        if mask[height // 2 :, :a].any() and mask[height // 2 :, b:].any():
+            return [int((a + b) // 2)]
+    return []
+
+
+def _repeated_fill(hsv, colored):
+    """Find a second family of filled shapes, such as leaves touching a trunk."""
+    hue = hsv[:, :, 0]
+    common = np.bincount(hue[colored]).argmax()
+    distance = cv2.absdiff(hue, int(common))
+    accents = colored & (distance > 18) & (distance < 162)
+    area = colored.sum()
+    if not 0.08 * area < accents.sum() < 0.46 * area:
+        return None
+    selected = np.zeros_like(hue)
+    count = 0
+    for x, y, patch in _islands(accents):
+        h, w = patch.shape
+        if min(h, w) >= 20 and patch.sum() >= max(600, area * 0.015, w * h * 0.35):
+            selected[y : y + h, x : x + w][patch] = 1
+            count += 1
+    if count < 2:
+        return None
+    # Use a small pen-width margin to include outlines, but keep the other
+    # colored interior (and every pixel beyond the edge) on its own cue.
+    painted = cv2.dilate(selected, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    return (painted > 0) & (accents | ~colored)
+
+
+def _painted_bodies(rgb, mask):
+    """Separate substantial color fills joined by dark pen strokes.
+
+    Require independent non-overlapping interiors and attach the intervening
+    outline to the nearest interior. Keep nested details on their host.
+    """
+    h, w = mask.shape
+    if min(h, w) < 75 or (area := int(mask.sum())) < 8000:
+        return
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    colored = mask & (hsv[:, :, 1] >= 48) & (hsv[:, :, 2] > 86)
+    # Erosion selects seeds only. The output retains every native ink pixel.
+    kernel = np.ones((5, 5), np.uint8)
+    color_area = int(colored.sum())
+    if color_area >= area * 0.36:
+        repeated = _repeated_fill(hsv, colored)
+        if repeated is not None:
+            yield mask & ~repeated
+            yield mask & repeated
+            return
+        core = cv2.erode(colored.view(np.uint8), kernel)
+    elif color_area < area * 0.03:
+        # A broad shadow can touch its silhouette and share its contour.
+        value = hsv[:, :, 2]
+        dark = cv2.erode((mask & (value < 75)).view(np.uint8), kernel)
+        grey = cv2.erode((mask & (value > 95) & (value < 195)).view(np.uint8), kernel)
+        if min(cv2.countNonZero(dark), cv2.countNonZero(grey)) < area * 0.2:
+            return
+        core = dark | grey
+    else:
+        return
+    regions = []
+    for x, y, part in _islands(core):
+        ph, pw = part.shape
+        if part.sum() < max(600, area * 0.06) or min(ph, pw) < 20:
+            continue
+        for u, v, other in regions:
+            oh, ow = other.shape
+            overlap_x = min(x + pw, u + ow) - max(x, u)
+            overlap_y = min(y + ph, v + oh) - max(y, v)
+            if overlap_x > 0.35 * min(pw, ow) and overlap_y > 0.35 * min(ph, oh):
+                return
+        regions.append((x, y, part))
+    if len(regions) < 2:
+        return
+    seeds = np.ones_like(core)
+    for x, y, part in regions:
+        ph, pw = part.shape
+        seeds[y : y + ph, x : x + pw][part] = 0
+    _, owners = cv2.distanceTransformWithLabels(
+        seeds, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_CCOMP
+    )
+    for i in range(1, len(regions) + 1):
+        owned = (owners == i) & mask
+        if owned.any():
+            yield owned
+
+
+def _outlined_path(rgb, mask):
+    """Recover a dark line crossing a thin colored ring without redrawing it."""
+    h, w = mask.shape
+    if min(h, w) < 120 or not 0.6 <= w / h <= 1.7:
+        return
+    area = int(mask.sum())
+    if area > 0.16 * w * h or area < 2000:
+        return
+    colored = (np.ptp(rgb, axis=2) > 70) & mask
+    if not 0.15 * area < int(colored.sum()) < 0.8 * area:
+        return
+    # Require the color itself to trace almost the entire boundary. A
+    # pie chart, open arc or a handful of colored dots is not a ring.
+    hull = cv2.convexHull(cv2.findNonZero(colored.view(np.uint8)))
+    if cv2.contourArea(hull) < 0.54 * w * h:
+        return
+    disk = np.zeros_like(mask, np.uint8)
+    cv2.fillConvexPoly(disk, hull, 1)
+    edge = cv2.morphologyEx(disk, cv2.MORPH_GRADIENT, np.ones((5, 5), np.uint8)).astype(bool)
+    rim = cv2.dilate(colored.view(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    if not edge.any() or rim[edge].mean() < 0.55:
+        return
+    paths = mask & ~rim
+    inner = paths & disk.astype(bool)
+    outer = paths & ~disk.astype(bool)
+    if int(inner.sum()) < area * 0.12:
+        return
+    pieces = [inner]
+    for x, y, stroke in _islands(outer):
+        height, width = stroke.shape
+        if stroke.sum() >= 256 and max(width, height) > 0.14 * min(h, w):
+            layer = np.zeros_like(mask)
+            layer[y : y + height, x : x + width] = stroke
+            pieces.append(layer)
+    if len(pieces) > 5:
+        return  # Numerous short strokes are not one crossing.
+    yield mask & ~np.logical_or.reduce(pieces)
+    yield from pieces
+
+
+def _components(rgb, ink, *, layered=False):
     for x, y, component in _islands(ink):
         h, w = component.shape
         local = rgb[y : y + h, x : x + w]
@@ -123,18 +269,27 @@ def _graphics(rgb, ink):
             continue
         # Disjoint color islands have priority over their parent. Small specks are
         # reassigned to the nearest real part when the ownership plane is extended.
-        parts = sorted(_insets(local, component), key=lambda a: -int(a.sum()))
-        for layer in parts:
-            part = layer & component
+        parts = sorted(_insets(local, component), key=lambda a: -int(a[2].sum()))
+        for left, top, layer in parts:
+            target = component[top : top + layer.shape[0], left : left + layer.shape[1]]
+            part = layer & target
             if part.sum() >= 80:
-                component[part] = False
-                yield x, y, part
+                target[part] = False
+                yield x + left, y + top, part
         # The same thin bridge can run down the board (a tether, wire
         # or stem). Partition in native coordinates, never rotate the ink.
-        vertical = h > w
+        supports = _shared_support(component) if layered else []
+        vertical = h > w and not supports
         left = 0
         axis = component.T if vertical else component
-        for right in [*_bridges(axis, vertical=vertical), axis.shape[1]]:
+        cuts = supports or _bridges(axis, vertical=vertical)
+        if layered and not cuts:
+            bodies = list(_painted_bodies(local, component))
+            if bodies:
+                for body in bodies:
+                    yield x, y, body
+                continue
+        for right in [*cuts, axis.shape[1]]:
             part = axis[:, left:right]
             if part.sum() >= 24:
                 if vertical:
@@ -142,6 +297,46 @@ def _graphics(rgb, ink):
                 else:
                     yield x + left, y, part
             left = right
+
+
+def _graphics(rgb, ink, *, layered=False):
+    for x, y, mask in _components(rgb, ink, layered=layered):
+        if layered and min(mask.shape) >= 120:
+            # A thin path can exit the ring through a bridge, so examine
+            # each side of a cut in its own tight coordinate frame.
+            a, b, w, h = cv2.boundingRect(mask.view(np.uint8))
+            patch = rgb[y + b : y + b + h, x + a : x + a + w]
+            paths = list(_outlined_path(patch, mask[b : b + h, a : a + w]))
+            if paths:
+                for path in paths:
+                    yield x + a, y + b, path
+                continue
+        yield x, y, mask
+
+
+def _branches(mask):
+    """Separate a fan of narrow offshoots from its solid central body."""
+    a, b, w, h = cv2.boundingRect(mask.view(np.uint8))
+    short = min(w, h)
+    if short < 220:
+        return
+    local = mask[b : b + h, a : a + w]
+    area = int(local.sum())
+    if not 0.14 < area / (w * h) < 0.65:
+        return
+    radius = int(0.06 * short)
+    padded = cv2.copyMakeBorder(local.view(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+    depth = cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
+    if depth.max() < 2 * radius:
+        return
+    core_distance = cv2.distanceTransform((depth < radius).view(np.uint8), cv2.DIST_L2, 5)
+    arms = []
+    for x, y, arm in _islands((core_distance > radius) & local):
+        length = max(arm.shape)
+        if length > 0.2 * short and area * 0.008 < arm.sum() < radius * length:
+            arms.append((a + x, b + y, arm))
+    if len(arms) >= 3:
+        yield from arms
 
 
 def _expand(owner):
@@ -158,7 +353,7 @@ def _expand(owner):
     return lookup[labels]
 
 
-def measure(image: Image.Image, track: dict) -> Board:
+def measure(image: Image.Image, track: dict, *, layered: bool = False) -> Board:
     if image.mode != "RGB":
         image = Image.alpha_composite(
             Image.new("RGBA", image.size, "white"), image.convert("RGBA")
@@ -168,7 +363,7 @@ def measure(image: Image.Image, track: dict) -> Board:
     labels = [item for cue in track["cues"] for item in cue["labels"]]
     names = [item["text"] for item in labels]
     by_layout = uses_indic_layout(heading, names)
-    text = locate_text(rgb, heading, names)
+    text = locate_text(rgb, heading, names, True) if layered else locate_text(rgb, heading, names)
     title = bool(heading and text and text[0][0] == heading)
     shift = _move_heading(rgb, text[0][1]) if title else 0
     owner = np.zeros(rgb.shape[:2], np.int32)
@@ -198,7 +393,9 @@ def measure(image: Image.Image, track: dict) -> Board:
             parts[-1]["text_source"] = "layout" if name else "unassigned"
     # Neutral edge noise and anti-aliasing are not independent teaching objects.
     ink = (cv2.inRange(rgb, (230, 230, 230), (255, 255, 255)) == 0) & (owner == 0)
-    for j, (x, y, mask) in enumerate(_graphics(rgb, ink)):
+
+    def add_graphic(x, y, mask, parent=None):
+        j = len(parts) - len(text)
         h, w = mask.shape
         owner[y : y + h, x : x + w][mask] = len(parts) + 1
         left, top, width, height = cv2.boundingRect(mask.view(np.uint8))
@@ -214,4 +411,16 @@ def measure(image: Image.Image, track: dict) -> Board:
                 box=[x + left, y + top, x + left + width, y + top + height],
             )
         )
+        if parent is not None:
+            parts[-1]["branch_of"] = parent
+        return parts[-1]["id"]
+
+    for x, y, mask in _graphics(rgb, ink, layered=layered):
+        arms = list(_branches(mask)) if layered else []
+        for a, b, arm in arms:
+            h, w = arm.shape
+            mask[b : b + h, a : a + w][arm] = False
+        base = add_graphic(x, y, mask)
+        for a, b, arm in arms:
+            add_graphic(x + a, y + b, arm, base)
     return Board(rgb, _expand(owner), parts, shift)

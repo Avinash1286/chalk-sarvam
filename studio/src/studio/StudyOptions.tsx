@@ -1,6 +1,14 @@
+import { useRef } from "react";
 import type { VideoJob } from "./api";
 import { StudyChapters } from "./StudyChapters";
-import { inRange, modes, type Study, type StudyNotes } from "./study";
+import {
+  inRange,
+  maxConcepts,
+  modes,
+  visibleConcepts,
+  type Study,
+  type StudyNotes,
+} from "./study";
 
 export function StudyOptions({
   item,
@@ -22,6 +30,7 @@ export function StudyOptions({
   onReview: () => void;
 }) {
   const { selection, concepts, pages, status } = item;
+  const lastPage = useRef<HTMLInputElement>(null);
   if (status !== "ready" || !concepts.length) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-1 px-3 text-xs">
@@ -49,6 +58,9 @@ export function StudyOptions({
     onChange({ ...item, selection: { ...selection, ...update } });
   }
   const picked = selection.concepts;
+  const options = visibleConcepts(item);
+  const filtered =
+    selection.first !== undefined || selection.last !== undefined;
   return (
     <fieldset disabled={locked} className="min-w-0 px-1 py-1 text-xs">
       <legend className="sr-only">Lesson from notes</legend>
@@ -72,9 +84,19 @@ export function StudyOptions({
             <label key={field} className="flex items-center gap-1.5">
               {field === "last" && "to"}
               <input
+                ref={field === "last" ? lastPage : undefined}
                 type="number"
                 aria-label={field === "first" ? "First page" : "Last page"}
                 inputMode="numeric"
+                enterKeyHint={field === "first" ? "next" : "done"}
+                onKeyDown={(event) => {
+                  // Enter in a page filter must never submit a paid lesson.
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  if (event.nativeEvent.isComposing) return;
+                  if (field === "first") lastPage.current?.select();
+                  else event.currentTarget.blur();
+                }}
                 min={1}
                 max={pages}
                 placeholder={String(field === "first" ? 1 : pages)}
@@ -90,26 +112,55 @@ export function StudyOptions({
               />
             </label>
           ))}
+          {filtered && (
+            <button
+              type="button"
+              className="min-h-9 px-1 font-medium underline underline-offset-4"
+              onClick={() => change({ first: undefined, last: undefined })}
+            >
+              All pages
+            </button>
+          )}
         </div>
       </div>
-      <details className="mt-1 rounded-lg border bg-card">
+      <details
+        name="study-filters"
+        className="mt-1 scroll-my-3 rounded-lg border bg-card"
+        onToggle={(e) => {
+          if (e.currentTarget.open)
+            e.currentTarget.scrollIntoView({ block: "nearest" });
+        }}
+      >
         <summary className="cursor-pointer px-3 py-2.5 font-medium">
           Choose concepts{" "}
           <span className="ml-1 font-normal text-muted-foreground">
             {picked.length ? picked.length + " selected" : "Recommended"}
           </span>
         </summary>
-        <div className="max-h-44 overflow-auto border-t px-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-t px-3 text-muted-foreground">
+          {options.length > maxConcepts && (
+            <span className="py-1.5">
+              {picked.length === maxConcepts
+                ? "Limit reached. Uncheck one to choose another."
+                : "Choose up to " +
+                  maxConcepts +
+                  " of " +
+                  options.length +
+                  " concepts."}
+            </span>
+          )}
           {picked.length > 0 && (
             <button
               type="button"
-              className="min-h-8 px-1 underline"
+              className="min-h-8 text-foreground underline underline-offset-4"
               onClick={() => change({ concepts: [] })}
             >
               Restore recommended
             </button>
           )}
-          {concepts.map((c) => {
+        </div>
+        <div className="max-h-44 overflow-y-auto px-2">
+          {options.map((c) => {
             const checked = picked.includes(c.id);
             const matches = inRange(item, c);
             return (
@@ -122,7 +173,9 @@ export function StudyOptions({
                   aria-label={c.title}
                   className="size-4 shrink-0 accent-primary"
                   checked={checked}
-                  disabled={!checked && (!matches || picked.length >= 28)}
+                  disabled={
+                    !checked && (!matches || picked.length >= maxConcepts)
+                  }
                   onChange={() =>
                     change({
                       concepts: checked
@@ -131,15 +184,17 @@ export function StudyOptions({
                     })
                   }
                 />
-                <span dir="auto" className="flex-1 break-words">
+                <span dir="auto" className="min-w-0 flex-1 wrap-anywhere">
                   {c.title}
                 </span>
                 <span
                   className={
-                    matches ? "text-muted-foreground" : "text-destructive"
+                    "max-w-1/3 text-right wrap-anywhere " +
+                    (matches ? "text-muted-foreground" : "text-destructive")
                   }
                 >
                   p. {c.pages.join(", ")}
+                  {!matches && <span className="block">Outside range</span>}
                 </span>
               </label>
             );

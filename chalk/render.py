@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from . import speech, vision
-from .animation import ImageSceneError, ImageSceneRenderer, analysis_scope
+from .animation import ImageSceneError, ImageSceneRenderer
 from .assets import ARTIFACTS, _exclusive, bind_scene
 from .cues import frame, scene_map, schedule
 from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
@@ -116,7 +116,9 @@ def _mask_owners(board, events, members):
     fills = {}
     if delayed:
         gray = cv2.cvtColor(board.pixels, cv2.COLOR_RGB2GRAY)
-        dark = (gray < 135) & (np.ptp(board.pixels, axis=2) < 55)
+        r, g, b = cv2.split(board.pixels)
+        spread = cv2.subtract(cv2.max(cv2.max(r, g), b), cv2.min(cv2.min(r, g), b))
+        dark = (gray < 135) & (spread < 55)
         for i, p in enumerate(board.parts, 1):
             idx = delayed.get(p["id"])
             if idx is None:
@@ -149,13 +151,17 @@ def _stage(board, folder, count, events, members):
     return {"image": "board.png", "frame_count": count, "regions": regions}, fills
 
 
-def _render_scene(assets, scene, work, cache, review, key, client):
+def _render_scene(assets, scene, work, cache, review, key, client, *, reveal_version=None):
     scene_id = scene["id"]
     directory = assets / scene_id
     director, track = _scene_data(directory, scene)
+    if reveal_version is not None:
+        # For paired offline measurements. Never modify the saved director.
+        director["reveal_version"] = reveal_version
     raw = _verify_png((directory / "image" / "board.png").read_bytes())
+    layered = director.get("reveal_version", 1) >= 2
     with Image.open(BytesIO(raw)) as image:
-        board = measure(image, track)
+        board = measure(image, track, layered=layered)
     graphics = [part for part in board.parts if part["kind"] == "graphic"]
     signature = digest(_encode([scene["sha256"], board.parts, digest(board.owner.tobytes())]))
     prompt = json.loads((directory / "prompt.json").read_bytes())
@@ -179,33 +185,56 @@ def _render_scene(assets, scene, work, cache, review, key, client):
     anchors = (
         review.get("anchors", {}) if review else word_anchors(graphics, assignment, track, palette)
     )
-    count, events, members = schedule(board, track, scene["start_sample"], assignment, anchors)
+    count, events, members = schedule(
+        board,
+        track,
+        scene["start_sample"],
+        assignment,
+        anchors,
+        director=director,
+    )
     folder = work / scene_id
     staged, fills = _stage(board, folder, count, events, members)
-    with analysis_scope():
-        renderer = ImageSceneRenderer(
-            staged,
-            events,
-            WIDTH,
-            HEIGHT,
-            FPS,
-            folder,
-            cache_dir=cache / "maps",
-            trace_cache_dir=cache / "traces",
-        )
+    # Each mask is read just once. Do not retain native and resized
+    # copies of every mask while computing the drawing paths.
+    size, parts, shift = board.pixels.shape[1::-1], board.parts, board.shift
+    del board, raw
+    renderer = ImageSceneRenderer(
+        staged,
+        events,
+        WIDTH,
+        HEIGHT,
+        FPS,
+        folder,
+        cache_dir=cache / "maps",
+        trace_cache_dir=cache / "traces",
+    )
     check = renderer.manifest()
     if not check["final_frame_equals_resized_source"]:
         raise RunError("The final drawing differs from its staged board.")
     expected = Counter(label["text"] for c in track["cues"] for label in c["labels"])
-    found = Counter(p["text"] for p in board.parts if p["kind"] == "text" and not p["title"])
+    found = Counter(p["text"] for p in parts if p["kind"] == "text" and not p["title"])
     missing = list((expected - found).elements())
-    title = next((p["id"] for p in board.parts if p.get("title")), None)
+    title = next((p["id"] for p in parts if p.get("title")), None)
     if track["heading"]["text"] and not title:
         missing.insert(0, track["heading"]["text"])
     centered = None
     if title:
-        columns = np.flatnonzero(
-            (renderer.masks[title] & (renderer.source.max(axis=2) < 160)).any(axis=0)
+        mask = renderer.masks[title]
+        area = np.s_[:, :]
+        origin = 0
+        if layered:
+            # Expansion assigns paper specks to their nearest mark. Measure
+            # only the painted title, never remote specks that share its owner.
+            x, y, right, bottom = next(p["box"] for p in parts if p["id"] == title)
+            w, h = size
+            origin = max(0, x * WIDTH // w - 1)
+            area = np.s_[
+                max(0, y * HEIGHT // h - 1) : bottom * HEIGHT // h + 2,
+                origin : right * WIDTH // w + 2,
+            ]
+        columns = origin + np.flatnonzero(
+            (mask[area] & (renderer.source[area].max(axis=2) < 160)).any(axis=0)
         )
         if columns.size:
             centered = float((columns[0] + columns[-1] + 1 - WIDTH) / 2)
@@ -214,18 +243,18 @@ def _render_scene(assets, scene, work, cache, review, key, client):
         start_frame=frame(scene["start_sample"]),
         frame_count=count,
         source_sha256=scene["sha256"]["image/board.png"],
-        heading_shift_px=board.shift,
+        heading_shift_px=shift,
         heading_offset_output_px=centered,
         unlocated_words=missing,
         mode=mode,
         events=events,
         members=members,
         delayed_fills=fills,
-        parts=board.parts,
+        parts=parts,
         checks=check,
     )
     selection = dict(signature=signature, assignment=assignment, anchors=anchors)
-    return renderer, summary, selection, track, board.pixels.shape[1::-1]
+    return renderer, summary, selection, track, size
 
 
 def render(
@@ -286,7 +315,7 @@ def render(
                     assets, scene, work, cache, review.get(sid), key, client
                 )
                 summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
-                return renderer, summary, selection, track, size
+                return renderer.frames(), summary, selection, track, size
 
             def frames(ahead=None):
                 # While streaming, trace just the next board during this board's
@@ -295,7 +324,7 @@ def render(
                 pending = None
                 for i, scene in enumerate(scenes):
                     prepared = pending.result() if pending else prepare(scene)
-                    renderer, summary, selection, track, size = prepared
+                    sequence, summary, selection, track, size = prepared
                     del prepared
                     pending = None
                     if ahead and i + 1 < len(scenes):
@@ -307,8 +336,8 @@ def render(
                             summary["start_frame"],
                             scene_map(scene, track, summary, size, lesson.get("settings")),
                         )
-                    yield from renderer.frames()
-                    del renderer
+                    yield from sequence
+                    del sequence
 
             out = work / "lesson.mp4"
             audio = assets / "lesson.wav"

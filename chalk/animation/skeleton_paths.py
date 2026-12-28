@@ -12,28 +12,25 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
+# A bit for each neighbor, in the original row-major traversal order.
+# Each occupied pixel can then follow its links without scanning a 3x3
+# neighborhood in Python on every step.
+_NEIGHBOR_BITS = np.array([[1, 2, 4], [8, 0, 16], [32, 64, 128]], dtype=np.uint8)
+_NEIGHBORS = tuple(
+    tuple((y - 1, x - 1) for y in range(3) for x in range(3) if code & int(_NEIGHBOR_BITS[y, x]))
+    for code in range(256)
+)
+_DEGREES = np.array([len(links) for links in _NEIGHBORS], dtype=np.int16)
+
+
+def _neighbor_codes(skeleton: np.ndarray) -> np.ndarray:
+    return cv2.filter2D(
+        skeleton.astype(np.uint8), -1, _NEIGHBOR_BITS, borderType=cv2.BORDER_CONSTANT
+    )
+
 
 def skeleton_degree(skeleton: np.ndarray) -> np.ndarray:
-    kernel = np.ones((3, 3), dtype=np.uint8)
-    neighbors = cv2.filter2D(
-        skeleton.astype(np.uint8),
-        cv2.CV_16S,
-        kernel,
-        borderType=cv2.BORDER_CONSTANT,
-    )
-    return neighbors - skeleton.astype(np.int16)
-
-
-def iter_neighbors(mask: np.ndarray, y: int, x: int):
-    h, w = mask.shape
-    y0, y1 = max(y - 1, 0), min(y + 1, h - 1)
-    x0, x1 = max(x - 1, 0), min(x + 1, w - 1)
-    for ny in range(y0, y1 + 1):
-        for nx in range(x0, x1 + 1):
-            if ny == y and nx == x:
-                continue
-            if mask[ny, nx]:
-                yield ny, nx
+    return cv2.LUT(_neighbor_codes(skeleton), _DEGREES)
 
 
 def bfs_skeleton(skeleton, start):
@@ -48,20 +45,18 @@ def bfs_skeleton(skeleton, start):
     if sy < 0 or sy >= h or sx < 0 or sx >= w or not skeleton[sy, sx]:
         return dists
 
+    codes = _neighbor_codes(skeleton)
     dists[sy, sx] = 0.0
     q = deque([(sy, sx)])
 
     while q:
         y, x = q.popleft()
         nd = dists[y, x] + 1.0
-        # Unrolled 8-neighbor loop
-        y0, y1 = max(y - 1, 0), min(y + 1, h - 1)
-        x0, x1 = max(x - 1, 0), min(x + 1, w - 1)
-        for ny in range(y0, y1 + 1):
-            for nx in range(x0, x1 + 1):
-                if skeleton[ny, nx] and dists[ny, nx] == np.inf:
-                    dists[ny, nx] = nd
-                    q.append((ny, nx))
+        for dy, dx in _NEIGHBORS[codes[y, x]]:
+            ny, nx = y + dy, x + dx
+            if dists[ny, nx] == np.inf:
+                dists[ny, nx] = nd
+                q.append((ny, nx))
     return dists
 
 
@@ -123,18 +118,21 @@ def pair_junction_branches(paths: list) -> dict:
 
     pairings = {}
     for tokens in incident.values():
+        if len(tokens) < 2:
+            continue
+        directions = [outward_direction(paths[i], start) for i, start in tokens]
         available = set(tokens)
         candidates = []
         for left_index in range(len(tokens)):
             left = tokens[left_index]
-            left_direction = outward_direction(paths[left[0]], left[1])
+            left_direction = directions[left_index]
             if not left_direction.any():
                 continue
             for right_index in range(left_index + 1, len(tokens)):
                 right = tokens[right_index]
                 if left[0] == right[0]:
                     continue
-                right_direction = outward_direction(paths[right[0]], right[1])
+                right_direction = directions[right_index]
                 if not right_direction.any():
                     continue
                 # Opposite outward tangents form the straightest continuous
@@ -237,7 +235,8 @@ def build_line_art_strokes(paths: list, skel_crop: np.ndarray) -> list:
 
 
 def extract_skeleton_paths(skeleton: np.ndarray) -> list:
-    degree = skeleton_degree(skeleton)
+    codes = _neighbor_codes(skeleton)
+    degree = cv2.LUT(codes, _DEGREES)
     node_mask = skeleton & (degree != 2)
     labeled_nodes, n_nodes = ndimage.label(node_mask.astype(np.uint8))
 
@@ -246,6 +245,7 @@ def extract_skeleton_paths(skeleton: np.ndarray) -> list:
 
     node_pixels = {}
     node_centers = {}
+    endpoints = set()
     node_objects = ndimage.find_objects(labeled_nodes)
     for node_id, sl in enumerate(node_objects, 1):
         if sl is None:
@@ -258,22 +258,26 @@ def extract_skeleton_paths(skeleton: np.ndarray) -> list:
         pts = np.column_stack((ys, xs)).astype(np.int32)
         node_pixels[node_id] = pts
         node_centers[node_id] = (float(ys.mean()), float(xs.mean()))
+        degrees = degree[ys, xs]
+        if np.any(degrees == 1) and not np.any(degrees >= 3):
+            endpoints.add(node_id)
 
     visited = np.zeros(skeleton.shape, dtype=bool)
     paths = []
     for node_id, pts in node_pixels.items():
-        for py, px in pts:
-            for ny, nx in iter_neighbors(skeleton, int(py), int(px)):
+        for py, px in pts.tolist():
+            for dy, dx in _NEIGHBORS[codes[py, px]]:
+                ny, nx = py + dy, px + dx
                 if node_mask[ny, nx] or visited[ny, nx]:
                     continue
                 path = walk_skeleton_path(
-                    skeleton,
+                    codes,
                     node_mask,
                     labeled_nodes,
                     visited,
                     node_id,
-                    (int(py), int(px)),
-                    (int(ny), int(nx)),
+                    (py, px),
+                    (ny, nx),
                 )
                 if path:
                     append_skeleton_path(
@@ -281,7 +285,7 @@ def extract_skeleton_paths(skeleton: np.ndarray) -> list:
                         path,
                         node_pixels,
                         node_centers,
-                        degree,
+                        endpoints,
                     )
 
     if not paths:
@@ -290,7 +294,7 @@ def extract_skeleton_paths(skeleton: np.ndarray) -> list:
 
 
 def walk_skeleton_path(
-    skeleton: np.ndarray,
+    codes: np.ndarray,
     node_mask: np.ndarray,
     labeled_nodes: np.ndarray,
     visited: np.ndarray,
@@ -310,16 +314,11 @@ def walk_skeleton_path(
 
         visited[y, x] = True
         core.append((y, x))
-        neighbors = [p for p in iter_neighbors(skeleton, y, x) if p != prev]
-        node_neighbors = [p for p in neighbors if node_mask[p]]
-        if node_neighbors:
-            end_node = int(labeled_nodes[node_neighbors[0]])
-            break
-
-        next_pixels = [p for p in neighbors if not node_mask[p] and not visited[p]]
-        if not next_pixels:
-            break
-        prev, curr = curr, next_pixels[0]
+        # A non-node has exactly two links, one back to the previous
+        # pixel and one forward to a new pixel, node, or visited point.
+        (dy, dx), (dy2, dx2) = _NEIGHBORS[codes[y, x]]
+        first = (y + dy, x + dx)
+        prev, curr = curr, (y + dy2, x + dx2) if first == prev else first
 
     if len(core) < 2:
         return None
@@ -335,7 +334,7 @@ def append_skeleton_path(
     path: dict,
     node_pixels: dict,
     node_centers: dict,
-    degree: np.ndarray,
+    endpoints: set[int],
 ):
     start_node = path["start_node"]
     end_node = path["end_node"]
@@ -346,10 +345,12 @@ def append_skeleton_path(
         if end_node in node_centers
         else tuple(path["core"][-1].astype(float))
     )
-    if end_node in node_pixels:
+    # The walk visits each non-node once. Only a loop back to its
+    # starting node can repeat coordinates in these disjoint pieces.
+    if end_node in node_pixels and end_node != start_node:
         pieces.append(node_pixels[end_node])
 
-    coords = unique_coords(np.concatenate(pieces, axis=0))
+    coords = np.concatenate(pieces, axis=0)
     paths.append(
         {
             "coords": coords,
@@ -360,15 +361,8 @@ def append_skeleton_path(
             "end": end,
             "top": int(coords[:, 0].min()),
             "left": int(coords[:, 1].min()),
-            "start_is_endpoint": bool(
-                np.any(degree[tuple(node_pixels[start_node].T)] == 1)
-                and not np.any(degree[tuple(node_pixels[start_node].T)] >= 3)
-            ),
-            "end_is_endpoint": bool(
-                end_node in node_pixels
-                and np.any(degree[tuple(node_pixels[end_node].T)] == 1)
-                and not np.any(degree[tuple(node_pixels[end_node].T)] >= 3)
-            ),
+            "start_is_endpoint": start_node in endpoints,
+            "end_is_endpoint": end_node in endpoints,
         }
     )
 

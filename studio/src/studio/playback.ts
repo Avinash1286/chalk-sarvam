@@ -65,6 +65,7 @@ export interface FirstBatch {
   seconds: number;
   attempt: number;
   retained: boolean;
+  previous?: { seconds: number; time: number };
   latest?: { seconds: number; time: number };
 }
 
@@ -90,9 +91,29 @@ export function observePublication(
   // Record when Studio actually observed new segments. A later HLS playlist
   // refresh must not be mistaken for slower encoding.
   if (attempt === 1 && seconds > (first.latest?.seconds ?? first.seconds)) {
-    return { ...first, latest: { seconds, time: now } };
+    return { ...first, previous: first.latest, latest: { seconds, time: now } };
   }
   return first;
+}
+
+const segmentSeconds = 3;
+const fastLead = 2 * segmentSeconds;
+const fastSecondsPerSecond = 0.9;
+export const openingPairWaitMs = segmentSeconds * fastSecondsPerSecond * 1000;
+const tolerance = 0.05;
+
+// A one-segment EVENT manifest cannot satisfy the same six-second buffer
+// required below. A second segment often arrives before the next HLS refresh.
+export function waitForOpeningPair(job: VideoJob): boolean {
+  return Boolean(
+    job.status === "generating" &&
+    job.attempt === 1 &&
+    job.preview_url &&
+    job.assets_ready &&
+    job.published_seconds > 0 &&
+    job.published_seconds + tolerance <
+      Math.min(fastLead, job.total_seconds ?? Infinity),
+  );
 }
 
 export function openingBuffered(
@@ -114,7 +135,6 @@ export function openingBuffered(
   // A growing EVENT's video.duration is only its current prefix. Forecast
   // remaining work from measured narration and observed publication speed.
   // Retain a larger reserve for uncertain or slow generation.
-  const tolerance = 0.05;
   const gained = job.published_seconds - first.seconds;
   // Measure two distinct publication points on this worker before letting
   // a long prefix from a previous attempt qualify for autoplay.
@@ -126,21 +146,36 @@ export function openingBuffered(
     (job.total_seconds ?? 0) - job.published_seconds,
   );
   const reserve = Math.max(0, cost - 1) * remaining;
-  // Two real three-second fragments cover a playlist refresh plus one
-  // additional fragment only when all paid inputs are durable and the
-  // current encoder is measurably ahead of playback. Hold longer if stale.
-  const latest = first.latest;
-  const fast =
+  // A single fast interval can conceal a scene change. Require two
+  // measurements, and keep the larger reserve if their average is slow.
+  const { latest, previous } = first;
+  let lead = 10 + reserve;
+  if (
     !nativeHls &&
     job.assets_ready &&
     job.attempt === 1 &&
+    previous &&
     latest &&
     latest.seconds === job.published_seconds &&
-    latest.time > first.time &&
-    now - latest.time <= 3000 &&
-    gained >= 3 &&
-    (latest.time - first.time) / 1000 <= gained * 0.9;
-  const lead = Math.min(fast ? 6 : 10 + reserve, job.total_seconds ?? Infinity);
+    latest.time > previous.time &&
+    previous.time > first.time &&
+    now - latest.time <= segmentSeconds * 1000 &&
+    gained >= fastLead &&
+    (latest.time - first.time) / 1000 <= gained * fastSecondsPerSecond
+  ) {
+    const recent =
+      (latest.time - previous.time) / 1000 / (latest.seconds - previous.seconds);
+    if (recent <= fastSecondsPerSecond) {
+      lead = fastLead;
+    } else if (job.total_seconds != null) {
+      // In a short lesson one more fragment can cover a temporary dip.
+      // For a longer one, account for the full projected shortfall.
+      const elapsed = (now - latest.time) / 1000;
+      const shortfall = Math.max(0, recent - 1) * remaining;
+      lead = fastLead + Math.max(segmentSeconds, shortfall - elapsed);
+    }
+  }
+  lead = Math.min(lead, job.total_seconds ?? Infinity);
   if (job.published_seconds + tolerance < lead) return false;
   for (let i = 0; i < video.buffered.length; i++) {
     if (

@@ -34,8 +34,9 @@ If there is no teachable material, return an empty concepts array.
 
 For each concept:
 - sources lists the exact numeric excerpt IDs that directly support the summary.
-  Cite at least one. These are IDs, never page numbers. Include evidence from each
-  substantive page, even where one concept spans several pages.
+  Cite at least one. These are IDs, never page numbers. Cover each substantive
+  page, but never cite a passage just because it shares a keyword. Include the
+  condition and the result together. Keep an example specific to its stated case.
 - prerequisites lists positions of necessary earlier concepts in this answer, starting
   with 1. Use [] if none. Only use 0 when this idea directly continues the preceding
   section. previous_context is for continuity only and cannot be cited.
@@ -65,15 +66,18 @@ def _excerpts(pages):
         while start < len(text):
             end = min(len(text), start + _QUOTE)
             if end < len(text):
-                # Prefer intact sentences. Fall back to words, then unspaced text.
-                window = text[start + _QUOTE // 2 : end]
-                boundary = max(window.rfind(mark) for mark in (". ", "? ", "! ", "। ", "。"))
-                if boundary < 0:
-                    boundary = window.rfind(" ")
+                # Even a short introductory sentence can push the next result
+                # away from its conditions. Prefer the last complete sentence.
+                boundary = max(
+                    text.rfind(mark, start, end + 1) for mark in (". ", "? ", "! ", "। ")
+                )
+                boundary = max(boundary, text.rfind("。", start, end))
                 if boundary >= 0:
-                    end = start + _QUOTE // 2 + boundary + 1
-            yield {"page": page, "quote": text[start:end].strip()}
-            start = end
+                    end = boundary + 1
+                elif (space := text.rfind(" ", start + _QUOTE // 2, end + 1)) >= 0:
+                    end = space
+            yield {"page": page, "quote": text[start:end]}
+            start = end + (text[end : end + 1] == " ")
 
 
 def _sections(pages):

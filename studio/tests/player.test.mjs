@@ -4,6 +4,7 @@ import {
   applyDetail,
   nextDetailDelay,
   openingBuffered,
+  waitForOpeningPair,
   observePublication,
   startSubmittedPlayback,
   alignOpeningFrame,
@@ -61,6 +62,22 @@ const buffered = (seconds) => ({
   buffered: { ...video.buffered, end: () => seconds },
 });
 
+test("batch the first manifest only for a short, fresh, durable prefix", () => {
+  const fresh = { ...job, assets_ready: true, published_seconds: 3 };
+  assert.equal(waitForOpeningPair(fresh), true);
+  for (const patch of [
+    { attempt: 2 },
+    { status: "queued" },
+    { status: "ready" },
+    { assets_ready: false },
+    { published_seconds: 0 },
+    { published_seconds: 5.98 },
+    { total_seconds: 3 },
+    { preview_url: null },
+  ])
+    assert.equal(waitForOpeningPair({ ...fresh, ...patch }), false);
+});
+
 test("only autostart when the opening has future data and a playable job", () => {
   for (const preview_ready_to_play of [undefined, false, true])
     assert.equal(
@@ -106,19 +123,42 @@ test("measure contiguous browser data, never the published count alone", () => {
     false,
   );
 });
-test("two fragments start a fast, checkpointed first attempt only", () => {
-  const fast = { ...job, published_seconds: 6, assets_ready: true };
-  const update = observePublication(first, fast, 3000);
+test("a fast opening still needs two publication intervals and six buffered seconds", () => {
+  const pair = { ...job, published_seconds: 6, assets_ready: true };
+  const fast = { ...pair, published_seconds: 9 };
+  const second = observePublication(first, pair, 2100);
+  assert.equal(openingBuffered(buffered(6), pair, false, second, 2200), false);
+  const update = observePublication(second, fast, 3000);
   assert.equal(openingBuffered(buffered(6), fast, false, update, 4120), true);
-  assert.equal(openingBuffered(buffered(5.8), fast, false, update, 4120), false);
+  assert.equal(
+    openingBuffered(buffered(5.8), fast, false, update, 4120),
+    false,
+  );
   assert.equal(openingBuffered(buffered(6), fast, true, update, 4120), false);
   assert.equal(openingBuffered(buffered(6), fast, false, update, 6500), false);
   assert.equal(openingBuffered(buffered(6), fast, false, first, 3000), false);
-  const slow = observePublication(first, fast, 4400);
-  assert.equal(openingBuffered(buffered(6), fast, false, slow, 4500), false);
   const partial = { ...fast, assets_ready: false };
-  assert.equal(openingBuffered(buffered(6), partial, false, update, 4120), false);
+  assert.equal(
+    openingBuffered(buffered(6), partial, false, update, 4120),
+    false,
+  );
   assert.equal(applyDetail([partial], fast)[0], fast);
+});
+
+test("one quick pair cannot hide a slowdown or an unobserved burst", () => {
+  const pair = { ...job, published_seconds: 6, assets_ready: true };
+  const third = { ...pair, published_seconds: 9 };
+  const second = observePublication(first, pair, 2140);
+  const slow = observePublication(second, third, 5430);
+  // 1.14 s then 3.29 s. The average looks healthy while the last interval
+  // falls behind playback. A poll that skipped the pair is no stronger.
+  assert.equal(openingBuffered(buffered(9), third, false, slow, 5500), false);
+  const short = { ...third, total_seconds: 27 };
+  assert.equal(openingBuffered(buffered(6), short, false, slow, 5500), false);
+  assert.equal(openingBuffered(buffered(9), short, false, slow, 5500), true);
+  const jump = observePublication(first, third, 3000);
+  assert.equal(openingBuffered(buffered(9), third, false, jump, 3100), false);
+  assert.equal(observePublication(second, pair, 2600), second);
 });
 
 test("slow publication reserves more media until encoding catches up", () => {

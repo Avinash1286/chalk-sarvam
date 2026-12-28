@@ -14,6 +14,7 @@ export type StudyNotes = Notes & {
   selection: Study;
 };
 export const defaultQuestion = "Explain the key ideas in my notes";
+export const maxConcepts = 28;
 export const modes: Record<Study["mode"], string> = {
   overview: "Quick overview",
   teach: "Teach me",
@@ -60,6 +61,13 @@ export function inRange(item: StudyNotes, concept: Concept) {
   return concept.pages.some((p) => p >= first && p <= last);
 }
 
+// Keep a checked concept reachable when a narrower range excludes it.
+// The learner decides whether to clear it or change the page range.
+export function visibleConcepts(item: StudyNotes) {
+  const picked = new Set(item.selection.concepts);
+  return item.concepts.filter((c) => picked.has(c.id) || inRange(item, c));
+}
+
 export function prepareStudy(item: StudyNotes): {
   study?: Study;
   issue?: string;
@@ -83,8 +91,10 @@ export function prepareStudy(item: StudyNotes): {
     return {
       issue: "Uncheck concepts outside the page range or expand the range.",
     };
-  if (ids.length > 28)
-    return { issue: "Choose up to 28 concepts for one lesson." };
+  if (ids.length > maxConcepts)
+    return {
+      issue: "Choose up to " + maxConcepts + " concepts for one lesson.",
+    };
   const study: Study = {
     document: item.id,
     mode: item.selection.mode,

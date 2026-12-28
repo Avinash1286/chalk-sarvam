@@ -36,6 +36,28 @@ def test_delayed_interior_keeps_outline_and_never_shows_future_ink(monkeypatch):
     assert board.owner[28, 45] == 2
 
 
+def test_repeated_fills_keep_their_outlines_and_do_not_steal_the_trunk():
+    image = Image.new("RGB", (240, 260), "white")
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((95, 36, 147, 255), fill=(155, 88, 30), outline="black", width=3)
+    for x, y in [(46, 36), (144, 98)]:
+        pen.ellipse((x, y, x + 52, y + 51), fill=(56, 181, 75), outline="black", width=4)
+    rgb = np.asarray(image)
+    painted = rgb.min(axis=2) < 250
+    trunk, leaves = regions._painted_bodies(rgb, painted)
+    assert np.array_equal(trunk.astype(int) + leaves, painted)
+    assert trunk[62, 100] and trunk[122, 142]
+    assert leaves[62, 68] and leaves[124, 170]
+    assert leaves[62, 47] and leaves[124, 195]
+
+
+def test_one_inset_or_tiny_highlights_do_not_make_a_repeated_group():
+    hsv = np.zeros((128, 128, 3), dtype=np.uint8)
+    hsv[32:80, 32:80, 0] = 65
+    hsv[5:15, 5:15, 0] = 65
+    assert regions._repeated_fill(hsv, np.ones((128, 128), bool)) is None
+
+
 def test_connected_fiber_has_two_cuts_but_single_rectangle_has_none():
     mask = np.zeros((100, 400), bool)
     mask[:, :115] = True
@@ -178,3 +200,174 @@ def test_centered_mechanism_reveals_hand_arrow_and_labeled_load_separately():
     ]
     result = local_assignment(parts, {"beats": beats}, {}, (1536, 864), labels)
     assert result == {"wheel": "a", "hand": "b", "pull": "c", "lift": "d", "load": "d"}
+
+
+def _layer_masks(rgb):
+    ink = (rgb < 230).any(axis=2)
+    counts = np.zeros_like(ink, np.int32)
+    masks = []
+    for x, y, mask in regions._graphics(rgb, ink.copy(), layered=True):
+        h, w = mask.shape
+        plane = np.zeros_like(ink)
+        plane[y : y + h, x : x + w] = mask
+        counts += plane
+        masks.append(plane)
+    np.testing.assert_array_equal(counts, ink)
+    return masks
+
+
+def test_shared_beam_only_splits_across_clear_space():
+    rgb = np.full((340, 480, 3), 255, np.uint8)
+    rgb[12:19, 32:440] = 0
+    rgb[15:195, 98:104] = rgb[15:285, 367:373] = 0
+    rgb[195:235, 81:121] = rgb[285:325, 350:390] = [25, 140, 192]
+    left, right = _layer_masks(rgb)
+    assert left[200, 100] and left[50, 100] and right[310, 370] and right[50, 370]
+    rgb[55:320, 90:380] = [25, 140, 192]
+    assert regions._shared_support((rgb < 230).any(axis=2)) == []
+
+
+def test_touching_silhouette_and_shadow_are_taught_after_the_arrow():
+    rgb = np.full((600, 1000, 3), 255, np.uint8)
+    rgb[260:270, 110:460] = [5, 5, 5]
+    rgb[140:535, 475:557] = [5, 5, 5]
+    rgb[210:410, 557:891] = [132, 132, 132]
+    masks = _layer_masks(rgb)
+    parts = []
+    for i, mask in enumerate(masks):
+        y, x = np.nonzero(mask)
+        parts.append(
+            _part(
+                str(i),
+                [min(x), min(y), max(x) + 1, max(y) + 1],
+                int(mask.sum()),
+                np.median(rgb[mask], axis=0),
+            )
+        )
+    assert len(parts) == 3
+    beats = [
+        dict(
+            id="incoming",
+            drawing="A black arrow pointing to the right",
+            position="left",
+            phrase="Light travels.",
+        ),
+        dict(
+            id="blocked",
+            drawing="A dark, solid student silhouette",
+            position="center",
+            phrase="A student blocks it.",
+        ),
+        dict(
+            id="behind",
+            drawing="A gray shadow on the wall",
+            position="right",
+            phrase="A shadow forms.",
+        ),
+    ]
+    matched = local_assignment(parts, dict(beats=beats, reveal_version=2), {}, (1000, 600))
+    for name, x in (("incoming", 180), ("blocked", 515), ("behind", 695)):
+        assert [matched[str(i)] for i, m in enumerate(masks) if m[264, x]] == [name]
+
+
+def test_dark_path_crossing_colored_outline_keeps_source_pixels():
+    image = Image.new("RGB", (380, 380), "white")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((44, 44, 336, 336), outline=(242, 57, 67), width=5)
+    draw.line([(30, 115), (288, 201), (73, 345)], fill=(10, 10, 10), width=7)
+    rgb = np.asarray(image)
+    masks = _layer_masks(rgb)
+    assert len(masks) >= 2
+    ring = next(m for m in masks if m[46, 190])
+    assert ring[190, 46] and not ring[201, 288]
+    assert np.asarray(image)[201, 288].tolist() == [10] * 3
+
+
+def test_branches_wait_for_a_distinct_teaching_cue_and_never_float(monkeypatch):
+    monkeypatch.setattr(regions, "locate_text", lambda *args: [])
+    image = Image.new("RGB", (620, 490), "white")
+    pen = ImageDraw.Draw(image)
+    color = (247, 187, 139)
+    pen.ellipse((235, 115, 520, 377), fill=color)
+    for y in (36, 157, 315, 453):
+        pen.line([(43, y), (340, int(y * 0.49 + 120))], fill=color, width=14)
+    board = regions.measure(image, dict(heading={"text": ""}, cues=[]), layered=True)
+    assert len(board.parts) >= 4
+    assert np.array_equal(board.pixels, np.asarray(image))
+    assert sum(p["pixels"] for p in board.parts) == int(((board.pixels < 230).any(axis=2)).sum())
+    body, *branches = board.parts
+    assert all(p["branch_of"] == body["id"] for p in branches)
+    beats = [
+        dict(
+            id="a", drawing="A broad peach body", position="center", phrase="Look at the cell body."
+        ),
+        dict(
+            id="b",
+            drawing="Several slender peach branches",
+            position="left",
+            phrase="It receives many inputs.",
+        ),
+    ]
+    result = local_assignment(board.parts, dict(beats=beats, reveal_version=2), {}, image.size)
+    assert result[body["id"]] == "a" and all(result[b["id"]] == "b" for b in branches)
+    beats[1]["drawing"] = "The same body in view"
+    assert set(
+        local_assignment(board.parts, dict(beats=beats, reveal_version=2), {}, image.size).values()
+    ) == {"a"}
+
+
+def test_large_structure_can_finish_during_explanation_but_never_past_next_onset():
+    second = 24000
+    parts = [
+        _part("body", [0, 60, 735, 565], 215000, [178, 224, 255]),
+        _part("dot", [820, 430, 833, 442], 120, [0, 155, 158]),
+        dict(id="title", kind="text", box=[410, 5, 512, 30], start_sample=second * 3),
+    ]
+    board = regions.Board(np.zeros((600, 1000, 3), np.uint8), None, parts, 0)
+    track = dict(
+        duration_samples=second * 15,
+        words=[],
+        cues=[
+            dict(beat_id="a", start_sample=0, end_sample=2 * second),
+            dict(beat_id="b", start_sample=2 * second, end_sample=7 * second),
+            dict(beat_id="c", start_sample=7 * second, end_sample=9 * second),
+            dict(beat_id="d", start_sample=9 * second, end_sample=15 * second),
+        ],
+    )
+    options = (board, track, 0, {"body": "a", "dot": "c"}, {})
+    _, classic, _ = schedule(*options)
+    count, updated, _ = schedule(*options, director={"reveal_version": 2})
+    label, body, dot = updated
+    assert label["start_frame"] == label["end_frame"] == frame(second * 3)
+    assert body["start_frame"] == classic[1]["start_frame"] == 0
+    assert classic[1]["end_frame"] <= frame(2 * second) < body["end_frame"] < dot["start_frame"]
+    assert dot == classic[2] and dot["start_frame"] == frame(second * 7)
+    assert dot["end_frame"] < count
+
+
+def test_cluster_gets_time_for_each_object_without_advancing_spoken_release():
+    second = 24_000
+    parts = [
+        _part(str(i), [400 + i * 50, 250, 447 + i * 50, 297], 1900, [130, 190, 240])
+        for i in range(5)
+    ]
+    parts.append(_part("dot", [750, 200, 758, 208], 50, [50, 200, 180]))
+    board = regions.Board(np.zeros((600, 1000, 3), np.uint8), None, parts, 0)
+    track = dict(
+        duration_samples=second * 10,
+        words=[dict(text="released", start_sample=second * 8)],
+        cues=[
+            dict(beat_id="objects", start_sample=0, end_sample=2 * second),
+            dict(beat_id="release", start_sample=2 * second, end_sample=10 * second),
+        ],
+    )
+    assignment = {str(i): "objects" for i in range(5)} | {"dot": "release"}
+    args = (board, track, 0, assignment, {"dot": "released"})
+    _, prior, _ = schedule(*args)
+    _, now, _ = schedule(*args, director={"reveal_version": 2})
+    assert prior[0]["end_frame"] <= frame(2 * second)
+    assert frame(4 * second) <= now[0]["end_frame"] < frame(5 * second)
+    assert now[1] == prior[1] and now[1]["start_frame"] == frame(8 * second)
+    for p in parts[:-1]:
+        p["pixels"] = 40
+    assert schedule(*args, director={"reveal_version": 2})[1] == prior

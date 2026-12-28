@@ -17,7 +17,7 @@ from chalk.run import RunError, _encode
 
 @pytest.fixture
 def lesson(tmp_path, monkeypatch):
-    def lettering(rgb, heading, labels):
+    def lettering(rgb, heading, labels, guided=False):
         # The fixture has known glyph rows. Measure and center the pixels normally.
         ink = rgb.min(axis=2) < 255
         row = np.arange(rgb.shape[0])[:, None]
@@ -71,6 +71,22 @@ def lesson(tmp_path, monkeypatch):
         assets._commit_scene(base, track)
     assets._assemble(folder, jobs, {})
     return run
+
+
+def test_offline_paired_comparison_keeps_source_immutable_and_counts_each_board_once(lesson):
+    from scripts.benchmark_reveals import compare
+
+    def files():
+        return {p: digest(p.read_bytes()) for p in lesson.rglob("*") if p.is_file()}
+
+    before = files()
+    result = compare([lesson, lesson])
+    assert result["distinctBoards"] == 2
+    for variant in ("classic", "layered"):
+        assert result[variant]["frames"] == 25
+        assert result[variant]["missingPlannedLabels"] == 0
+        assert result[variant]["activeFramePercent"] > 0
+    assert files() == before
 
 
 def test_render_across_fractional_cuts_and_replay_review(lesson):
@@ -173,3 +189,35 @@ def test_reject_damaged_lesson_before_publishing(lesson, error):
         render(root=lesson.parent, run_id=lesson.name)
     assert not (lesson / "lesson.mp4").exists()
     assert not (lesson / "render.json").exists()
+
+
+def test_reviewed_v2_assignment_keeps_the_saved_reveal_timing(lesson, monkeypatch, tmp_path):
+    from chalk import render as engine
+
+    folder = lesson / "assets"
+    scene = engine._inputs(folder)["scenes"][0]
+    load = engine._scene_data
+
+    def early_phrase(directory, item):
+        director, track = load(directory, item)
+        director["reveal_version"] = 2
+        track["cues"][0]["end_sample"] = 6000
+        return director, track
+
+    monkeypatch.setattr(engine, "_scene_data", early_phrase)
+
+    def prepare(name, review):
+        work = tmp_path / name
+        work.mkdir()
+        _, summary, selection, *_ = engine._render_scene(
+            folder, scene, work, work / "cache", review, "", None
+        )
+        return summary, selection
+
+    original, selection = prepare("first", None)
+    replay, _ = prepare("review", selection)
+    # The drawing continues through silence after the sixth frame.
+    reveal = next(e for e in original["events"] if e["action"] == "reveal")
+    assert reveal["end_frame"] > 7
+    assert original["events"] == replay["events"]
+    assert original["checks"]["pixel_timing_sha256"] == replay["checks"]["pixel_timing_sha256"]

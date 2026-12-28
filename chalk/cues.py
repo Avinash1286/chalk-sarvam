@@ -28,7 +28,15 @@ def _at_word(track, cue, word):
     raise RunError("A reviewed word must belong to its spoken phrase.")
 
 
-def schedule(board: Board, track: dict, start: int, assignment: dict, anchors: dict):
+def schedule(
+    board: Board,
+    track: dict,
+    start: int,
+    assignment: dict,
+    anchors: dict,
+    *,
+    director: dict | None = None,
+):
     """Quantize absolute boundaries once. The final frame persists through the cut."""
     origin = frame(start)
     count = frame(start + track["duration_samples"]) - origin
@@ -57,6 +65,8 @@ def schedule(board: Board, track: dict, start: int, assignment: dict, anchors: d
             begin = local(when)
             events.append(dict(region_id=rid, action="show", start_frame=begin, end_frame=begin))
             members[rid] = [rid]
+    continuous = director is not None and director.get("reveal_version", 1) >= 2
+    area = board.pixels.shape[0] * board.pixels.shape[1]
     ordered = sorted(groups)
     for i, (onset, beat) in enumerate(ordered):
         begin = min(local(onset), count - 2)
@@ -74,6 +84,25 @@ def schedule(board: Board, track: dict, start: int, assignment: dict, anchors: d
         )
         if len(parts) > 1:
             active = max(active, min(round(0.78 * window), round(1.9 * FPS * len(parts))))
+        if continuous and next_start > phrase_end:
+            # Several phrases can explain the same connected diagram. Give
+            # its strokes room to finish, keeping the next actual onset fixed.
+            # Bound the extra time by painted area so one tiny dot never
+            # crawls across an otherwise empty interval.
+            fraction = sum(p["pixels"] for p in parts) / area
+            if fraction >= 0.009:
+                room = min(next_start - 2, count - 1) - begin
+                left = min(p["box"][0] for p in parts)
+                right = max(p["box"][2] for p in parts)
+                span = max(extent, right - left) / board.pixels.shape[1]
+                bodies = sum(p["pixels"] >= area * 0.015 for p in parts)
+                # A compact group of distinct objects (cells, lenses, weights)
+                # takes several strokes even when its bounding box is small.
+                # Ignore specks and keep the exact onset of the next drawing.
+                objects = sum(p["pixels"] >= area * 0.0025 for p in parts)
+                work = 1.25 + 4 * span + 18 * fraction + 1.7 * (bodies > 1)
+                budget = round(FPS * min(8, max(work, 0.9 * objects)))
+                active = max(active, min(round(0.86 * room), budget))
         rid = f"draw{i + 1:03}"
         events.append(
             dict(

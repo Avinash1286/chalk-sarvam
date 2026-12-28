@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Play, Square } from "lucide-react";
 import { ApiError, request, type VideoJob } from "./api";
 import {
@@ -58,7 +64,7 @@ export function Practice(props: Props) {
     <section
       hidden={!visible}
       aria-label="Lesson practice"
-      className="rounded-2xl border bg-card p-3 text-sm sm:p-4"
+      className="rounded-2xl border bg-card p-3 text-sm wrap-anywhere sm:p-4"
     >
       {error ? (
         <p role="alert">
@@ -97,9 +103,14 @@ function Quiz({
   const [playError, setPlayError] = useState("");
   const session = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
   const { index, picked, revealed, missed } = round;
   const item = round.items[index];
   const total = round.items.length;
+  useLayoutEffect(() => {
+    if (visible)
+      heading.current?.parentElement?.scrollIntoView({ block: "nearest" });
+  }, [visible, index, round.items]);
 
   function stop() {
     session.current?.abort();
@@ -161,16 +172,28 @@ function Quiz({
         setPlayError("Use the video controls to play this scene.");
       });
   }
+  function answer(pick?: number | boolean) {
+    setRound((r) =>
+      pick === undefined ? { ...r, revealed: true } : answerQuestion(r, pick),
+    );
+    // The action that triggered this is now disabled or has left the DOM.
+    requestAnimationFrame(() => {
+      feedback.current?.focus({ preventScroll: true });
+      feedback.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
   function move(next: typeof round) {
     stop();
     setPlayError("");
     setRound(next);
-    requestAnimationFrame(() => heading.current?.focus());
+    requestAnimationFrame(() =>
+      heading.current?.focus({ preventScroll: true }),
+    );
   }
 
   if (!item)
     return (
-      <div className="space-y-3">
+      <div className="scroll-my-5 space-y-3">
         <h3 ref={heading} tabIndex={-1} className="font-semibold">
           Practice complete
         </h3>
@@ -183,7 +206,7 @@ function Quiz({
             <h4 className="font-medium">Missed concepts</h4>
             <ul className="max-h-44 list-inside list-disc space-y-2 overflow-auto py-2 text-muted-foreground">
               {missed.map((q) => (
-                <li key={q.id} className="break-words">
+                <li key={q.id}>
                   Page {q.page} · <bdi>{q.question}</bdi>
                 </li>
               ))}
@@ -215,35 +238,35 @@ function Quiz({
   const answered = picked !== undefined;
   const correct = flash ? picked === true : picked === item.answer;
   return (
-    <div className="space-y-3">
+    <div className="scroll-my-5 space-y-3">
       <p className="text-xs text-muted-foreground">
         Question {index + 1} of {total} · Page {item.page}
       </p>
-      <h3 ref={heading} tabIndex={-1} className="font-semibold break-words">
+      <h3 ref={heading} tabIndex={-1} className="font-semibold">
         {flash && "Explain this idea in your own words. "}
         <bdi>{item.question}</bdi>
       </h3>
       {flash ? (
         !revealed && (
-          <button
-            type="button"
-            className={secondary}
-            onClick={() => setRound({ ...round, revealed: true })}
-          >
+          <button type="button" className={secondary} onClick={() => answer()}>
             Show answer
           </button>
         )
       ) : (
-        <div role="group" aria-label="Answer choices" className="grid gap-2">
+        <div
+          role="group"
+          aria-label="Answer choices"
+          className="grid grid-cols-1 gap-2"
+        >
           {item.choices.map((choice, i) => (
             <button
               key={i}
               type="button"
               aria-pressed={picked === i}
               disabled={answered}
-              onClick={() => setRound((r) => answerQuestion(r, i))}
+              onClick={() => answer(i)}
               className={
-                "flex min-h-11 items-baseline gap-2 rounded-xl border p-2.5 text-left break-words " +
+                "flex min-h-11 items-baseline gap-2 rounded-xl border p-2.5 text-left " +
                 (!answered
                   ? "hover:bg-accent"
                   : i === item.answer
@@ -260,10 +283,14 @@ function Quiz({
         </div>
       )}
       {revealed && (
-        <>
+        <div
+          ref={feedback}
+          tabIndex={-1}
+          className="scroll-my-5 space-y-3 rounded-xl"
+        >
           <div
             role="status"
-            className="space-y-1 rounded-xl bg-muted p-3 leading-relaxed break-words"
+            className="space-y-1 rounded-xl bg-muted p-3 leading-relaxed"
           >
             <strong>
               {flash
@@ -277,6 +304,11 @@ function Quiz({
                   : "Not quite. Correct answer · " +
                     String.fromCharCode(65 + item.answer!)}
             </strong>
+            {!flash && !correct && (
+              <p dir="auto" className="font-medium">
+                {item.choices[item.answer!]}
+              </p>
+            )}
             <p dir="auto">{item.explanation}</p>
           </div>
           {playError && <p role="alert">{playError}</p>}
@@ -313,14 +345,14 @@ function Quiz({
                   key={String(result)}
                   type="button"
                   className={secondary}
-                  onClick={() => setRound((r) => answerQuestion(r, result))}
+                  onClick={() => answer(result)}
                 >
                   {result ? "I knew it" : "Review again"}
                 </button>
               ))
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

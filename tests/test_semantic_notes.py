@@ -65,6 +65,48 @@ def test_lists_out_of_scope_blank_and_current():
     assert _run(pages, "  ", [7]) == []
 
 
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        ("Page 3, 6–7 and 9", [3, 6, 7, 9]),
+        ("Pages 11, 2, and 5", [2, 5, 11]),
+        ("Explain pages ६–७ और ९–१०", [6, 7, 9, 10]),
+        ("পৃষ্ঠার ৫ নম্বর পাতা এবং পৃষ্ঠা ৮–৯", [5, 8, 9]),
+        ("Page no. 8 and page number: 4", [4, 8]),
+        ("On page 7, 9.5 is circled", [7]),
+        ("On page 7, 9% is highlighted", [7]),
+    ],
+)
+def test_page_selectors_do_not_add_search_terms(question, expected):
+    search = prepare_search(_pages(12), question, [1, 4])
+    assert sorted(c["page"] for c in search["candidates"]) == expected
+    assert not any(search["lexical"])
+
+
+def test_long_range_prioritizes_relevant_page_before_restoring_pdf_order():
+    pages = _pages(12)
+    pages[8]["text"] = "A prism separates colours."
+    pages[10]["text"] = "A second prism recombines the rays."
+    pages[11]["text"] = "Another prism separates colours outside the range."
+    hits = _run(pages, "Explain prism colours on pages 2–11", [7, 12])
+    assert [hit["page"] for hit in hits] == [2, 3, 9, 11]
+    assert [hit["page"] for hit in _run(pages, "Explain pages 2–11", [10])] == [2, 3, 4, 5]
+
+
+def test_semantic_match_at_the_end_of_a_page_range_is_retained():
+    pages = _pages(101)
+    pages[99]["text"] = "Heat transfer through a wire."
+
+    def reply(request):
+        terms = json.loads(request.content)["input"]
+        assert len(terms) == 25
+        assert all("Paragraph 101" not in text for text in terms)
+        return httpx.Response(200, json=_vectors(terms))
+
+    hits = _run(pages, "How does warmth spread on pages 8-100?", [4], reply)
+    assert [item["page"] for item in hits] == [8, 9, 10, 100]
+
+
 @pytest.mark.parametrize("term", ["Erosion", "ऊर्जा", "প্রতিফলন", "गुरुत्वाकर्षण", "மின்னல்", "విద్యుత్"])
 def test_lexical_match_finds_late_section(term):
     pages = _pages(3)
@@ -127,7 +169,18 @@ def test_long_pdf_sends_only_requested_pages_and_preserves_references():
 
 @pytest.mark.parametrize(
     "error",
-    ["wrong_model", "invalid_vector", "duplicate", "timeout", "oversize", "redirect", "limit"],
+    [
+        "wrong_model",
+        "invalid_vector",
+        "duplicate",
+        "boolean_index",
+        "boolean_vector",
+        "repeated_field",
+        "timeout",
+        "oversize",
+        "redirect",
+        "limit",
+    ],
 )
 def test_outage_signal_carries_local_matches_and_never_reposts(error):
     calls = []
@@ -151,6 +204,12 @@ def test_outage_signal_carries_local_matches_and_never_reposts(error):
             result["data"][0]["embedding"] = []
         if error == "duplicate":
             result["data"][0]["index"] = 0
+        if error == "boolean_index":
+            result["data"][-1]["index"] = False
+        if error == "boolean_vector":
+            result["data"][-1]["embedding"][0] = True
+        if error == "repeated_field":
+            return httpx.Response(200, text='{"data": [], ' + json.dumps(result)[1:])
         return httpx.Response(200, json=result)
 
     with pytest.raises(SemanticUnavailable) as caught:

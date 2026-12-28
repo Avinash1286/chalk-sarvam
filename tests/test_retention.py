@@ -16,6 +16,7 @@ from chalk.control import ControlError
 from chalk.lesson import LessonRequest
 from chalk.paid import digest
 from chalk.run import RunError, submit
+from tests.plan_stream import plan_response
 
 JOB = "j" * 32
 RUN = "generated-" + JOB
@@ -27,10 +28,7 @@ TICK = int((NOW - 9 * 86400) * 1000)
 def lesson(tmp_path, monkeypatch, orbit):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(retention, "time", SimpleNamespace(time=lambda: NOW))
-    reply = {"choices": [{"message": {"content": json.dumps(orbit)}, "finish_reason": "stop"}]}
-    with httpx.Client(
-        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=reply))
-    ) as client:
+    with httpx.Client(transport=httpx.MockTransport(lambda req: plan_response(orbit))) as client:
         submit(
             LessonRequest(topic="Why do satellites orbit?", seconds=60),
             key="fixture-key",

@@ -9,27 +9,25 @@ from .study_practice import recall_practice
 
 
 def locate(page, evidence):
+    # Check uniqueness across the entire OCR page. A second occurrence can
+    # straddle two blocks even when just one block contains the whole quote.
+    blocks = page.get("blocks", [])
+    strings = [" ".join(block["text"].split()) for block in blocks]
+    text = " ".join(strings)
     quote = evidence["quote"]
-    # Give a precise box only for an unambiguous source block. PDF.js also
-    # handles native text locally for digital pages.
-    hits = [
-        block["box"] for block in page.get("blocks", []) if quote in " ".join(block["text"].split())
-    ]
-    if not hits and page.get("blocks"):
-        blocks = page["blocks"]
-        strings = [" ".join(block["text"].split()) for block in blocks]
-        text = " ".join(strings)
-        if text.count(quote) == 1:
-            start = text.index(quote)
-            at = 0
-            for content, block in zip(strings, blocks, strict=True):
-                if at < start + len(quote) and start < at + len(content):
-                    hits.append(block["box"])
-                at += len(content) + 1
-            if hits:
-                left, top, right, bottom = zip(*hits, strict=True)
-                hits = [[min(left), min(top), max(right), max(bottom)]]
-    return {**evidence, **({"box": hits[0]} if len(hits) == 1 else {})}
+    start = text.find(quote)
+    if start < 0 or start != text.rfind(quote):
+        return evidence
+    hits = []
+    at = 0
+    for content, block in zip(strings, blocks, strict=True):
+        if at < start + len(quote) and start < at + len(content):
+            hits.append(block["box"])
+        at += len(content) + 1
+    if not hits:
+        return evidence
+    left, top, right, bottom = zip(*hits, strict=True)
+    return {**evidence, "box": [min(left), min(top), max(right), max(bottom)]}
 
 
 def _linked(service, owner, job):

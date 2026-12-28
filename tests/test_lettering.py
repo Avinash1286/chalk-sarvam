@@ -322,3 +322,30 @@ def test_repeated_heading_words_resolve_reversed_labels_only_when_unambiguous():
     assert lettering._layout_names(rows, names, "बूंद में किरण", heading) == names[::-1]
     rows[1] = (66, ray)
     assert lettering._layout_names(rows, names, "बूंद में किरण", heading) == names
+
+
+def test_wrapped_label_near_dashed_rule_excludes_only_the_rule():
+    text = np.minimum(_letters("more", (120, 210), 1.2, 3), _letters("time", (120, 244), 1.2, 3))
+    board = text.copy()
+    for y in range(60, 410, 22):
+        cv2.line(board, (110, y), (110, y + 12), (0, 0, 0), 2)
+    labels = dict(lettering.locate_text(board, None, ["more time"], guided=True))
+    assert list(labels) == ["more time"]
+    np.testing.assert_array_equal(labels["more time"], source_content(text))
+
+
+def test_label_row_discards_tall_leader_but_keeps_ordinary_numeral():
+    stats = np.asarray(
+        [
+            [0, 0, 840, 480, 0],
+            [100, 200, 13, 30, 224],
+            [117, 200, 15, 30, 222],
+            [134, 200, 5, 30, 147],
+            [147, 200, 20, 30, 211],
+            [120, 60, 26, 138, 543],
+            [92, 202, 4, 27, 88],
+        ],
+        dtype=np.int32,
+    )
+    assert lettering._label_row([1, 2, 3, 4, 5, 6], stats) == [1, 2, 3, 4, 6]
+    assert lettering._label_row([1, 2, 3], stats) == [1, 2, 3]

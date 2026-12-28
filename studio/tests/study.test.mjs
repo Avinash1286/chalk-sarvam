@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   attachNotes,
+  maxConcepts,
   prepareStudy,
   restoreNotes,
+  visibleConcepts,
 } from "../src/studio/study.ts";
 
 const pdf = { id: "notes", title: "Study notes.pdf", pages: 4, createdAt: 400 };
@@ -80,4 +82,28 @@ test("pending selection survives refresh and cannot contaminate a different docu
     ).study,
     { document: "other", mode: "overview", concepts: [] },
   );
+});
+test("a narrow page filter only hides unchecked concepts outside the range", () => {
+  const notes = attachNotes(data, pdf, null);
+  notes.selection.first = 3;
+  assert.deepEqual(visibleConcepts(notes), [data.concepts[1]]);
+  notes.selection.concepts = ["c1"];
+  assert.deepEqual(visibleConcepts(notes), data.concepts);
+  assert.match(prepareStudy(notes).issue, /outside the page range/);
+  delete notes.selection.first;
+  assert.deepEqual(prepareStudy(notes).study.concepts, ["c1"]);
+});
+test("recommended coverage stays available when more than 28 concepts match", () => {
+  const concepts = Array.from({ length: 29 }, (_, i) => ({
+    id: "topic-" + i,
+    pages: [1],
+  }));
+  const notes = attachNotes({ ...data, concepts }, pdf, null);
+  assert.equal(maxConcepts, 28);
+  assert.equal(visibleConcepts(notes).length, 29);
+  assert.deepEqual(prepareStudy(notes).study.concepts, []);
+  notes.selection.concepts = concepts.map((c) => c.id);
+  assert.match(prepareStudy(notes).issue, /up to 28/);
+  notes.selection.concepts.pop();
+  assert.equal(prepareStudy(notes).study.concepts.length, 28);
 });

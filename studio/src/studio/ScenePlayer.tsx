@@ -19,7 +19,9 @@ import {
   alignOpeningFrame,
   observePublication,
   openingBuffered,
+  openingPairWaitMs,
   startSubmittedPlayback,
+  waitForOpeningPair,
 } from "./playback";
 import type { FirstBatch, SubmittedPlayback } from "./playback";
 
@@ -37,6 +39,7 @@ export function ScenePlayer({
   const nativeHls = useRef(false);
   const positioned = useRef(false);
   const firstBatch = useRef<FirstBatch | null>(null);
+  const pendingManifest = useRef<(() => void) | null>(null);
   const connection = useRef<AbortSignal | null>(null);
   const bookmark = useRef({ time: 0, playing: false });
   const [session] = useState(newSession);
@@ -45,6 +48,7 @@ export function ScenePlayer({
   const [review, setReview] = useState<Pause | null>(null);
   function pauseHere() {
     const video = videoRef.current!;
+    if (playback && video.readyState < video.HAVE_CURRENT_DATA) return;
     playback?.claim();
     held.current = hold(video, job.published_seconds);
     setOpening(false);
@@ -65,6 +69,7 @@ export function ScenePlayer({
   );
   const [issue, setIssue] = useState<Issue | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
   const [opening, setOpening] = useState(Boolean(playback));
   const [attempt, setAttempt] = useState(0);
   const [startControl, setStartControl] = useState<"muted" | "manual" | null>(
@@ -153,6 +158,7 @@ export function ScenePlayer({
     if (live && isActive(job)) setWaiting(true);
   });
   const onLoaded = useEffectEvent(() => {
+    setFrameReady(true);
     if (!live) setPreferFile(true);
     setIssue(null);
     setWaiting(false);
@@ -196,6 +202,19 @@ export function ScenePlayer({
     setAttempt((n) => n + 1);
   };
 
+  const batching = useEffectEvent(
+    () => Boolean(playback) && attempt === 0 && waitForOpeningPair(job),
+  );
+  useEffect(() => {
+    if (!batching()) pendingManifest.current?.();
+  }, [
+    job.published_seconds,
+    job.status,
+    job.attempt,
+    job.assets_ready,
+    playback,
+  ]);
+
   const onPublication = useEffectEvent(() => {
     if (live && issue === "playback") retry();
   });
@@ -207,9 +226,11 @@ export function ScenePlayer({
   useEffect(() => {
     const video = videoRef.current!;
     const controller = new AbortController();
+    setFrameReady(false);
     connection.current = controller.signal;
     nativeHls.current = false;
     let hls: Hls | undefined;
+    let openingTimer: number | undefined;
     let disposed = false;
     let recoveredMedia = false;
     const saved = bookmark.current;
@@ -259,7 +280,7 @@ export function ScenePlayer({
           }
           // HLS.js resolves the relative playlist entries to absolute URLs.
           const directory = new URL(".", source).href;
-          hls = new HLS({
+          const player = new HLS({
             enableWorker: true,
             workerPath,
             startFragPrefetch: true,
@@ -271,21 +292,39 @@ export function ScenePlayer({
               xhr.withCredentials = true;
             },
           });
-          hls.on(HLS.Events.FRAG_BUFFERED, tryStart);
-          hls.on(HLS.Events.ERROR, (_, error) => {
+          hls = player;
+          player.on(HLS.Events.FRAG_BUFFERED, tryStart);
+          player.on(HLS.Events.ERROR, (_, error) => {
             if (!error.fatal) return;
             if (error.type === HLS.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
               recoveredMedia = true;
-              hls?.recoverMediaError();
+              player.recoverMediaError();
             } else fail();
           });
-          hls.loadSource(source);
-          hls.attachMedia(video);
+          const open = () => {
+            pendingManifest.current = null;
+            window.clearTimeout(openingTimer);
+            if (disposed) return;
+            try {
+              player.loadSource(source);
+              player.attachMedia(video);
+            } catch {
+              fail();
+            }
+          };
+          // Give the next fragment its normal fast-encoder window. Open
+          // even if detail polling stalls, then leave HLS in full control.
+          if (batching() && saved.time === 0) {
+            pendingManifest.current = open;
+            openingTimer = window.setTimeout(open, openingPairWaitMs);
+          } else open();
         })
         .catch(fail);
     }
     return () => {
       disposed = true;
+      pendingManifest.current = null;
+      window.clearTimeout(openingTimer);
       controller.abort();
       if (video.readyState || video.currentTime > 0) {
         bookmark.current = {
@@ -340,7 +379,12 @@ export function ScenePlayer({
       ) : (
         !issue &&
         job.published_seconds > 0 && (
-          <button className="moment-launch" type="button" onClick={pauseHere}>
+          <button
+            className="moment-launch"
+            type="button"
+            onClick={pauseHere}
+            disabled={Boolean(playback) && !frameReady}
+          >
             <BookOpen size={16} /> Pause &amp; review
           </button>
         )
@@ -355,7 +399,7 @@ export function ScenePlayer({
             setOpening(false);
           }}
           job={job}
-          locked={Boolean(review || issue)}
+          locked={Boolean(review || issue || (playback && !frameReady))}
           onSeek={(seconds) => {
             const video = videoRef.current;
             if (

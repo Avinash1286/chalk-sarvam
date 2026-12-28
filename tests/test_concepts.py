@@ -87,6 +87,21 @@ def test_parallel_sections_keep_order_continuity_and_page_coverage(tmp_path):
     assert [n for c in result for n in c["pages"]] == list(range(1, 27))
 
 
+@pytest.mark.parametrize("stop", [".", "।", "?", "!"])
+def test_short_intro_keeps_a_complete_observation_with_its_condition(stop):
+    intro = "This observation concerns only one trial with one sealed box" + stop
+    result = (
+        "When the observer opened the small hatch in the insulated side of the box "
+        "after letting the water and sensor settle undisturbed under the same room "
+        "conditions for a full hour, the reading on the sensor just above the surface "
+        "of the water had changed by only 0.25 °C."
+    )
+    assert len(result) <= 320 < len(intro + " " + result)
+    [(previous, spans)] = _sections([{"number": 6, "text": intro + "  \n" + result}])
+    assert not previous
+    assert spans == [{"page": 6, "quote": intro}, {"page": 6, "quote": result}]
+
+
 def test_oversized_page_is_fully_covered():
     text = "A" * 30_000 + (" शब्द। " * 5000) + "End"
     sections = list(_sections([{"number": 9, "text": text}]))

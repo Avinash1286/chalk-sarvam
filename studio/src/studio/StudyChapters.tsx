@@ -35,12 +35,19 @@ export function StudyChapters({
   );
   const next = parts.find((p) => !p.lesson);
   return (
-    <details className="mt-1 rounded-lg border bg-card">
+    <details
+      name="study-filters"
+      className="mt-1 scroll-my-3 rounded-lg border bg-card"
+      onToggle={(e) => {
+        if (e.currentTarget.open)
+          e.currentTarget.scrollIntoView({ block: "nearest" });
+      }}
+    >
       <summary className="cursor-pointer px-3 py-2.5 font-medium">
         Study by chapter{" "}
         <span className="ml-1 font-normal text-muted-foreground">
           {selected ? "Chapter " + selected.number + " · " : ""}
-          {ready} of {parts.length} available
+          {ready} of {parts.length} covered
         </span>
       </summary>
       <div className="max-h-56 overflow-y-auto border-t px-3 py-2">
@@ -65,7 +72,7 @@ export function StudyChapters({
             >
               <button
                 type="button"
-                className="min-h-10 min-w-[min(100%,10rem)] flex-1 rounded-lg px-2 py-1.5 text-left leading-relaxed break-words hover:bg-muted aria-pressed:bg-amber-100"
+                className="min-h-10 min-w-[min(100%,10rem)] flex-1 rounded-lg px-2 py-1.5 text-left leading-relaxed wrap-anywhere hover:bg-muted aria-pressed:bg-amber-100"
                 aria-pressed={part === selected}
                 aria-label={
                   "Choose chapter " + part.number + " · " + part.title
@@ -130,7 +137,7 @@ export function ContinueNotes({
       );
     } catch (e) {
       setError(
-        e instanceof ApiError && e.status === 404
+        e instanceof ApiError && [404, 410].includes(e.status)
           ? "The original notes are no longer available."
           : "Couldn’t reopen your notes. Try again.",
       );

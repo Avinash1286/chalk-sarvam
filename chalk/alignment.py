@@ -11,6 +11,10 @@ _SMALL = (
     "fifteen sixteen seventeen eighteen nineteen"
 ).split()
 _TENS = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split()
+# A comma can separate coordinates. Only remove Western or Indian digit grouping.
+_INTEGER = r"\d{1,6}|\d{1,3},\d{3}|\d,\d{2},\d{3}"
+_CARDINAL = re.compile(rf"({_INTEGER})(?:\.(\d+))?(%?)[.,!?]?")
+_ORDINAL = re.compile(rf"({_INTEGER})(st|nd|rd|th)")
 
 
 def _number(n: int) -> str:
@@ -22,20 +26,52 @@ def _number(n: int) -> str:
     return _number(n // base) + name + (_number(n % base) if n % base else "")
 
 
-def _key(text: str) -> str:
+def _ordinal(n: int) -> str:
+    cardinal = _number(n)
+    for ending, spoken in (
+        ("one", "first"),
+        ("two", "second"),
+        ("three", "third"),
+        ("five", "fifth"),
+        ("eight", "eighth"),
+        ("nine", "ninth"),
+        ("twelve", "twelfth"),
+        ("y", "ieth"),
+    ):
+        if cardinal.endswith(ending):
+            return cardinal.removesuffix(ending) + spoken
+    return cardinal + "th"
+
+
+def _key(text: str, *, classic: bool = False, expand_ordinals: bool = True) -> str:
     """Comparable spelling only. Never rewrite the output text."""
     text = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
     text = text.replace("can't", "cannot").replace("won't", "willnot").replace("n't", "not")
     for ending, spoken in (("'re", "are"), ("'ll", "will"), ("'ve", "have"), ("'m", "am")):
         text = text.replace(ending, spoken)
-    number = re.fullmatch(r"(\d{1,6})(?:\.(\d+))?(%?)[.,!?]?", text.replace(",", ""))
+    if not classic:
+        # Dandas, quotes and closing brackets must not hide a numeric token.
+        text = text.lstrip("([{\"'“‘").rstrip(".,!?;:।॥)]}\"'”")
+        if not text.isascii():
+            # Saaras may use ASCII digits even inside a word such as ५वाँ.
+            text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+        if expand_ordinals and (ordinal := _ORDINAL.fullmatch(text)):
+            n = int(ordinal[1].replace(",", ""))
+            suffix = "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+            if ordinal[2] == suffix:
+                return _ordinal(n)
+    number = _CARDINAL.fullmatch(text.replace(",", "") if classic else text)
     if number:
         integer, decimals, percent = number.groups()
-        text = _number(int(integer))
+        text = _number(int(integer.replace(",", "")))
         if decimals:
             text += "point" + "".join(_SMALL[int(d)] for d in decimals)
         if percent:
             text += "percent"
+    elif not classic and any(c.isdecimal() for c in text):
+        # Mixed quantities still need their signs, separators and units.
+        # Removing punctuation would make 1.5kg and 15kg the same anchor.
+        return text
     return "".join(c for c in text if c.isalnum() or unicodedata.category(c).startswith("M"))
 
 
@@ -51,7 +87,7 @@ def _near(a: str, b: str) -> bool:
 
 
 def _matches(
-    script: list[str], heard: list[str], timed: list[bool]
+    script: list[str], heard: list[str], timed: list[bool], exact: set[str]
 ) -> list[tuple[int, int, int, int]]:
     """Weighted longest common subsequence with one-to-many word boundaries."""
     n, m = len(script), len(heard)
@@ -73,7 +109,7 @@ def _matches(
                     x += 1
             if a == b:
                 value = 2 * (x - i + y - j)
-            elif _near(script[i], heard[j]):
+            elif script[i] not in exact and heard[j] not in exact and _near(script[i], heard[j]):
                 x, y, value = i + 1, j + 1, 2
             else:
                 scores[i][j] = best
@@ -108,17 +144,34 @@ def _span(observation: dict, duration: int) -> tuple[int, int] | None:
     return (start, end) if start < end else None
 
 
-def align(script: str, observations: list[dict], duration_samples: int, phrases: list[str]) -> dict:
+def align(
+    script: str,
+    observations: list[dict],
+    duration_samples: int,
+    phrases: list[str],
+    *,
+    classic: bool = False,
+) -> dict:
     """Return half-open sample intervals on the original 24 kHz narration clock."""
     if not isinstance(observations, list) or not isinstance(phrases, list):
         raise ValueError("Expected word observations and cue phrases")
     if not phrases or not all(isinstance(p, str) for p in phrases) or " ".join(phrases) != script:
         raise ValueError("Cue phrases must exactly cover the narration")
+    # A single transcription edit can change a quantity (eight vs eighty).
+    # Only accept exact normalized spellings for numbers and measured units.
+    exact = set() if classic else set(_SMALL + _TENS)
+
+    def key_for(text: str) -> str:
+        key = _key(text, classic=classic)
+        if not classic and any(c.isdigit() for c in text):
+            exact.add(key)
+        return key
+
     tokens, keys, beats = [], [], []
     for phrase in phrases:
         first = len(keys)
         for token in phrase.split():
-            if key := _key(token):
+            if key := key_for(token):
                 tokens.append(token)
                 keys.append(key)
         if first == len(keys):
@@ -132,12 +185,12 @@ def align(script: str, observations: list[dict], duration_samples: int, phrases:
     for obs in observations:
         if not isinstance(obs, dict) or not isinstance(obs.get("text"), str):
             raise ValueError("Invalid word observation")
-        if key := _key(obs["text"]):
+        if key := key_for(obs["text"]):
             heard.append(key)
             times.append(_span(obs, duration_samples))
 
     anchors, recognized = [], 0
-    for i, x, j, y in _matches(keys, heard, [t is not None for t in times]):
+    for i, x, j, y in _matches(keys, heard, [t is not None for t in times], exact):
         recognized += y - j
         spans = [t for t in times[j:y] if t is not None]
         if spans and (not anchors or spans[0][0] > anchors[-1][2]):
@@ -199,21 +252,32 @@ def align(script: str, observations: list[dict], duration_samples: int, phrases:
     return {"sample_rate": SAMPLE_RATE, "words": words, "cues": cues, "coverage": covered / n}
 
 
-def label_onset(text: str, cue: dict, words: list[dict]) -> dict:
+def label_onset(text: str, cue: dict, words: list[dict], *, classic: bool = False) -> dict:
     """Time a whole painted label at its spoken name within its own phrase."""
-    target = "".join(_key(t) for t in text.split())
+
+    def onset(word):
+        return {"text": text, "start_sample": word["start_sample"], "source": word["source"]}
+
     local = [w for w in words if cue["start_sample"] <= w["start_sample"] < cue["end_sample"]]
+    if not classic:
+        # Preserve word boundaries and ordinal notation when possible. In
+        # "one second ... 2nd mark", 2nd belongs to the mark. An initialism
+        # such as DNA can still be named first as D N A.
+        names = [[_key(t, expand_ordinals=False) for t in text.split()]]
+        if text.isalpha() and text.isupper():
+            names.append(list(text.casefold()))
+        spellings = [_key(w["text"], expand_ordinals=False) for w in local]
+        for i, first in enumerate(local):
+            if any(parts and spellings[i : i + len(parts)] == parts for parts in names):
+                return onset(first)
+    target = "".join(_key(t, classic=classic) for t in text.split())
     for i, first in enumerate(local):
         phrase = ""
         for word in local[i:]:
-            phrase += _key(word["text"])
+            phrase += _key(word["text"], classic=classic)
             if not target.startswith(phrase):
                 break
             if phrase == target:
-                return {
-                    "text": text,
-                    "start_sample": first["start_sample"],
-                    "source": first["source"],
-                }
+                return onset(first)
     # A short formula or unspoken caption still belongs to its designated drawing.
     return {"text": text, "start_sample": cue["start_sample"], "source": "phrase"}

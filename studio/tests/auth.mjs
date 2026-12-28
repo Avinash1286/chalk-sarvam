@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { checkDictation } from "./dictation.mjs";
+import { checkStudy } from "./study.mjs";
 
 const base = "https://studio.invalid";
 const session = {
@@ -154,13 +155,14 @@ try {
   await button("Start voice input").waitFor();
   assert(await button("Start voice input").isDisabled());
   session.config.generation_enabled = true;
+  await checkStudy(page, session.settings);
   await checkDictation(page, session);
   await button("Sign out").click();
   await button("Sign in").waitFor();
   assert.equal(calls.filter((key) => key.endsWith("auth/logout")).length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "Chrome sign-in, callback, cross-tab session, dictation, language settings and logout checks passed.",
+    "Chrome sign-in, callback, cross-tab session, PDF study, practice, dictation, language settings and logout checks passed.",
   );
 } finally {
   await browser.close();
