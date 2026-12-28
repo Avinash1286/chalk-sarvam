@@ -1,4 +1,5 @@
 import type { LiveStep } from "./types";
+import type { Feedback } from "./teachBack";
 import type { Level, Intent } from "./lesson";
 export type Exchange = { question: string; answer: string };
 export type Ask = {
@@ -14,6 +15,7 @@ export type Ask = {
 };
 type Completed = {
   type: "done";
+  feedback?: Feedback;
   timings?: { firstStepMs?: number; firstAudioMs?: number };
   notePages?: number[];
   noteSearch?: "local" | "semantic" | "fallback" | "unavailable";
@@ -107,6 +109,8 @@ export async function* stream(
             record("audio");
           }
         } else if (item.type === "done" && steps) {
+          if ((data.intent === "teach_back") !== !!item.feedback)
+            throw Error("Incomplete assessment");
           const times = item.timings;
           if (times?.firstStepMs != null)
             record("workerStep", times.firstStepMs);

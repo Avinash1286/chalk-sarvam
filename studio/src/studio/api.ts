@@ -26,6 +26,7 @@ export type Create = Omit<Preferences, "revision"> & {
 };
 export type Config = {
   generation_enabled: boolean;
+  tutor_enabled: boolean;
   languages: {
     code: string;
     name: string;

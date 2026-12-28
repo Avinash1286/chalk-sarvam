@@ -639,7 +639,8 @@ async function gallery(items) {
       await pendingTurn.promise;
     }
     const check = intent === "check";
-    const events = (check ? [1] : [1, 2, 3]).map((i) => ({
+    const teaching = intent === "teach_back";
+    const events = (check || teaching ? [1] : [1, 2, 3]).map((i) => ({
       type: "step",
       step: {
         heading: "Motion " + i,
@@ -654,11 +655,25 @@ async function gallery(items) {
         ],
       },
     }));
+    const done = { type: "done" };
+    if (teaching) {
+      const revised = requests.at(-1).question === "The arrow tip points right.";
+      done.feedback = {
+        strength: "You identified the moving object.",
+        misconception: revised ? "" : "The arrow points to the right.",
+        omission: "",
+        retry: "Which end leads the motion?",
+        source: {
+          scene: 1,
+          atMs: 500,
+          endMs: 1200,
+          text: "The tip points right.",
+        },
+      };
+    }
     return route.fulfill({
       contentType: "application/x-ndjson",
-      body: [...events, { type: "done" }]
-        .map((v) => JSON.stringify(v) + "\n")
-        .join(""),
+      body: [...events, done].map((v) => JSON.stringify(v) + "\n").join(""),
     });
   });
   await button("Pause & review").click();
@@ -745,9 +760,47 @@ async function gallery(items) {
   assert.equal(requests.at(-1).region, undefined);
   assert.equal(requests.at(-1).previous.length, 1);
   assert.equal(requests.at(-1).previous[0].question, "Which way?");
+  await button("Close review and stay paused").click();
+  if (!live) {
+    step = "teach-back";
+    await button("Teach back").click();
+    const draft = page.getByLabel("Your explanation", { exact: true });
+    await draft.fill("The arrow points left.");
+    await button("Check my explanation").click();
+    await page.getByText("Feedback on attempt 1").waitFor();
+    assert.equal(requests.at(-1).intent, "teach_back");
+    assert.deepEqual(requests.at(-1).previous, []);
+    assert.equal(requests.at(-1).spoken, true);
+    await page.getByText("What to correct", { exact: true }).waitFor();
+    await page.getByText("What you got right", { exact: true }).waitFor();
+    const beforeReplay = await video.evaluate((v) => v.currentTime);
+    await button(/^Replay at /).click();
+    await page.waitForFunction(() => {
+      const v = document.querySelector("video");
+      return !v.paused && v.currentTime < 1.2;
+    });
+    await page.waitForFunction((time) => {
+      const v = document.querySelector("video");
+      return v.paused && !v.seeking && Math.abs(v.currentTime - time) < 0.1;
+    }, beforeReplay);
+    await button("Revise my answer").click();
+    assert.equal(await draft.inputValue(), "The arrow points left.");
+    await draft.fill("The arrow tip points right.");
+    await button("Check my explanation").click();
+    await page.getByText("Feedback on attempt 2").waitFor();
+    assert.equal(requests.length, 6);
+    assert.deepEqual(requests.at(-1).previous, []);
+    assert.deepEqual(requests.at(-1).memory, []);
+    assert.equal(requests.at(-1).question, "The arrow tip points right.");
+    assert.equal(
+      await page.getByText("What to correct", { exact: true }).count(),
+      0,
+    );
+    await button("Close review and stay paused").click();
+    report.teachBack = true;
+  }
   await page.unroute(reviewUrl);
   await page.unroute(tutorUrl);
-  await button("Close review and stay paused").click();
   assert.ok(await video.evaluate((v) => v.paused && v.controls));
   report.review = true;
   await button("Delete").click();

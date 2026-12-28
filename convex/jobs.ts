@@ -236,8 +236,32 @@ export const finishTutor = internalMutation({
   },
 });
 
+// A teach-back covers a completed lesson, never a partial or missing transcript.
+// Keep words on the original lesson clock so a learner can replay the cited cue.
+async function completedLesson(ctx: QueryCtx, job: Doc<"jobs">) {
+  if (job.status !== "complete" || !job.sceneEnds?.length) throw new ConvexError(409);
+  const files = await ctx.db.query("files")
+    .withIndex("by_job_index", q => q.eq("job", job._id).gte("index", 0))
+    .take(job.segments.length);
+  const scenes = files.flatMap(file => file.cueMaps ?? []);
+  if (scenes.length !== job.sceneEnds.length) throw new ConvexError(409);
+  const lines = scenes.flatMap(({ scene, cues }, index) => {
+    const spoken = cues.map(cue => ({
+      scene, atMs: cue.startMs, endMs: cue.endMs, text: cue.words.map(w => w.text).join(" ").trim(),
+    })).filter(line => line.text);
+    if (scene !== index + 1 || !spoken.length) throw new ConvexError(409);
+    return spoken;
+  });
+  return {
+    title: job.title || "Saved lesson",
+    language: job.details?.language ?? scenes[0].language,
+    lines,
+    ...(job.details?.study ? { hasNotes: true } : {}),
+  };
+}
+
 export const context = internalQuery({
-  args: { ...ownerArgs, atMs: v.number() },
+  args: { ...ownerArgs, atMs: v.number(), teachBack: v.optional(v.literal(true)) },
   handler: async (ctx, args) => {
     const job = await owned(ctx, args);
     if (job.status === "cancelled") throw new ConvexError(404);
@@ -247,6 +271,8 @@ export const context = internalQuery({
     if (!published || atMs > published || (atMs === published && job.status !== "complete")) {
       throw new ConvexError(409);
     }
+
+    if (args.teachBack) return completedLesson(ctx, job);
 
     // Match the renderer's first frame at or after each absolute audio cut (25 fps).
     // One indexed lookup suffices even when paused midway through a long scene.

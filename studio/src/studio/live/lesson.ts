@@ -14,11 +14,12 @@ export const prompts = {
     "Ask me a question to check my understanding. Wait for my answer.",
   ],
 } as const;
-export type Intent = keyof typeof prompts | "ask";
+export type Intent = keyof typeof prompts | "ask" | "teach_back";
 type Note = Exchange & { atMs: number };
 export type LessonSession = {
   level: Level;
   language?: string;
+  attempts?: number;
   notes: Note[];
 };
 export function newSession(): LessonSession {

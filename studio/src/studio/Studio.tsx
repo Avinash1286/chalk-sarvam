@@ -961,6 +961,7 @@ function Workspace({
             />
           ) : (
             <ChatView
+              tutorEnabled={config.tutor_enabled}
               voiceName={
                 selected &&
                 voices(config, selected.language).find(

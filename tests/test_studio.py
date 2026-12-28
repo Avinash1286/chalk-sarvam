@@ -89,6 +89,7 @@ async def test_login_scope_and_revocation(studio):
     session = await client.get("/v1/session")
     assert session.json()["user"]["display_name"] == "Student"
     assert session.json()["config"]["generation_enabled"]
+    assert session.json()["config"]["tutor_enabled"] is False
     assert token not in session.text
     assert CREDENTIALS["password"] not in session.text
     assert (await client.get("/v1/jobs")).status_code == 200

@@ -196,3 +196,9 @@ Open a newly planned path and choose **Check what I know**. Each available chapt
 Check a chapter **before** requesting its video to adapt its difficulty. Opening a saved chapter always plays the original lesson. **Try a new example** is available once a video is linked or you have marked a chapter complete. Starting practice skips an unanswered prediction. The private path keeps the first attempt on each question. It never sends your answer text or grade to the video worker.
 
 These are AI-generated study aids. Verify important details against your course materials. A chapter with an unusable question pair stays available for study. Earlier paths without quizzes remain usable.
+
+## Teach back
+
+Enable the private live tutor as above and open a completed Studio lesson. Choose **Teach back**. Type an explanation or dictate it, check the transcript and press **Check my explanation**. Chalk uses the finished lesson’s numbered narration to identify a strength, a missing link or a specific misconception. The answer includes a corrective drawing, optional spoken guidance and a line you can replay from the original lesson.
+
+Use **Revise my answer** to edit your original words. Only the new answer is assessed. Ordinary tutor history, old drafts and the former assessment stay out of that request. Feedback is a study aid and may be wrong. Compare against the cited evidence before relying on it. Opening or replaying a drawing does not start another assessment.

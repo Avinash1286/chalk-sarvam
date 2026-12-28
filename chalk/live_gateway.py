@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from .accounts import Key, browser_write
 from .control import ControlError
 from .documents import snapshot
-from .live_board import Question, Turn
+from .live_board import Feedback, Question, Turn
 from .live_context import context_at
 from .semantic_notes import prepare_search
 
@@ -78,7 +78,10 @@ def note_search(service, owner, job, question, scene):
             return None
         raise
     ids = lesson.get("sourceIds", [])
-    current = set(ids[scene - 1]) if 0 < scene <= len(ids) else set()
+    if scene is None:
+        current = {concept for group in ids for concept in group}
+    else:
+        current = set(ids[scene - 1]) if 0 < scene <= len(ids) else set()
     pages = [p for c in data["concepts"] if c["id"] in current for p in c["pages"]]
     # A selected lesson range limits narration. An explicit tutor question
     # can draw on a different page from the same owner's linked document.
@@ -93,7 +96,12 @@ def install_live(app, service, env, auth, *, transport=None):
         browser_write(request)
         if not enabled(env):
             raise HTTPException(403, "Live tutoring is disabled.")
-        cue = await run_in_threadpool(context_at, service, owner, job, question.atMs)
+        teaching = question.intent == "teach_back"
+        cue = await run_in_threadpool(
+            context_at, service, owner, job, question.atMs, teach_back=teaching
+        )
+        if teaching and not cue.get("lines"):
+            raise HTTPException(409, "The full lesson transcript is unavailable.")
         if question.region:
             part = next((r for r in cue.get("regions", []) if r["id"] == question.region), None)
             if not part:
@@ -102,7 +110,7 @@ def install_live(app, service, env, auth, *, transport=None):
         search = None
         if cue.get("hasNotes"):
             search = await run_in_threadpool(
-                note_search, service, owner, job, question.question, cue["scene"]
+                note_search, service, owner, job, question.question, cue.get("scene")
             )
         turn = Turn(cue=cue, request=question, search=search)
         receipt = await admit(service, owner, job, key)
@@ -141,6 +149,15 @@ def install_live(app, service, env, auth, *, transport=None):
                                 and 0 <= v <= 90000
                             }
                             result = {"type": "done", "timings": times}
+                            if teaching:
+                                feedback = Feedback.model_validate(event["feedback"])
+                                if feedback.line > len(cue["lines"]):
+                                    break
+                                # Only the owner's recorded cue can provide the quote and time.
+                                result["feedback"] = {
+                                    **feedback.for_player(),
+                                    "source": cue["lines"][feedback.line - 1],
+                                }
                             if cue.get("hasNotes") and event.get("noteSearch") in (
                                 "local",
                                 "semantic",

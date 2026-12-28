@@ -67,6 +67,7 @@ function GenerationCaption() {
 }
 
 function JobResponse({
+  tutorEnabled,
   voiceName,
   languageName,
   job,
@@ -74,6 +75,7 @@ function JobResponse({
   onResume,
   onDelete,
 }: {
+  tutorEnabled: boolean;
   voiceName?: string;
   languageName?: string;
   job: VideoJob;
@@ -127,6 +129,7 @@ function JobResponse({
         </span>
         {(done || job.preview_url) && (
           <ScenePlayer
+            tutorEnabled={tutorEnabled}
             key={job.id + ":" + (playback?.key ?? "library")}
             job={job}
             playback={playback}
@@ -259,6 +262,7 @@ function JobResponse({
 }
 
 export function ChatView({
+  tutorEnabled,
   voiceName,
   languageName,
   job,
@@ -270,6 +274,7 @@ export function ChatView({
   onDelete,
   locked,
 }: {
+  tutorEnabled: boolean;
   voiceName?: string;
   languageName?: string;
   job?: VideoJob;
@@ -354,6 +359,7 @@ export function ChatView({
             </div>
           </div>
           <JobResponse
+            tutorEnabled={tutorEnabled}
             voiceName={voiceName}
             languageName={languageName}
             key={job.id}

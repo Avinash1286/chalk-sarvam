@@ -160,6 +160,10 @@ def main():
             "CHALK_ACCOUNTS": temp,
             "CHALK_ENABLE_PAID": "0" if args.mode == "saved" else "1",
         }
+        if args.mode == "offline":
+            # Exercise the gated Studio controls. The browser intercepts tutor
+            # turns and this ephemeral gateway cannot authorize a live worker.
+            local.update(CHALK_ENABLE_LIVE="1", CHALK_LIVE_SECRET=secrets.token_urlsafe(32))
         local.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         processes = []
         try:

@@ -151,7 +151,10 @@ def create_app(env=None, *, control=None):
         user = accounts.user(request)
         return {
             "user": user,
-            "config": catalog(env.get("CHALK_ENABLE_PAID") == "1"),
+            "config": {
+                **catalog(env.get("CHALK_ENABLE_PAID") == "1"),
+                "tutor_enabled": enabled(env),
+            },
             "settings": preferences(user["id"]),
         }
 

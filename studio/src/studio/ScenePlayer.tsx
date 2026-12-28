@@ -7,9 +7,10 @@ import {
 } from "react";
 import type Hls from "hls.js";
 import { StudyGuide } from "./StudyGuide";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Presentation } from "lucide-react";
 import { newSession } from "./live/lesson";
 import { Moment } from "./live/ReviewPanel";
+import type { TeachBackResult } from "./live/teachBack";
 import { hold, type Pause } from "./live/moment";
 import { loadHls, workerPath } from "./hls";
 import { fileUrl, mediaUrl } from "./api";
@@ -28,9 +29,13 @@ import type { FirstBatch, SubmittedPlayback } from "./playback";
 type Issue = "unsupported" | "playback";
 
 export function ScenePlayer({
+  tutorEnabled,
+  onTeachBack,
   job,
   playback,
 }: {
+  tutorEnabled: boolean;
+  onTeachBack?: (result: TeachBackResult) => void;
   job: VideoJob;
   playback: SubmittedPlayback | null;
 }) {
@@ -46,11 +51,13 @@ export function ScenePlayer({
   const held = useRef<Pause | null>(null);
   const replaying = useRef(false);
   const [review, setReview] = useState<Pause | null>(null);
-  function pauseHere() {
+  const [teaching, setTeaching] = useState(false);
+  function pauseHere(teach = false) {
     const video = videoRef.current!;
     if (playback && video.readyState < video.HAVE_CURRENT_DATA) return;
     playback?.claim();
     held.current = hold(video, job.published_seconds);
+    setTeaching(teach);
     setOpening(false);
     setReview(held.current);
   }
@@ -370,6 +377,8 @@ export function ScenePlayer({
       </div>
       {review ? (
         <Moment
+          teaching={teaching}
+          onTeachBack={onTeachBack}
           session={session}
           jobId={job.id}
           pause={review}
@@ -379,14 +388,28 @@ export function ScenePlayer({
       ) : (
         !issue &&
         job.published_seconds > 0 && (
-          <button
-            className="moment-launch"
-            type="button"
-            onClick={pauseHere}
-            disabled={Boolean(playback) && !frameReady}
-          >
-            <BookOpen size={16} /> Pause &amp; review
-          </button>
+          <div className="moment-row">
+            <button
+              className="moment-launch"
+              type="button"
+              onClick={() => pauseHere()}
+              disabled={Boolean(playback) && !frameReady}
+            >
+              <BookOpen size={16} /> Pause &amp; review
+            </button>
+            {tutorEnabled &&
+              job.status === "ready" &&
+              job.sceneEnds.length > 0 && (
+                <button
+                  className="moment-launch"
+                  type="button"
+                  onClick={() => pauseHere(true)}
+                  disabled={Boolean(playback) && !frameReady}
+                >
+                  <Presentation size={16} /> Teach back
+                </button>
+              )}
+          </div>
         )
       )}
       {job.study && (

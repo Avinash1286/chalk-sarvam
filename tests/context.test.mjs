@@ -62,6 +62,8 @@ async function setup() {
       }),
     read: (atMs, user = owner) =>
       db.query(internal.jobs.context, { id, owner: user, atMs }),
+    teach: (user = owner) =>
+      db.query(internal.jobs.context, { id, owner: user, atMs: 0, teachBack: true }),
     send: async (index, cueMaps) =>
       db.mutation(internal.jobs.segment, {
         id,
@@ -151,10 +153,39 @@ test("active, owner-only context follows the published, frame-quantized timeline
   await assert.rejects(read(3100), /404/);
 });
 
+test("only the owner can teach back a complete, ordered lesson", async () => {
+  const { teach, read, send, finish, cancel } = await setup();
+  await send(0, [{
+    ...map, scene: 1, startMs: 0,
+    cues: [{ startMs: 10, endMs: 750, words: [{ atMs: 10, text: "पहले" }] }],
+  }, map]);
+  await send(1);
+  await send(2, [{
+    ...map, scene: 3, startMs: 6000,
+    cues: [{ startMs: 6100, endMs: 8400, words: [{ atMs: 6120, text: "अंत" }] }],
+  }]);
+  await assert.rejects(teach(), /409/);
+  await finish();
+  await assert.rejects(teach("other"), /404/);
+  assert.deepEqual(await teach(), {
+    title: "Orbit", language: "hi-IN",
+    lines: [
+      { scene: 1, atMs: 10, endMs: 750, text: "पहले" },
+      { scene: 2, atMs: 2200, endMs: 3400, text: "एक पत्थर" },
+      { scene: 2, atMs: 3510, endMs: 4500, text: "गिरता" },
+      { scene: 3, atMs: 6100, endMs: 8400, text: "अंत" },
+    ],
+  });
+  assert.equal("lines" in (await read(0)), false);
+  await cancel();
+  await assert.rejects(teach(), /404/);
+});
+
 test("completed legacy lesson keeps the scene and title without invented cues", async () => {
-  const { read, send, finish } = await setup();
+  const { read, send, finish, teach } = await setup();
   for (let i = 0; i < 3; i++) await send(i);
   await finish();
+  await assert.rejects(teach(), /409/);
   assert.equal((await read(6000)).scene, 3);
   assert.deepEqual(await read(9000), {
     scene: 3,

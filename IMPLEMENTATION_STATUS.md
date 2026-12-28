@@ -372,3 +372,10 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Live English and Hindi prompt trials exposed repeated options, bare letter keys and ambiguous questions. New prompts ask for the conditions, mechanism and answer text. Duplicates collapse and unusable pairs are omitted. The format checks cannot establish scientific correctness.
 - Across 13 development requests with different prompt and schema revisions, 12 returned in a median 2.73 s. One timed out after 90 s. It was left unresolved without automatic resubmission. These are outline calls only. They do not measure video latency or learner outcomes.
 - Chrome exercises a missed prediction, a correct answer, an application problem and the stored counts after reload. The local verifier staggers the public gallery and private Studio browser suites to reduce memory pressure.
+
+## Stage 19 · Voice and text teach-back
+
+- Added a separate explanation mode for a completed private lesson. The server resolves evidence from the lesson owner’s narration, checks the selected line and returns its replay range. Revision drafts stay in the open panel.
+- Earlier tests found that showing the evaluator a previous answer could cause it to repeat a mistake the learner had already fixed. The gateway now rejects history on teach-back turns. The evaluator focuses on one finding and uses a required explanation, which also addresses blank feedback observed in two development trials.
+- Live Sarvam 105B test using a synthetic learner and the neuron lesson. A claim that electricity jumped across the gap received a correction in 2.125 s. A new answer describing calcium, vesicles and neurotransmitters was accepted in 1.203 s. These are two example requests, not a learner outcome study.
+- In a separate speech check, Saaras returned the words of a 7.06 s synthetic sample. From sending that transcript to the live worker, the first drawing arrived at 1.344 s, first complete Bulbul phrase at 2.016 s and all three phrases at 3.500 s. These worker timings exclude dictation and playback. Automated Chrome tests use offline responses and cover replay, return and revision.

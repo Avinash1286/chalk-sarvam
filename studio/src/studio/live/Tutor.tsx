@@ -5,6 +5,14 @@ import { echo, listen } from "./listen";
 import type { Cue, Region } from "./moment";
 import { Board } from "./Board";
 import type { LiveStep } from "./types";
+import { TeachFeedback } from "./TeachFeedback";
+import {
+  dictation,
+  resultFor,
+  type Feedback,
+  type LessonLine,
+  type TeachBackResult,
+} from "./teachBack";
 import { answerNotes, illustrate, stream, type Exchange } from "./turn";
 import {
   historyAt,
@@ -16,12 +24,17 @@ import {
 import "./tutor.css";
 
 export function Tutor({
+  teachBack,
   session,
   jobId,
   cue,
   onBusy,
   selected,
 }: {
+  teachBack?: {
+    onResult?: (result: TeachBackResult) => void;
+    replay: (source: LessonLine) => void;
+  };
   session: LessonSession;
   jobId: string;
   cue: Cue;
@@ -30,6 +43,8 @@ export function Tutor({
 }) {
   const current = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState("");
+  const [feedback, setFeedback] = useState<Feedback>();
+  const explanation = useRef<HTMLTextAreaElement>(null);
   const [question, setQuestion] = useState("");
   const [consulted, setConsulted] = useState("");
   const noteHint = useId();
@@ -49,7 +64,7 @@ export function Tutor({
   const [message, setMessage] = useState("");
   const section = useRef<HTMLElement>(null);
   const [sound] = useState(() => new LiveSound());
-  const [spoken, setSpoken] = useState(false);
+  const [spoken, setSpoken] = useState(Boolean(teachBack));
   const phrases = useRef<(string | undefined)[]>([]);
   const [language, setLanguage] = useState(session.language ?? cue.language);
   const [answerLanguage, answeredIn] = useState(cue.language);
@@ -80,13 +95,18 @@ export function Tutor({
         setMic("off");
         return;
       }
-      setSpoken(true);
+      if (!teachBack) setSpoken(true);
+      const append = teachBack && dictation(draft);
       closeMic.current = listen(
         sound,
         jobId,
         cue.atMs,
         language,
-        (text, final) => {
+        (text, final, id) => {
+          if (append) {
+            setDraft(append(id, text));
+            return;
+          }
           if (
             performance.now() < recent.current.until &&
             echo(text, recent.current.text)
@@ -186,10 +206,14 @@ export function Tutor({
     const { signal } = turn;
     current.current = turn;
     // Keep the last drawing and its replay audio until a replacement step arrives.
-    setDraft("");
+    if (!teachBack) setDraft("");
     setBusy(true);
     notify("");
-    setMessage("Preparing the board…");
+    setMessage(
+      teachBack
+        ? "Checking your explanation against the lesson…"
+        : "Preparing the board…",
+    );
     const waiting = window.setTimeout(() => {
       if (!signal.aborted)
         setMessage(
@@ -210,11 +234,14 @@ export function Tutor({
       frame = requestAnimationFrame(tick);
     }
     const received: LiveStep[] = [];
-    const history = historyAt(session, cue.atMs, interrupted.current);
-    const intent =
-      (Object.keys(prompts) as (keyof typeof prompts)[]).find(
-        (key) => prompts[key][1] === text,
-      ) ?? "ask";
+    const history = teachBack
+      ? {previous:[],memory:[]}
+      : historyAt(session, cue.atMs, interrupted.current);
+    const intent = teachBack
+      ? "teach_back"
+      : ((Object.keys(prompts) as (keyof typeof prompts)[]).find(
+          (key) => prompts[key][1] === text,
+        ) ?? "ask");
     const pending = interrupted.current;
     interrupted.current = {
       question: text,
@@ -251,6 +278,7 @@ export function Tutor({
             window.clearTimeout(waiting);
             answeredIn(language);
             setQuestion(text);
+            setFeedback(undefined);
             setConsulted("");
             phrases.current = [];
           }
@@ -282,6 +310,14 @@ export function Tutor({
         if (event.type === "done") {
           setConsulted(answerNotes(event));
           interrupted.current = null;
+          if (teachBack && event.feedback) {
+            const attempt = (session.attempts ?? 0) + 1;
+            session.attempts = attempt;
+            setFeedback(event.feedback);
+            setDraft("");
+            teachBack.onResult?.(resultFor(jobId, attempt, event.feedback));
+            continue;
+          }
           if (pending) remember(session, { ...pending, atMs: cue.atMs });
           remember(session, {
             question: text,
@@ -294,9 +330,11 @@ export function Tutor({
     } catch {
       if (!signal.aborted) {
         setMessage(
-          received.length
-            ? "The answer stopped early. You can ask a follow-up."
-            : "Chalk couldn’t reach the tutor. Your video is still paused.",
+          teachBack
+            ? "Chalk couldn’t finish checking the lesson. Your answer is here to try again."
+            : received.length
+              ? "The answer stopped early. You can ask a follow-up."
+              : "Chalk couldn’t reach the tutor. Your video is still paused.",
         );
         if (!received.length) {
           interrupted.current = pending;
@@ -312,11 +350,15 @@ export function Tutor({
 
   const step = steps[index];
   return (
-    <section className="chalk-tutor" ref={section} aria-label="Live tutor">
+    <section
+      className="chalk-tutor"
+      ref={section}
+      aria-label={teachBack ? "Teach back" : "Live tutor"}
+    >
       <div className="moment-row">
         <PenLine size={16} />
-        <strong>Ask Chalk</strong>
-        {previous.length > 0 && (
+        <strong>{teachBack ? "Your turn to teach" : "Ask Chalk"}</strong>
+        {!teachBack && previous.length > 0 && (
           <details>
             <summary>Recent questions</summary>
             {previous.map((item, i) => (
@@ -383,27 +425,43 @@ export function Tutor({
             <button
               type="button"
               className="chalk-chip"
-              disabled={busy}
+              disabled={busy || (!!teachBack && mic !== "off")}
               onClick={() => void replayStep()}
             >
               Replay this step
             </button>
-            <button
-              type="button"
-              className="chalk-chip"
-              disabled={busy || mic !== "off"}
-              onClick={() =>
-                suggest(
-                  "Could you explain this step in more detail? “" +
-                    step.say +
-                    "”",
-                )
-              }
-            >
-              Ask about step {index + 1}
-            </button>
+            {!teachBack && (
+              <button
+                type="button"
+                className="chalk-chip"
+                disabled={busy || mic !== "off"}
+                onClick={() =>
+                  suggest(
+                    "Could you explain this step in more detail? “" +
+                      step.say +
+                      "”",
+                  )
+                }
+              >
+                Ask about step {index + 1}
+              </button>
+            )}
           </div>
         </>
+      )}
+      {teachBack && feedback && (
+        <TeachFeedback
+          feedback={feedback}
+          attempt={session.attempts!}
+          language={answerLanguage}
+          lessonLanguage={cue.language}
+          replay={teachBack.replay}
+          disabled={busy || mic !== "off"}
+          revise={() => {
+            if (!draft.trim()) setDraft(question);
+            explanation.current?.focus();
+          }}
+        />
       )}
       {message && <p role="status">{message}</p>}
       <div className="tutor-options">
@@ -442,7 +500,7 @@ export function Tutor({
           </label>
         )}
       </div>
-      {!busy && mic === "off" && (
+      {!teachBack && !busy && mic === "off" && (
         <div className="moment-row">
           {selected && (
             <button
@@ -482,7 +540,7 @@ export function Tutor({
           type="button"
           onClick={() => void conversation()}
           aria-pressed={mic !== "off"}
-          disabled={!spoken && busy}
+          disabled={busy && (Boolean(teachBack) || !spoken)}
         >
           {mic === "off" ? (
             <>
@@ -505,9 +563,13 @@ export function Tutor({
         </button>
       </div>
       <small>
-        {mic === "listening"
-          ? "Listening. Speak to interrupt, or stop listening to mute your mic."
-          : "Voice mode sends speech to Sarvam and asks each question automatically."}
+        {teachBack
+          ? mic === "listening"
+            ? "Listening. Pause after your last sentence, then stop listening to edit your answer."
+            : "Type or dictate in your own words. Sarvam transcribes your speech. Check the text before sending."
+          : mic === "listening"
+            ? "Listening. Speak to interrupt, or stop listening to mute your mic."
+            : "Voice mode sends speech to Sarvam and asks each question automatically."}
       </small>
       {notice && <p role="status">{notice}</p>}
       {cue.hasNotes && (
@@ -515,30 +577,56 @@ export function Tutor({
           id={noteHint}
           className="rounded-lg border-l-4 border-amber-400 bg-muted px-3 py-2 text-sm"
         >
-          Ask about your PDF by page number or key term. Try “How does page 1
-          connect to this drawing?” Chalk can send relevant passages to Sarvam
-          to answer.
+          {teachBack ? (
+            "Chalk can send relevant passages from your PDF to Sarvam to check your explanation."
+          ) : (
+            <>
+              Ask about your PDF by page number or key term. Try “How does page
+              1 connect to this drawing?” Chalk can send relevant passages to
+              Sarvam to answer.
+            </>
+          )}
         </p>
       )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (mic !== "off" || draft.length > 600) return;
           void ask(draft);
         }}
       >
-        <input
-          type="text"
-          ref={inputRef}
-          aria-label="Ask about this moment"
-          aria-describedby={cue.hasNotes ? noteHint : undefined}
-          placeholder={
-            previous.length ? "Ask a follow-up…" : "What’s happening here?"
-          }
-          maxLength={600}
-          value={draft}
-          readOnly={mic !== "off"}
-          onChange={(e) => setDraft(e.target.value)}
-        />
+        {teachBack ? (
+          <textarea
+            ref={explanation}
+            aria-label="Your explanation"
+            aria-describedby={cue.hasNotes ? noteHint : undefined}
+            placeholder={
+              feedback
+                ? "Try again in your own words…"
+                : "I would explain it like this…"
+            }
+            className="w-full min-w-0 resize-y p-2 text-base outline-none"
+            rows={4}
+            dir="auto"
+            value={draft}
+            readOnly={busy || mic !== "off"}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        ) : (
+          <input
+            type="text"
+            ref={inputRef}
+            aria-label="Ask about this moment"
+            aria-describedby={cue.hasNotes ? noteHint : undefined}
+            placeholder={
+              previous.length ? "Ask a follow-up…" : "What’s happening here?"
+            }
+            maxLength={600}
+            value={draft}
+            readOnly={mic !== "off"}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        )}
         {busy ? (
           <button
             type="button"
@@ -554,13 +642,22 @@ export function Tutor({
           <button
             type="submit"
             className="moment-primary"
-            aria-label="Ask Chalk"
-            disabled={!draft.trim() || mic !== "off"}
+            aria-label={teachBack ? "Check my explanation" : "Ask Chalk"}
+            disabled={!draft.trim() || draft.length > 600 || mic !== "off"}
           >
             <ArrowUp size={18} />
           </button>
         )}
       </form>
+      {teachBack && (
+        <small role="status">
+          {draft.length > 600
+            ? "Shorten your explanation by " +
+              (draft.length - 600) +
+              " characters before sending."
+            : draft.length + "/600 · Send for feedback and a drawing"}
+        </small>
+      )}
     </section>
   );
 }

@@ -2,18 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { Play, RotateCcw, Square, X } from "lucide-react";
 import { readCue } from "../api";
 import type { LessonSession } from "./lesson";
+import type { LessonLine, TeachBackResult } from "./teachBack";
 import { Tutor } from "./Tutor";
 import { clock, type Cue, type Pause, type Region } from "./moment";
 import { Point } from "./Point";
 import "./moment.css";
 
 export function Moment({
+  teaching,
+  onTeachBack,
   session,
   jobId,
   pause,
   leave,
   replaying,
 }: {
+  teaching: boolean;
+  onTeachBack?: (result: TeachBackResult) => void;
   session: LessonSession;
   jobId: string;
   pause: Pause;
@@ -28,6 +33,7 @@ export function Moment({
   const [selected, point] = useState<Region>();
   const [blocked, setBlocked] = useState(false);
   const frame = useRef(0);
+  const returnTo = useRef<HTMLElement | null>(null);
   const { video, atMs } = pause;
 
   useEffect(() => {
@@ -57,12 +63,25 @@ export function Moment({
     replaying.current = false;
     setPlaying(false);
     pause.restore();
+    const button = returnTo.current;
+    returnTo.current = null;
+    if (button)
+      frame.current = requestAnimationFrame(() => {
+        if (button.isConnected) button.focus();
+      });
   }
-  function replay() {
+  function replay(source?: LessonLine) {
     if (playing) return stop();
     if (!cue) return;
-    const end = Math.min(cue.endMs / 1000, pause.time);
-    video.currentTime = cue.startMs / 1000;
+    if (source) {
+      const button = document.activeElement;
+      returnTo.current = button instanceof HTMLElement ? button : null;
+      video.scrollIntoView({ block: "nearest" });
+    }
+    const end = source
+      ? source.endMs / 1000
+      : Math.min(cue.endMs / 1000, pause.time);
+    video.currentTime = (source?.atMs ?? cue.startMs) / 1000;
     setPlaying(true);
     setBlocked(false);
     replaying.current = true;
@@ -90,7 +109,9 @@ export function Moment({
       <div className="moment-row">
         <span className="moment-time">{clock(pause.time)}</span>
         <strong>
-          {cue?.heading || (cue ? "Scene " + cue.scene : "Lesson paused")}
+          {teaching
+            ? cue?.title || "Teach back"
+            : cue?.heading || (cue ? "Scene " + cue.scene : "Lesson paused")}
         </strong>
         <button
           type="button"
@@ -111,6 +132,12 @@ export function Moment({
           </p>
         ) : !cue ? (
           <p>Finding your place…</p>
+        ) : teaching ? (
+          <p>
+            {cue.tutor
+              ? "Explain the main idea to a friend. What happens and why?"
+              : "Teach-back is unavailable for this lesson."}
+          </p>
         ) : quote ? (
           <p lang={cue.language} dir="auto">
             {quote}
@@ -120,7 +147,7 @@ export function Moment({
         )}
         {blocked && <p>Replay unavailable. Your place is saved.</p>}
       </div>
-      {cue && cue.history.length > (cue.phrase ? 0 : 1) && (
+      {!teaching && cue && cue.history.length > (cue.phrase ? 0 : 1) && (
         <details>
           <summary>Earlier in this scene</summary>
           <p lang={cue.language} dir="auto">
@@ -130,7 +157,7 @@ export function Moment({
       )}
       {cue?.tutor && (
         <div inert={playing}>
-          {!playing && (
+          {!playing && !teaching && (
             <Point
               video={video}
               regions={cue.regions}
@@ -140,6 +167,7 @@ export function Moment({
             />
           )}
           <Tutor
+            teachBack={teaching ? { onResult: onTeachBack, replay } : undefined}
             session={session}
             jobId={jobId}
             cue={cue}
@@ -149,8 +177,9 @@ export function Moment({
         </div>
       )}
       <div className="moment-row">
-        {cue?.phrase && atMs - cue.startMs > 150 && (
-          <button type="button" disabled={busy} onClick={replay}>
+        {(playing ||
+          (!teaching && cue?.phrase && atMs - cue.startMs > 150)) && (
+          <button type="button" disabled={busy} onClick={() => replay()}>
             {playing ? (
               <>
                 <Square size={14} /> Stop replay

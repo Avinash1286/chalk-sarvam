@@ -23,7 +23,7 @@ export function listen(
   jobId: string,
   atMs: number,
   language: string,
-  onTranscript: (text: string, final: boolean) => void,
+  onTranscript: (text: string, final: boolean, id: string) => void,
   onStop: (reason: string) => void,
   onReady: () => void,
 ) {
@@ -72,7 +72,7 @@ export function listen(
         !finished.has(event.id)
       ) {
         if (event.type === "final") finished.add(event.id);
-        onTranscript(event.text, event.type === "final");
+        onTranscript(event.text, event.type === "final", event.id);
       }
     } catch {
       unavailable();
