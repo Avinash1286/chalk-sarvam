@@ -45,6 +45,11 @@ def multipart(request):
         ("mr-IN", "प्रकाश पसरतो."),
         ("ta-IN", "ஒளி சிதறுகிறது."),
         ("te-IN", "కాంతి చెల్లాచెదురవుతుంది."),
+        ("gu-IN", "પ્રકાશ વિખેરાય છે."),
+        ("kn-IN", "ಬೆಳಕು ಚದುರುತ್ತದೆ."),
+        ("ml-IN", "പ്രകാശം ചിതറുന്നു."),
+        ("pa-IN", "ਰੌਸ਼ਨੀ ਖਿੰਡ ਜਾਂਦੀ ਹੈ।"),
+        ("od-IN", "ଆଲୋକ ବିଚ୍ଛୁରିତ ହୁଏ।"),
     ],
 )
 def test_same_language_for_audio_and_word_evidence(tmp_path, language, script):

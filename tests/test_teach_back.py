@@ -73,8 +73,13 @@ def test_retry_isolated_from_live_questions_and_grounded_in_lesson_and_notes():
     assert schema["feedback"]["properties"]["line"]["maximum"] == 2
     system, source = body["messages"]
     assert "Hindi" in system["content"] and "misconception" in system["content"]
+    assert "A correct first step" in system["content"]
+    assert "ALL steps and feedback" in system["content"]
+    assert "हिन्दी" in system["content"]
     assert "My first answer" not in system["content"]
-    assert json.loads(source["content"]) == {
+    material = json.loads(source["content"])
+    assert "हिन्दी" in material.pop("reply_in")
+    assert material == {
         "title": "Spoon",
         "lesson": {"1": LINES[0]["text"], "2": LINES[1]["text"]},
         "current_attempt": BODY["question"],

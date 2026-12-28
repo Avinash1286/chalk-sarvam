@@ -2,6 +2,7 @@
 import { pathFlow } from "../studio/tests/paths.mjs";
 import { progressFlow } from "../studio/tests/progress.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMedia } from "./media-events.mjs";
@@ -25,10 +26,13 @@ if (voiceFile) {
   assert.ok(voiceMs > 0 && voiceMs < 25000);
   assert.ok(!live || (fresh && topics.length === 1));
 }
+const trial = fresh && process.env.BENCH_OUTPUT;
+const fromNotes = Boolean(trial && process.env.CHECK_NOTES);
 const dir =
+  trial ||
   "outputs/studio-" +
-  mode +
-  (fresh ? "/" + new Date().toISOString().replaceAll(":", "-") : "");
+    mode +
+    (fresh ? "/" + new Date().toISOString().replaceAll(":", "-") : "");
 await mkdir(dir, { recursive: true });
 if (fresh) console.log("Private benchmark report: " + dir + "/report.json");
 const browser = await chromium.launch({
@@ -68,10 +72,18 @@ page.on("console", (msg) => {
 // Permit exactly one provider-backed action per explicit button click. This also
 // catches accidental auto-submit on transcription and duplicate clicks before spending.
 let expectedPost;
+let analyzeOnce = false;
 await page.route("**/*", (route) => {
   const req = route.request();
   const { origin, pathname } = new URL(req.url());
   if (origin !== base) return route.abort();
+  if (trial && req.method() === "POST" && pathname.endsWith("/analyze")) {
+    if (!analyzeOnce) {
+      report.errors.push("Unexpected or duplicate analysis");
+      return route.abort();
+    }
+    analyzeOnce = false;
+  }
   if (
     req.method() === "POST" &&
     (pathname === "/v1/dictation" ||
@@ -288,13 +300,25 @@ async function lesson(index) {
     : null;
   await page.getByLabel("Target length").selectOption(String(seconds));
   await selectLanguage(run.language);
-  if (!live && index === 0) {
+  if ((!live || fromNotes) && index === 0) {
+    const attaching = Date.now();
+    step = "attach-" + index;
     await button("Attach PDF").click();
     await page.locator('input[type="file"][aria-label="Upload PDF"]').setInputFiles(process.env.CHECK_NOTES);
     await button("Key concepts").click();
     await page.getByLabel("I agree to paid analysis with Sarvam").check();
+    analyzeOnce = fromNotes;
     await button("Analyze notes").click();
-    await page.getByRole("heading", { name: "A quarter", exact: true }).waitFor();
+    if (fromNotes) {
+      const outline = page.getByRole("heading", { name: "Key concepts", exact: true });
+      await outline.or(page.getByRole("alert")).first().waitFor({ timeout: 210000 });
+      assert.ok(await outline.isVisible());
+      assert.equal(analyzeOnce, false);
+      run.notesReadyMs = Date.now() - attaching;
+      await screenshot("outline");
+    } else {
+      await page.getByRole("heading", { name: "A quarter", exact: true }).waitFor();
+    }
     await button("Attach notes").click();
     await page.getByLabel("Study mode").selectOption("teach");
     assert.ok(await button("Generate video").isEnabled());
@@ -431,6 +455,7 @@ async function lesson(index) {
       }
       if (!recovery) {
         const body = accepted.request().postDataJSON();
+        if (fromNotes) assert.equal(body.study?.mode, "teach");
         assert.equal(body.seconds, seconds);
         assert.equal(body.topic, topics[index]);
         assert.equal(body.language, run.language);
@@ -468,6 +493,11 @@ async function lesson(index) {
         assert.equal(row.details.study.mode,"teach");
         assert.deepEqual(row.sourceIds,[["c1"],["c2"]]);
       }
+      if (fromNotes) {
+        assert.equal(row.details.study.mode, "teach");
+        assert.ok(row.sourceIds?.length > 0 && row.sourceIds.every((ids) => ids.length > 0));
+        run.citedScenes = row.sourceIds.length;
+      }
       assert.equal(row.details.language, run.language);
       assert.equal(row.details.voice, run.voice);
       assert.equal(row.details.topic, topics[index].normalize());
@@ -501,6 +531,7 @@ async function lesson(index) {
   assert.equal(range.status(), 206);
   assert.ok(file.subarray(0, 512).equals(await range.body()));
   run.downloadBytes = file.length;
+  if (trial) run.downloadSha256 = createHash("sha256").update(file).digest("hex");
   if (!live && index === 0) {
     step = "source-pages";
     await button("Sources").click();
@@ -693,7 +724,8 @@ async function gallery(items) {
   });
   await chooser.getByRole("button", { name: /Blue arrow/ }).click();
   await page.getByLabel("Explanation level").selectOption("advanced");
-  await page.getByLabel("Ask and answer in").selectOption("hi-IN");
+  await page.getByLabel("Speak to Chalk in").selectOption("en-IN");
+  await page.getByLabel("Answer in").selectOption("hi-IN");
   await button("Explain this part").click();
   assert.equal(await ask.inputValue(), "What does this part do?");
   await ask.fill("");
@@ -707,6 +739,7 @@ async function gallery(items) {
   await button("Stop answer").waitFor({ state: "hidden", timeout: 20000 });
   await button(/1 · Motion/).click();
   assert.equal(requests[0].language, "hi-IN");
+  assert.equal(requests[0].questionLanguage, "en-IN");
   assert.equal(requests[0].region, "s01:g001");
   assert.equal(requests[0].level, "advanced");
   await button("Replay this step").click();
@@ -714,7 +747,7 @@ async function gallery(items) {
   assert.equal(requests.length, 1);
   await button("Ask about step 1").click();
   assert.match(await ask.inputValue(), /Left to right/);
-  await page.getByLabel("Ask and answer in").selectOption("en-IN");
+  await page.getByLabel("Answer in").selectOption("en-IN");
   await page.locator(".chalk-point button").click();
   assert.equal(
     await page.locator(".chalk-steps [aria-pressed=true]").count(),

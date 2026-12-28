@@ -43,7 +43,7 @@ For UI development run `npm run dev` and visit the loopback address printed by V
 ## Using Studio
 
 - Choose a language, then type a question or select the microphone. Use localhost or HTTPS and allow microphone access when prompted. Speak for up to 25 seconds. Stop to send the clip for transcription, or cancel while recording to discard it. Check the editable draft before submitting. Enter submits, Shift+Enter adds a line.
-- The picker controls both voice input and the lesson. Choose English, Hindi, Bengali, Marathi, Tamil or Telugu. You can also type in a different language. Open **Options** to change the compatible voice, pace or image quality. Changing languages selects a matching default speaker.
+- The picker controls both voice input and the lesson. Choose English, Hindi, Bengali, Marathi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi or Odia. You can also type in a different language. Open **Options** to change the compatible voice, pace or image quality. Changing languages selects a matching default speaker.
 - **Settings** saves defaults for new chats. The normal defaults are one minute, Aparna, normal pace and Pruna quality mode. Standard uses speed mode. Both modes use prompt enhancement.
 - The sidebar tracks pending and finished jobs. The progress bar counts scenes whose complete audio intervals are covered by published segments. The first scene can begin playing before that count advances. The short rotating captions are decorative.
 - Automatic playback starts on the submitting tab once the measured buffer is sufficient. The fast path also needs a confirmed asset checkpoint and two intervals of progress. If the next scene is slow, Studio builds a larger reserve. If the browser restricts sound, use the player prompt. Returning to an existing chat leaves playback under your control.
@@ -210,3 +210,11 @@ Pause after several parts of a drawing have appeared and select **Pause & review
 These rounds are graded locally. They use the current video frame and the original region map. They never send the image to a model. An early pause, missing region data, or too few distinct targets can leave a scene with no fair question. In that case, continue to the next drawing.
 
 For a different challenge, select a visible part with the private tutor enabled. Open **What if something changes?** and enter one change and a prediction. **Ask Chalk to check** requests an explanation and drawing from the tutor. This is a live tutor turn, separate from local scoring. The tutor can explain missing assumptions when the prediction cannot be evaluated.
+
+### Ask and study in other languages
+
+In private Studio, use **Speak to Chalk in** for the microphone and **Answer in** for narration, feedback and drawing labels. The microphone follows the answer language until you choose a separate one. For example, you can explain a lesson in English and ask for the correction in Hindi. Printed units and powers remain visible while narration reads them in words where supported.
+
+For a private PDF practice question, choose a language and **Translate this question**. The private tutor worker asks Sarvam 105B to translate the question, its choices and the explanation together. Switching language retains your answer. The original choice indices still determine correctness. The glossary only shows pairs found in both versions. If a translation loses a numeric value or other protected symbol, the service keeps the original. Translation and live tutoring require the private tutor configuration. Public gallery translations are prepared separately and never call a provider while you study.
+
+The [private benchmark guide](scripts/BENCHMARK.md) explains the five additional language cases, six streaming cases and cost controls. The public prompt controls preview 14 languages. The public gallery still has six recorded languages.

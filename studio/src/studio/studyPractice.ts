@@ -11,6 +11,22 @@ export type Exercise = {
   scene: number;
   startMs: number;
 };
+export type Translation = Pick<
+  Exercise,
+  "question" | "choices" | "explanation"
+> & {
+  terms: { original: string; translated: string }[];
+};
+
+// Switching languages changes only the display. The canonical exercise and
+// round own the correct choice, all attempts, the page and the replay cue.
+export function translatedExercise(item: Exercise, translation?: Translation) {
+  if (!translation || item.choices.length !== translation.choices.length)
+    return item;
+  const { question, choices, explanation } = translation;
+  return { ...item, question, choices, explanation };
+}
+
 export type Round = {
   items: Exercise[];
   index: number;

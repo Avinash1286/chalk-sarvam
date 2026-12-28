@@ -4,6 +4,7 @@ import type { Level, Intent } from "./lesson";
 export type Exchange = { question: string; answer: string };
 export type Ask = {
   language: string;
+  questionLanguage?: string;
   region?: string;
   question: string;
   previous: Exchange[];

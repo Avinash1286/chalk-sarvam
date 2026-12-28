@@ -14,6 +14,8 @@ from .control import settings
 from .live_board import Turn, answer
 from .live_gateway import TurnResponse
 from .live_voice import speak, worker_listen
+from .practice_translation import TranslationRequest, translate
+from .sarvam import ReplyError
 from .semantic_notes import SemanticUnavailable, retrieve
 
 
@@ -32,12 +34,24 @@ def worker(secret: str, key: str, *, transport=None):
     app = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
     worker_listen(app, secret, key)
 
-    @app.post("/turn")
-    async def teach(request: Request, turn: Turn):
+    def verify(request: Request):
         if not secrets.compare_digest(
             request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
         ):
             raise HTTPException(401)
+
+    @app.post("/translate-practice")
+    async def translation(request: Request, task: TranslationRequest):
+        verify(request)
+        try:
+            async with asyncio.timeout(24):
+                return await translate(app.state.client, key, task)
+        except (httpx.HTTPError, ReplyError, TimeoutError, ValueError, TypeError, AttributeError):
+            raise HTTPException(502, "Translation unavailable.") from None
+
+    @app.post("/turn")
+    async def teach(request: Request, turn: Turn):
+        verify(request)
 
         async def events():
             try:

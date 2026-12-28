@@ -14,7 +14,9 @@ import {
   answerQuestion,
   replayRange,
   startRound,
+  translatedExercise,
   type Exercise,
+  type Translation,
 } from "./studyPractice";
 
 const secondary =
@@ -32,6 +34,7 @@ type Props = {
 
 export function Practice(props: Props) {
   const [items, setItems] = useState<Exercise[]>();
+  const [languages, setLanguages] = useState<Record<string, string>>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const { job, visible } = props;
@@ -45,11 +48,14 @@ export function Practice(props: Props) {
       }
     }
     window.addEventListener("chalk-document-removed", removed);
-    void request<{ items: Exercise[] }>(
+    void request<{ items: Exercise[]; languages?: Record<string, string> }>(
       "jobs/" + encodeURIComponent(job.id) + "/practice",
     )
       .then((data) => {
-        if (!stale) setItems(data.items);
+        if (!stale) {
+          setItems(data.items);
+          setLanguages(data.languages);
+        }
       })
       .catch((err) => {
         if (stale) return;
@@ -80,7 +86,7 @@ export function Practice(props: Props) {
           </button>
         </p>
       ) : items?.length ? (
-        <Quiz items={items} {...props} />
+        <Quiz key={job.id} items={items} languages={languages} {...props} />
       ) : (
         <p role="status">
           {items
@@ -94,12 +100,13 @@ export function Practice(props: Props) {
 
 function Quiz({
   items,
+  languages,
   job,
   videoRef,
   onSeek,
   locked,
   visible,
-}: Props & { items: Exercise[] }) {
+}: Props & { items: Exercise[]; languages?: Record<string, string> }) {
   const [round, setRound] = useState(() => startRound(items));
   const memory = useMemory();
   const [playing, setPlaying] = useState(false);
@@ -108,7 +115,34 @@ function Quiz({
   const heading = useRef<HTMLHeadingElement>(null);
   const feedback = useRef<HTMLDivElement>(null);
   const { index, picked, revealed, missed } = round;
-  const item = round.items[index];
+  const [language, setLanguage] = useState("");
+  const [copies, setCopies] = useState<Record<string, Translation>>({});
+  const [pending, setPending] = useState("");
+  const [unavailable, setUnavailable] = useState("");
+  const source = round.items[index];
+  const cacheKey = source?.id + ":" + language;
+  const copy = copies[cacheKey];
+  const item = source && translatedExercise(source, copy);
+  async function translate() {
+    if (!source || !language || copy || pending) return;
+    setPending(cacheKey);
+    setUnavailable("");
+    try {
+      const result = await request<Translation>(
+        "jobs/" + encodeURIComponent(job.id) + "/practice/translation",
+        "POST",
+        { concept: source.id, language },
+        crypto.randomUUID(),
+      );
+      if (result.choices.length !== source.choices.length)
+        throw new Error("Missing choices");
+      setCopies((saved) => ({ ...saved, [cacheKey]: result }));
+    } catch {
+      setUnavailable(cacheKey);
+    } finally {
+      setPending("");
+    }
+  }
   const total = round.items.length;
   useLayoutEffect(() => {
     if (visible)
@@ -250,9 +284,46 @@ function Quiz({
       <p className="text-xs text-muted-foreground">
         Question {index + 1} of {total} · Page {item.page}
       </p>
+      {languages && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex flex-wrap items-center gap-2">
+            Practice language
+            <select
+              className="min-h-10 rounded-xl border bg-card px-2"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+            >
+              <option value="">Original</option>
+              {Object.entries(languages).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {language && !copy && (
+            <button
+              type="button"
+              className={secondary}
+              disabled={!!pending}
+              onClick={() => void translate()}
+            >
+              {pending === cacheKey
+                ? "Translating…"
+                : "Translate this question"}
+            </button>
+          )}
+          {unavailable === cacheKey && (
+            <p role="alert">Translation unavailable. Showing the original.</p>
+          )}
+          {copy && (
+            <span role="status">Translated · Replay uses lesson audio</span>
+          )}
+        </div>
+      )}
       <h3 ref={heading} tabIndex={-1} className="font-semibold">
         {flash && "Explain this idea in your own words. "}
-        <bdi>{item.question}</bdi>
+        <bdi lang={copy && language}>{item.question}</bdi>
       </h3>
       {flash ? (
         !revealed && (
@@ -285,7 +356,9 @@ function Quiz({
               }
             >
               <strong>{String.fromCharCode(65 + i)}</strong>
-              <bdi className="min-w-0">{choice}</bdi>
+              <bdi className="min-w-0" lang={copy && language}>
+                {choice}
+              </bdi>
             </button>
           ))}
         </div>
@@ -313,11 +386,27 @@ function Quiz({
                     String.fromCharCode(65 + item.answer!)}
             </strong>
             {!flash && !correct && (
-              <p dir="auto" className="font-medium">
+              <p dir="auto" className="font-medium" lang={copy && language}>
                 {item.choices[item.answer!]}
               </p>
             )}
-            <p dir="auto">{item.explanation}</p>
+            <p dir="auto" lang={copy && language}>
+              {item.explanation}
+            </p>
+            {copy && copy.terms.length > 0 && (
+              <dl className="mt-2 border-t pt-2">
+                {copy.terms.map(({ original, translated }, i) => (
+                  <div className="flex flex-wrap items-baseline gap-2" key={i}>
+                    <dt className="font-medium" dir="auto">
+                      {original}
+                    </dt>
+                    <dd lang={language} dir="auto">
+                      {translated}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </div>
           {playError && <p role="alert">{playError}</p>}
           <div className="flex flex-wrap gap-2">

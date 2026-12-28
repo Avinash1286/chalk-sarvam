@@ -35,6 +35,14 @@ function setup(t) {
   return { db, clips, status, claim };
 }
 
+for (const language of ["gu-IN", "kn-IN", "ml-IN", "pa-IN", "od-IN"]) {
+  test("keep " + language + " intact on the worker claim", async (t) => {
+    const { db, claim } = setup(t);
+    await db.mutation(api.dictate, { ...clip, language });
+    assert.equal((await claim()).language, language);
+  });
+}
+
 test("only the gateway can submit clips and only a worker can claim their bytes", async (t) => {
   const { db, clips } = setup(t);
   const gateway = "g".repeat(40);

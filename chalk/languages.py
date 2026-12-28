@@ -3,7 +3,19 @@
 from dataclasses import dataclass
 from typing import Literal
 
-type Language = Literal["en-IN", "hi-IN", "bn-IN", "mr-IN", "ta-IN", "te-IN"]
+type Language = Literal[
+    "en-IN",
+    "hi-IN",
+    "bn-IN",
+    "mr-IN",
+    "ta-IN",
+    "te-IN",
+    "gu-IN",
+    "kn-IN",
+    "ml-IN",
+    "pa-IN",
+    "od-IN",
+]
 DEFAULT_LANGUAGE: Language = "en-IN"
 
 
@@ -78,6 +90,53 @@ LANGUAGES: dict[Language, LanguageProfile] = {
             "tarun_te_narration": "Tarun · Narration",
         },
         words_per_minute=96,
+    ),
+    "gu-IN": LanguageProfile(
+        "Gujarati",
+        "ગુજરાતી",
+        "Gujarati",
+        {
+            "pooja_gu_conversational": "Pooja · Conversational",
+            "bhavik_gu_conversation": "Bhavik · Conversational",
+        },
+    ),
+    "kn-IN": LanguageProfile(
+        "Kannada",
+        "ಕನ್ನಡ",
+        "Kannada",
+        {
+            "hamsa_kn_narration": "Hamsa · Narration",
+            "prajwal_kn_narration": "Prajwal · Narration",
+        },
+        words_per_minute=102,
+    ),
+    "ml-IN": LanguageProfile(
+        "Malayalam",
+        "മലയാളം",
+        "Malayalam",
+        {
+            "anagha_ml_companion": "Anagha · Companion",
+            "midhun_ml_companion": "Midhun · Companion",
+        },
+        words_per_minute=114,
+    ),
+    "pa-IN": LanguageProfile(
+        "Punjabi",
+        "ਪੰਜਾਬੀ",
+        "Gurmukhi",
+        {
+            "harpreet_pa_narration": "Harpreet · Narration",
+            "anand_pa_conversation": "Anand · Conversational",
+        },
+    ),
+    "od-IN": LanguageProfile(
+        "Odia",
+        "ଓଡ଼ିଆ",
+        "Oriya",  # Unicode letter names for the Odia script begin with ORIYA.
+        {
+            "jyotirmayee_or_edtech": "Jyotirmayee · Tutor",
+            "debasish_or_narration": "Debasish · Narration",
+        },
     ),
 }
 DEFAULT_VOICE = LANGUAGES[DEFAULT_LANGUAGE].default_voice

@@ -238,7 +238,10 @@ def create_app(env=None, *, control=None):
 
     @app.get("/v1/jobs/{job}/practice")
     def questions(job: str, owner: str = Depends(auth)):
-        return practice(service, owner, job)
+        data = practice(service, owner, job)
+        if enabled(env):
+            data["languages"] = {code: p.native_name for code, p in LANGUAGES.items()}
+        return data
 
     @app.get("/v1/jobs/{job}/context")
     def context(

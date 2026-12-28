@@ -392,6 +392,11 @@ def test_explain_the_evidence_behind_a_notes_answer():
         ("bn-IN", "এমন কেন হয়?", "Bengali"),
         ("ta-IN", "இது ஏன் நடக்கிறது?", "Tamil"),
         ("te-IN", "ఇలా ఎందుకు జరుగుతుంది?", "Telugu"),
+        ("gu-IN", "આવું કેમ થાય છે?", "Gujarati"),
+        ("kn-IN", "ಹೀಗೆ ಏಕೆ ಆಗುತ್ತದೆ?", "Kannada"),
+        ("ml-IN", "ഇങ്ങനെ എന്തുകൊണ്ട് സംഭവിക്കുന്നു?", "Malayalam"),
+        ("pa-IN", "ਇਹ ਕਿਉਂ ਹੁੰਦਾ ਹੈ?", "Gurmukhi"),
+        ("od-IN", "ଏମିତି କାହିଁକି ହୁଏ?", "Oriya"),
     ],
 )
 def test_spoken_why_retains_the_condition_across_languages(language, question, script):
@@ -415,6 +420,26 @@ def test_spoken_why_retains_the_condition_across_languages(language, question, s
     assert all(text in focus for text in (question, prior["question"], f"{script} script"))
     assert "one reason deeper" in focus
     assert turn.cue["language"] == "en-IN"
+
+
+def test_question_lesson_and_reply_languages_can_all_differ():
+    prior = {"question": "What if the string is longer?", "answer": "The period increases."}
+    turn = Turn(
+        request={
+            **BODY,
+            "question": "असं का होतं?",
+            "spoken": True,
+            "questionLanguage": "mr-IN",
+            "language": "gu-IN",
+            "previous": [prior],
+        },
+        cue={"language": "ta-IN", "title": "தனிஊசல்"},
+    )
+    messages = request_body(turn)["messages"]
+    assert "one reason deeper" in messages[-1]["content"]
+    assert "Gujarati script" in messages[-1]["content"]
+    assert "असं का होतं?" in messages[-1]["content"]
+    assert "தனிஊசல்" in messages[1]["content"]
 
 
 def test_explicit_subject_overrides_a_stale_selection_and_previous_answer():

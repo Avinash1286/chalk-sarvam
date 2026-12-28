@@ -17,6 +17,7 @@ from .languages import LANGUAGES, Language
 from .live_context import context_at
 from .live_gateway import WORKER, admit, enabled, finish
 from .live_speech import Ear, SpeechError, Voice
+from .pronunciation import spoken_notation
 
 
 async def _phrase(voice: Voice, text: str) -> str:
@@ -65,7 +66,7 @@ async def speak(events, key, language):
                 yield {**event, "audioPending": True}
                 try:
                     voice = await connection
-                    pcm = await _phrase(voice, event["step"]["say"])
+                    pcm = await _phrase(voice, spoken_notation(event["step"]["say"], language))
                 except SpeechError:
                     # No blind retry of this utterance or reconnect for later steps.
                     failed = True

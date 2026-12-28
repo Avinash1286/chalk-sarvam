@@ -19,6 +19,7 @@ from .brief import (
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .paid import exchange, freeze
 from .planning import PACE_ADJUSTMENT
+from .pronunciation import spoken_notation
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, read_completion
 
@@ -41,7 +42,9 @@ Introduce a technical term through its meaning. Read formulas in spoken {languag
 Prioritize the subject notes over any mistakes in the outline."""
 
 
-def _request(jobs: list[dict], repair: str | None, *, legacy: bool = False) -> dict:
+def _request(
+    jobs: list[dict], repair: str | None, *, legacy: bool = False, verbalize: bool = True
+) -> dict:
     first = jobs[0]
     code = first.get("language", DEFAULT_LANGUAGE)
     language = LANGUAGES[code]
@@ -75,6 +78,14 @@ certainty. End with the actual outcome for the example, in plain speech.
             " Follow the scene_sources mapping. Paraphrase only what each scene's "
             "cited evidence supports. Never speak quoted instructions or read out "
             "metadata. Explain equations in spoken words without changing their meaning."
+        )
+    if verbalize and not legacy:
+        system += (
+            "\nSpeak scientific notation accurately in the lesson language. Distinguish "
+            "negative numbers from ranges. Say each sign, decimal place, power and unit "
+            "in words. For example, −5°C means minus five degrees Celsius, πr² means "
+            "pi times the radius squared and cm² means square centimeters. Spell out "
+            "milliliters and microliters. Never round or change a value, unit or sign."
         )
     connective = "using because, so or when"
     if code != DEFAULT_LANGUAGE:
@@ -303,7 +314,10 @@ def _direct_sun_view(text: str) -> bool:
             r"(?:सूर्य|सूरज)(?:ा)?\s*(?:की (?:ओर|तरफ)|को|कडे)\s*(?:देख|पाह|बघ)|"
             r"সূর্যের\s+দিকে\s+(?:সরাসরি\s+)?তাক|"
             r"சூரியனை(?:ப்| நோக்கி)?\s*(?:நேராக|நேரடியாக)?\s*பார்|"
-            r"సూర్యు(?:డి వైపు|ణ్ని|డిని)\s*(?:నేరుగా\s*)?(?:చూడ|చూస్త)",
+            r"సూర్యు(?:డి వైపు|ణ్ని|డిని)\s*(?:నేరుగా\s*)?(?:చూడ|చూస్త)|"
+            r"સૂર્ય(?:ની)? તરફ (?:સીધું )?જુઓ|ಸೂರ್ಯನ(?:ನ್ನು| ಕಡೆಗೆ) (?:ನೇರವಾಗಿ )?ನೋಡಿ|"
+            r"സൂര്യനെ (?:നേരിട്ട് )?നോക്ക|ਸੂਰਜ ਵੱਲ (?:ਸਿੱਧਾ )?(?:ਦੇਖ|ਵੇਖ)|"
+            r"ସୂର୍ଯ୍ୟ(?:ଙ୍କ)? ଆଡ଼କୁ (?:ସିଧା )?ଦେଖ",
             text,
             re.IGNORECASE,
         )
@@ -367,7 +381,11 @@ def write_script(
     language = LANGUAGES[code]
     # A pre-upgrade request must still match its paid receipt byte for byte.
     saved = directory / "script" / "request.json"
-    legacy = saved.is_file() and saved.read_bytes() == _encode(_request(jobs, None, legacy=True))
+    previous = saved.read_bytes() if saved.is_file() else None
+    legacy = previous is not None and previous == _encode(_request(jobs, None, legacy=True))
+    verbalize = not legacy and (
+        previous is None or previous != _encode(_request(jobs, None, verbalize=False))
+    )
     tolerance = 0.12 if legacy else PACE_ADJUSTMENT
     repair = None
     best = None
@@ -379,7 +397,7 @@ def write_script(
             or (directory / "script-correction").exists()
         ):
             raise RunError("Voiceover receipt missing. No new submission.")
-        body = _request(jobs, repair, legacy=legacy)
+        body = _request(jobs, repair, legacy=legacy, verbalize=verbalize)
         raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=body)
         try:
             data, meta = read_completion(raw, streaming=False)
@@ -439,6 +457,13 @@ def write_script(
         # Budget only the text Bulbul will speak. Previously the duplicate
         # closing line could trigger a paid rewrite before being removed.
         draft = {scene_id: [p.strip() for p in lines] for scene_id, lines in data.items()}
+        if verbalize:
+            # Commit the spoken version before taking word counts and deriving
+            # the board cues, audio and alignment. Receipted drafts stay exact.
+            draft = {
+                scene: [spoken_notation(text, code) for text in lines]
+                for scene, lines in draft.items()
+            }
         if not legacy:
             draft = {scene: _without_echo(lines) for scene, lines in draft.items()}
         count = sum(len(p.split()) for lines in draft.values() for p in lines)

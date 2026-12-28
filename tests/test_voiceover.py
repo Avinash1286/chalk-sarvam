@@ -5,9 +5,11 @@ import pytest
 
 from chalk.brief import neuron_pair, visual_key, wrong_synapse_path
 from chalk.direction import direct
+from chalk.languages import LANGUAGES
 from chalk.lesson import LessonPlan, LessonRequest
 from chalk.paid import exchange
 from chalk.planning import director_inputs
+from chalk.pronunciation import spoken_notation
 from chalk.run import RunError
 from chalk.sarvam import ENDPOINT
 from chalk.voiceover import _request, _without_echo, write_script
@@ -117,6 +119,60 @@ def test_pre_upgrade_voiceover_keeps_its_selected_correction(tmp_path, jobs, sho
                 body=_request(jobs, note, legacy=True),
             )
         assert write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path) == corrected
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_unambiguous_scientific_signs_and_powers_are_spoken_once(language):
+    signed = spoken_notation("−5°C", language)
+    assert signed != "5°C" and "−" not in signed
+    assert signed == spoken_notation("-5°C", language)
+    assert signed == spoken_notation(signed, language)
+    assert spoken_notation("−5°C to −5°C", language) == f"{signed} to {signed}"
+    squared = spoken_notation("r²", language)
+    assert squared == spoken_notation("r^2", language)
+    assert squared.startswith("r ") and squared != spoken_notation("r³", language)
+    unchanged = "5–12°C, 5-12°C, Ca²⁺, 2026-12-28, SARS-CoV-2."
+    assert spoken_notation(unchanged, language) == unchanged
+
+
+def test_circle_and_scientific_notation():
+    script = "πr² is 19.63 cm². The volume is 1 m³. Use 10⁻³ and 8−3."
+    assert spoken_notation(script, "en-IN") == (
+        "pi r squared is 19.63 square centimeters. The volume is 1 cubic meter. "
+        "Use 10 to the power of minus 3 and 8 minus 3."
+    )
+    assert (
+        spoken_notation("1 mL equals 1000 μL.", "en-IN") == "1 milliliter equals 1000 microliters."
+    )
+    assert spoken_notation("9.8 m/s²", "en-IN") == "9.8 meters per second squared"
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_canonical_spoken_draft_replays_without_changing_older_receipts(
+    tmp_path, jobs, short_draft, old
+):
+    draft = {scene: [*lines, "The temperature is −5°C."] for scene, lines in short_draft.items()}
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        return answer(draft)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        if old:
+            exchange(
+                tmp_path / "script",
+                client=client,
+                key=KEY,
+                url=ENDPOINT,
+                body=_request(jobs, None, verbalize=False),
+            )
+        for _ in range(2):
+            script = write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path)
+            assert script["s01"][-1] == (
+                "The temperature is −5°C." if old else "The temperature is minus 5°C."
+            )
+    assert len(calls) == 1
 
 
 def test_missing_script_record_cannot_trigger_new_paid_request(tmp_path, jobs):

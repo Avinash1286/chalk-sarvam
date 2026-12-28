@@ -20,6 +20,7 @@ export type LessonSession = {
   level: Level;
   language?: string;
   attempts?: number;
+  microphoneLanguage?: string;
   notes: Note[];
 };
 export function newSession(): LessonSession {

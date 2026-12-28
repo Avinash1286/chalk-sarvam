@@ -393,3 +393,14 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - Cards keep source references and short grade histories. Ownership, concurrent grades and cleanup are checked in Convex. Reviews use server time. A second success before the due date cannot skip an interval.
 - Original video stills support location recall. Label cards cover the text until reveal. Sequence cards shuffle their clues separately from the answer. Unavailable mappings fall back to recall from the original explanation.
 - Verification covers account isolation, deletion, retry keys, early practice, typed answers, scene boundaries, phone layout, reload and a paused return to the same frame.
+
+## Stage 22 · Languages and pronunciation
+
+- Added Gujarati, Kannada, Malayalam, Punjabi and Odia to private Studio. The tutor separates microphone language from spoken and drawn feedback. The visual practice interface remains in English and can show the recorded phrases in their original scripts.
+- Private PDF practice now supports a translated view with verified terminology pairs and stable grading. In testing, the model sometimes returned the English question with just a translated glossary. A shorter instruction, a native-language request and higher reasoning produced usable Hindi and Punjabi versions of a pendulum question, including the units. A separate Gujarati practice translation timed out and was not resubmitted.
+- In a synthetic English-to-Hindi teach-back test, the first response had English speech and Hindi feedback. After the prompt correction, the tutor produced Hindi speech, diagram labels and feedback. The heading was still in English, so the requested script now also follows the transcript. The first drawing took 844 ms and the first complete audio phrase took 1,594 ms from the tutor request, excluding dictation and playback.
+- A 17.46-second English synthesis check preserved both negative temperatures, the squared radius and the square-centimeter unit. More technical notation and regional pronunciation still need review. Live lesson testing is documented separately from these short checks.
+
+- The paired assessment probes are developmental examples. An early Hindi response showed a correction but marked the answer understood. The evaluator now checks contradictions first. In the last paired check, it identified the wrong claim in English and Hindi and accepted the revised English explanation. The revised Hindi turn returned three drawings but exceeded the bounded board parser before verified feedback arrived. Incomplete feedback earns no grade. This remains a limitation, and tutor assessments should be treated as guidance.
+
+- [Five new languages](LANGUAGES.md) were exercised twice with real generation. All ten 1080p lessons streamed to the end in Chrome without waits. The revised median start was 16.486 s. Visual checks found faulty lettering, geometry and late reveals. These examples stay private.

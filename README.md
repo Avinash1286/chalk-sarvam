@@ -51,7 +51,7 @@ Open `runs/sky-01/plan.json` for the story arc and `runs/sky-01/directors.json` 
 |---|---|
 | Seconds | 30, 60, 90, 120, 180 (default), 240 or 300 |
 | Pace | slow, normal (default) or brisk |
-| `--language` | `en-IN` (default), `hi-IN`, `bn-IN`, `mr-IN`, `ta-IN` or `te-IN` |
+| `--language` | `en-IN` (default), `hi-IN`, `bn-IN`, `mr-IN`, `ta-IN`, `te-IN`, `gu-IN`, `kn-IN`, `ml-IN`, `pa-IN` or `od-IN` |
 | Run ID | A fresh identifier for each intended paid generation, such as `sky-01` |
 
 ## Create the illustrated scenes

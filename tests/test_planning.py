@@ -16,7 +16,8 @@ def test_language_budget_supports_short_lessons_at_every_pace(language):
         assert min(words) >= 20
         assert sum(words) == req.target_words
         if pace == "normal":
-            assert req.target_words == {"ta-IN": 51, "te-IN": 48}.get(language, 66)
+            expected = {"ta-IN": 51, "te-IN": 48, "kn-IN": 51, "ml-IN": 57}
+            assert req.target_words == expected.get(language, 66)
 
 
 @pytest.mark.parametrize(

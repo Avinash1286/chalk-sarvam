@@ -67,6 +67,18 @@ def ws(monkeypatch):
     return socket
 
 
+@pytest.mark.parametrize("code", LANGUAGES)
+def test_realtime_speech_uses_endpoint_specific_language_tag(ws, code):
+    ws.feed(BEGIN, END)
+
+    async def listen():
+        async with speech.Ear(KEY, code, []) as ear:
+            return [event async for event in ear.events()]
+
+    assert asyncio.run(listen()) == []
+    assert ws.params["language_code"] == ("or-IN" if code == "od-IN" else code)
+
+
 def test_ear_interrupt_partial_and_exactly_one_final_per_utterance(ws):
     ws.feed(
         BEGIN,

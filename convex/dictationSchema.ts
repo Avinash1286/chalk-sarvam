@@ -8,6 +8,11 @@ export const languageCode = v.union(
   v.literal("mr-IN"),
   v.literal("ta-IN"),
   v.literal("te-IN"),
+  v.literal("gu-IN"),
+  v.literal("kn-IN"),
+  v.literal("ml-IN"),
+  v.literal("pa-IN"),
+  v.literal("od-IN"),
 );
 
 export const dictationTables = {

@@ -15,7 +15,9 @@ from .control import ControlError
 from .documents import snapshot
 from .live_board import Feedback, Question, Turn
 from .live_context import context_at
+from .practice_translation import ExerciseText, Selection, Translation, TranslationRequest
 from .semantic_notes import prepare_search
+from .sources import practice
 
 WORKER = "http://127.0.0.1:8794"
 
@@ -89,6 +91,47 @@ def note_search(service, owner, job, question, scene):
 
 
 def install_live(app, service, env, auth, *, transport=None):
+    @app.post("/v1/jobs/{job}/practice/translation")
+    async def translation(
+        request: Request, job: str, selection: Selection, key: Key, owner: str = Depends(auth)
+    ):
+        browser_write(request)
+        if not enabled(env):
+            raise HTTPException(403, "Live tutoring is disabled.")
+        # Resolve through the owner's existing page selection. Never translate
+        # arbitrary browser text or send grading, timing or document metadata.
+        data = await run_in_threadpool(practice, service, owner, job)
+        item = next((q for q in data["items"] if q["id"] == selection.concept), None)
+        if not item:
+            raise HTTPException(404, "Practice question unavailable.")
+        task = TranslationRequest(
+            language=selection.language,
+            source=ExerciseText(**{field: item[field] for field in ExerciseText.model_fields}),
+        )
+        usage = None
+        receipt = await admit(service, owner, job, key)
+        try:
+            async with httpx.AsyncClient(
+                transport=transport, trust_env=False, timeout=27
+            ) as client:
+                response = await client.post(
+                    WORKER + "/translate-practice",
+                    headers={"Authorization": "Bearer " + env["CHALK_LIVE_SECRET"]},
+                    json=task.model_dump(),
+                )
+                response.raise_for_status()
+                payload = response.json()
+                usage = {
+                    k: int(payload["usage"][k]) for k in ("prompt_tokens", "completion_tokens")
+                }
+                return Translation.model_validate(payload["translation"])
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise HTTPException(
+                502, "Could not verify the translation. Keep the original."
+            ) from None
+        finally:
+            await finish(service, receipt, usage)
+
     @app.post("/v1/jobs/{job}/tutor")
     async def tutor(
         request: Request, job: str, question: Question, key: Key, owner: str = Depends(auth)

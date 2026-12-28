@@ -88,7 +88,7 @@ class LessonRequest(Contract):
     @property
     def target_words(self) -> int:
         # Match the budget to natural speech before planning. Longer words in
-        # Tamil and Telugu need more time. Never speed up an encoded lesson.
+        # some languages need more time. Never speed up an encoded lesson.
         tenths = {"slow": 9, "normal": 10, "brisk": 11}[self.pace]
         rate = LANGUAGES[self.language].words_per_minute
         return (self.seconds * rate * tenths + 300) // 600

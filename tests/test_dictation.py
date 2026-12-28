@@ -150,13 +150,15 @@ class Claims:
         self.done.set()
 
 
-def test_background_worker_uses_the_selected_language():
+@pytest.mark.parametrize("language", ["hi-IN", "gu-IN", "kn-IN", "ml-IN", "pa-IN", "od-IN"])
+def test_background_worker_uses_the_selected_language(language):
     service = Claims()
+    service.item["language"] = language
 
     def send(request):
         assert str(request.url) == STT
         assert request.headers["api-subscription-key"] == "test-only"
-        for value in [b"hi-IN", b"transcribe", b"saaras:v4", recording()]:
+        for value in [language.encode(), b"transcribe", b"saaras:v4", recording()]:
             assert value in request.content
         return httpx.Response(200, json={"transcript": " " + TOPIC})
 

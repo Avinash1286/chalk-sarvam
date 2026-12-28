@@ -68,6 +68,9 @@ export function Tutor({
   const [spoken, setSpoken] = useState(Boolean(teachBack));
   const phrases = useRef<(string | undefined)[]>([]);
   const [language, setLanguage] = useState(session.language ?? cue.language);
+  const [microphoneLanguage, setMicrophoneLanguage] = useState(
+    session.microphoneLanguage ?? "",
+  );
   const [answerLanguage, answeredIn] = useState(cue.language);
   const [mic, setMic] = useState<"off" | "connecting" | "listening">("off");
   const closeMic = useRef<(() => void) | null>(null);
@@ -102,7 +105,7 @@ export function Tutor({
         sound,
         jobId,
         cue.atMs,
-        language,
+        microphoneLanguage || language,
         (text, final, id) => {
           if (append) {
             setDraft(append(id, text));
@@ -268,6 +271,7 @@ export function Tutor({
           atMs: cue.atMs,
           spoken: withSound,
           language,
+          questionLanguage: microphoneLanguage || undefined,
           region: selected?.id,
         },
         signal,
@@ -483,7 +487,7 @@ export function Tutor({
         </label>
         {cue.tutorLanguages && (
           <label className="chalk-language">
-            Ask and answer in
+            Answer in
             <select
               value={language}
               onChange={(e) => {
@@ -492,6 +496,26 @@ export function Tutor({
               }}
               disabled={busy || mic !== "off"}
             >
+              {Object.entries(cue.tutorLanguages).map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {cue.tutorLanguages && (
+          <label className="chalk-language">
+            Speak to Chalk in
+            <select
+              value={microphoneLanguage}
+              onChange={(e) => {
+                session.microphoneLanguage = e.target.value;
+                setMicrophoneLanguage(e.target.value);
+              }}
+              disabled={busy || mic !== "off"}
+            >
+              <option value="">Same as answer</option>
               {Object.entries(cue.tutorLanguages).map(([code, name]) => (
                 <option key={code} value={code}>
                   {name}

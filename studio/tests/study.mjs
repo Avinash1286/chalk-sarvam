@@ -67,6 +67,7 @@ export async function checkStudy(studio, settings) {
     const submissions = [];
     let files = 0;
     let practiceReads = 0;
+    let translations = 0;
     await page.route("**/v1/documents", (r) => r.fulfill({ json: [note] }));
     await page.route("**/v1/documents/notes", (r) =>
       r.fulfill({ json: { ...note, status: "ready", pages, concepts } }),
@@ -91,7 +92,24 @@ export async function checkStudy(studio, settings) {
     );
     await page.route("**/v1/jobs/lesson/practice", (r) => {
       practiceReads++;
-      return r.fulfill({ json: { items } });
+      return r.fulfill({ json: { items, languages: { "gu-IN": "ગુજરાતી" } } });
+    });
+    await page.route("**/v1/jobs/lesson/practice/translation", (r) => {
+      translations++;
+      assert.equal(r.request().method(), "POST");
+      assert(r.request().headers()["idempotency-key"]);
+      assert.deepEqual(r.request().postDataJSON(), {
+        concept: "c1",
+        language: "gu-IN",
+      });
+      return r.fulfill({
+        json: {
+          question: "કઈ સંખ્યા બેકી છે?",
+          choices: ["બે", "ત્રણ"],
+          explanation: "બે એ બે વડે વિભાજ્ય છે.",
+          terms: [{ original: "even", translated: "બેકી" }],
+        },
+      });
     });
     await page.route("**/v1/jobs/lesson/sources", (r) =>
       r.fulfill({
@@ -207,6 +225,19 @@ export async function checkStudy(studio, settings) {
       }),
     );
     assert(await button("Replay explanation").isDisabled());
+    // Playback failed, but translating the saved question needs no media.
+    const language = page.getByLabel("Practice language");
+    await language.selectOption("gu-IN");
+    await button("Translate this question").click();
+    await page.getByText("કઈ સંખ્યા બેકી છે?", { exact: true }).waitFor();
+    await page.getByText("બેકી", { exact: true }).waitFor();
+    assert.equal(await button(/ત્રણ/).getAttribute("aria-pressed"), "true");
+    await language.selectOption("");
+    assert.equal(await button(/Three/).getAttribute("aria-pressed"), "true");
+    await language.selectOption("gu-IN");
+    await page.getByText("કઈ સંખ્યા બેકી છે?", { exact: true }).waitFor();
+    await language.selectOption("");
+    assert.equal(translations, 1);
     await button("Sources").click();
     await button("Page 1").click();
     await rendered(1).waitFor();

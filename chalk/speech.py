@@ -22,7 +22,11 @@ from .run import RunError
 _PACE = {"slow": 0.9, "normal": 1.0, "brisk": 1.1}
 # Voice-specific estimates from the English and Hindi trials, targeting 132 wpm.
 # Set pace before synthesis, never stretch the recorded PCM.
-_VOICE_PACE = {DEFAULT_VOICE: 0.93, "ishita_hi_edtech": 0.86}
+_VOICE_PACE = {
+    DEFAULT_VOICE: 0.93,
+    "ishita_hi_edtech": 0.86,
+    "harpreet_pa_narration": 0.80,
+}
 _TEXT_LIMIT = 2_500
 _CLIP_FRAMES = 30 * SAMPLE_RATE
 

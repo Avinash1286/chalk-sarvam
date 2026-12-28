@@ -1,9 +1,15 @@
 export function observeMedia() {
-  const stats = { waitsMs: [], maxPlayers: 0, muted: false, resets: 0 };
+  const stats = { waitsMs: [], maxPlayers: 0, maxUnmutedPlaying: 0, muted: false, resets: 0 };
   window.chalkBenchmark = stats;
   let previous = 0;
   const record = event => {
     const v = event.target;
+    if (v instanceof HTMLMediaElement) {
+      const active = [...document.querySelectorAll("audio,video")].filter(
+        item => !item.paused && !item.ended && !item.muted && item.volume > 0,
+      );
+      stats.maxUnmutedPlaying = Math.max(stats.maxUnmutedPlaying, active.length);
+    }
     if (!(v instanceof HTMLVideoElement)) return;
     const now = Date.now();
     stats.maxPlayers = Math.max(stats.maxPlayers, document.querySelectorAll("video").length);

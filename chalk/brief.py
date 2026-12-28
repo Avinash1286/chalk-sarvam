@@ -133,7 +133,10 @@ def planner_system(request: LessonRequest) -> str:
         "bilingual glosses or stage names. Write all internal notes, including micro_idea, "
         "opens_on, visual_topology and visual_conventions, in English for the illustrator. "
         "Preserve any user_quote verbatim. Keep JSON field names and enum values unchanged. "
-        "The word guide counts spoken words in the learner's language."
+        "The word guide counts spoken words in the learner's language. "
+        "For a why question, close the causal chain before proposing a comparison. "
+        "Never invent a test that changes the original conditions. If progression is given, "
+        "use its first and last explanations in order and choose headings that agree."
     )
 
 
@@ -167,16 +170,19 @@ def _native(topic: str, pattern: str) -> bool:
 _NEURON = (
     "न्यूरॉन(?:्स|ों)?|न्यूरोन(?:्स|ों)?|तंत्रिका कोशिका(?:एँ|एं|ओं)?|मज्जापेशी|चेतापेशी|"
     "নিউরন(?:ের|গুলো|গুলি)?|স্নায়ুকোষ|நியூரான்கள்|நரம்பு செல்கள்|நரம்பணுக்கள்|"
-    "న్యూరాన్లు|న్యూరాన్ల|నాడీ కణాలు"
+    "న్యూరాన్లు|న్యూరాన్ల|నాడీ కణాలు|ન્યુરોન(?:્સ)?|ચેતાકોષો|"
+    "ನ್ಯೂರಾನ್(?:ಗಳು)?|ನರಕೋಶಗಳು|ന്യൂറോണുകൾ|നാഡീകോശങ്ങൾ|ਨਿਊਰੋਨ|ਨਿਊਰਾਨ|ନ୍ୟୁରନ୍?|ସ୍ନାୟୁ କୋଷ"
 )
 _NETWORK = (
     "न्यूरल नेटवर्क|न्यूरल नेट|कृत्रिम तंत्रिका नेटवर्क|নিউরাল নেটওয়ার্ক|"
-    "நியூரல் நெட்வொர்க்|செயற்கை நரம்பியல் வலைப்பின்னல்|న్యూరల్ నెట్వర్క్|కృత్రిమ నాడీ జాలం"
+    "நியூரல் நெட்வொர்க்|செயற்கை நரம்பியல் வலைப்பின்னல்|న్యూరల్ నెట్వర్క్|కృత్రిమ నాడీ జాలం|"
+    "ન્યુરલ નેટવર્ક|ನ್ಯೂರಲ್ ನೆಟ್ವರ್ಕ್|ന്യൂറൽ നെറ്റ്വർക്ക്|ਨਿਊਰਲ ਨੈੱਟਵਰਕ|ନ୍ୟୁରାଲ ନେଟୱର୍କ"
 )
 _COMMUNICATION = (
     "संवाद|संचार|संपर्क|बात|संदेश|सिनैप्स|सिनेप्स|सायनॅप्स|"
     "যোগাযোগ|বার্তা|সিন্যাপস|தொடர்பு|செய்திகளை|சமிக்ஞைகளை|"
-    "సంభాషిస్తాయి|సమాచారాన్ని|సంకేతాలను|సందేశాలను"
+    "సంభాషిస్తాయి|సమాచారాన్ని|సంకేతాలను|సందేశాలను|સંદેશા?|સંચાર|વાતચીત|"
+    "ಸಂವಹನ|ಸಂದೇಶ|ആശയവിനിമയം|സന്ദേശങ്ങൾ|ਸੰਚਾਰ|ਸੁਨੇਹੇ|ਸੰਦੇਸ਼|ଯୋଗାଯୋଗ|ସନ୍ଦେଶ"
 )
 
 
@@ -192,10 +198,17 @@ def _neural_topics(topic: str) -> tuple[bool, bool]:
     )
     neuron = bool(re.search(r"\bneurons?\b", text)) or _native(text, _NEURON)
     network = _native(text, _NETWORK)
-    if network and _native(text, "मस्तिष्क|दिमाग|मेंदू|মস্তিষ্ক|மூளை|మెదడు"):
+    if network and _native(text, "मस्तिष्क|दिमाग|मेंदू|মস্তিষ্ক|மூளை|మెదడు|મગજ|ಮೆದುಳು|തലച്ചോർ|ਦਿਮਾਗ|ମସ୍ତିଷ୍କ"):
         biology = True
     artificial = (
-        artificial or network or (neuron and _native(text, "कृत्रिम|आर्टिफिशियल|কৃত্রিম|செயற்கை|కృత్రిమ"))
+        artificial
+        or network
+        or (
+            neuron
+            and _native(
+                text, "कृत्रिम|आर्टिफिशियल|কৃত্রিম|செயற்கை|కృత్రిమ|કૃત્રિમ|ಕೃತಕ|കൃത്രിമ|ਨਕਲੀ|ਕਿਰਤ੍ਰਿਮ|କୃତ୍ରିମ"
+            )
+        )
     )
     return (
         bool(biology or (not artificial and neuron)),
@@ -217,7 +230,8 @@ def neuron_pair(topic: str) -> bool:
         )
         and not _native(
             text,
-            "मांसपेशी|मांसपेशियों|स्नायू|मोटर|विद्युत सिनैप्स|পেশী|পেশি|মোটর|தசைகள்|மோட்டார்|కండరాలు|మోటార్",
+            "मांसपेशी|मांसपेशियों|स्नायू|मोटर|विद्युत सिनैप्स|পেশী|পেশি|মোটর|தசைகள்|மோட்டார்|కండరాలు|మోటార్|"
+            "સ્નાયુઓ|મોટર|ಸ್ನಾಯುಗಳು|ಮೋಟಾರ್|പേശികൾ|മോട്ടോർ|ਮਾਸਪੇਸ਼ੀਆਂ|ਮੋਟਰ|ମାଂସପେଶୀ|ମୋଟର",
         )
     )
 
@@ -260,16 +274,34 @@ def visual_key(topic: str) -> dict[str, str]:
     return {}
 
 
+def _blue_sky(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(rayleigh scattering|blue sky|sky (?:is |look[s]? |appear[s]? )?blue)\b", text
+        )
+        or _native(
+            text,
+            "(?:आसमान|आकाश) (?:का रंग |क्यों )?नीला|नीला (?:आसमान|आकाश)|"
+            "आकाश (?:का )?निळ(?:ं|े|ा)|आभाळ निळं|আকাশ (?:কেন )?নীল|নীল আকাশ|"
+            "வானம் (?:ஏன் )?நீல(?:மாகத்|மாக|நிறமாக| நிறத்தில்)|ఆకాశం (?:ఎందుకు )?నీలంగా|"
+            "આકાશ (?:કેમ )?વાદળી|ಆಕಾಶ(?:ವು)? (?:ಏಕೆ |ಯಾಕೆ )?ನೀಲಿಯಾಗಿ|ആകാശം (?:എന്തുകൊണ്ട് )?നീല(?:യായി|നിറത്തിൽ)|"
+            "ਅਸਮਾਨ (?:ਕਿਉਂ )?ਨੀਲਾ|ଆକାଶ (?:କାହିଁକି )?ନୀଳ",
+        )
+    )
+
+
 def diagram_guidance(topic: str, *, spoken: bool = False, language: str = DEFAULT_LANGUAGE) -> str:
     """Share a physical reference frame across planning, speech and illustration."""
     text = topic.casefold()
     rainbow = re.search(r"\brainbows?\b", text) or _native(
-        text, "इंद्रधनुष|इन्द्रधनुष|इंद्रधनुष्य|রংধনু|রামধনু|வானவில்|ఇంద్రధనుస్సు"
+        text,
+        "इंद्रधनुष|इन्द्रधनुष|इंद्रधनुष्य|রংধনু|রামধনু|வானவில்|ఇంద్రధనుస్సు|"
+        "મેઘધનુષ્ય|ઇન્દ્રધનુષ|ಕಾಮನಬಿಲ್ಲು|മഴവില്ല്|മഴവില്ലുകൾ|ਸਤਰੰਗੀ ਪੀਂਘ|ਇੰਦਰਧਨੁਸ਼|ଇନ୍ଦ୍ରଧନୁ",
     )
     if (
         rainbow
         and not re.search(r"\b(double|secondary|lunar|moon|prism|flag|code|trout|table)\b", text)
-        and not _native(text, "दोहरा|दुहेरी|द्वितीयक|দ্বিতীয়|இரட்டை|రెండవ")
+        and not _native(text, "दोहरा|दुहेरी|द्वितीयक|দ্বিতীয়|இரட்டை|రెండవ|બેવડું|ಎರಡು|ഇരട്ട|ਦੋਹਰੀ|ଦୁଇଟି")
     ):
         if spoken:
             return (
@@ -319,14 +351,7 @@ def diagram_guidance(topic: str, *, spoken: bool = False, language: str = DEFAUL
             "arrow points towards the floor showing the hand pulling the rope. "
             "Compare these two actions only. Omit gravity and weight vectors."
         )
-    if re.search(
-        r"\b(rayleigh scattering|blue sky|sky (?:is |look[s]? |appear[s]? )?blue)\b", text
-    ) or _native(
-        text,
-        "(?:आसमान|आकाश) (?:का रंग |क्यों )?नीला|नीला (?:आसमान|आकाश)|"
-        "आकाश (?:का )?निळ(?:ं|े|ा)|आभाळ निळं|আকাশ (?:কেন )?নীল|নীল আকাশ|"
-        "வானம் (?:ஏன் )?நீல(?:மாகத்|மாக|நிறமாக| நிறத்தில்)|ఆకాశం (?:ఎందుకు )?నీలంగా",
-    ):
+    if _blue_sky(text):
         if spoken:
             speech = (
                 "White sunlight contains many colors. Air molecules scatter the shorter "
@@ -425,6 +450,11 @@ def quality_contract(request: LessonRequest, *, classic: bool = False) -> dict:
             "mr-IN": ("दोरीची लांबी बदलणे", "गोळ्याचे वस्तुमान बदलणे"),
             "ta-IN": ("நூலின் நீளத்தை மாற்றுதல்", "குண்டின் நிறையை மாற்றுதல்"),
             "te-IN": ("దారం పొడవు మార్పు", "గోళం ద్రవ్యరాశి మార్పు"),
+            "gu-IN": ("દોરીની લંબાઈ બદલવી", "ગોળાનું દળ બદલવું"),
+            "kn-IN": ("ದಾರದ ಉದ್ದ ಬದಲಾವಣೆ", "ಗುಂಡಿನ ದ್ರವ್ಯರಾಶಿ ಬದಲಾವಣೆ"),
+            "ml-IN": ("നൂലിന്റെ നീളം മാറ്റൽ", "ഗോളത്തിന്റെ പിണ്ഡം മാറ്റൽ"),
+            "pa-IN": ("ਡੋਰੀ ਦੀ ਲੰਬਾਈ ਬਦਲਣਾ", "ਗੋਲੇ ਦਾ ਪੁੰਜ ਬਦਲਣਾ"),
+            "od-IN": ("ସୂତାର ଲମ୍ବ ବଦଳାଇବା", "ଗୋଲକର ବସ୍ତୁତ୍ୱ ବଦଳାଇବା"),
         }
         for trial, heading in zip(trials, titles[request.language], strict=True):
             trial["heading"] = heading
@@ -440,6 +470,22 @@ def quality_contract(request: LessonRequest, *, classic: bool = False) -> dict:
 def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
     """Keep the voice, diagram and subsequent questions physically consistent."""
     topic = topic.casefold()
+    pencil_in_water = (
+        _native(topic, "પેન્સિલ|પેન્સિલનો|ಪೆನ್ಸಿಲ್|പെൻസിൽ|ਪੈਨਸਿਲ|ਪੈਂਸਿਲ|ପେନସିଲ|पेंसिल|पेन्सिल|পেন্সিল|பென்சில்|పెన్సిల్")
+        and _native(
+            topic, "પાણી(?:માં)?|ನೀರಿನಲ್ಲಿ|വെള്ളത്തിൽ|ਪਾਣੀ(?: ਵਿੱਚ)?|ପାଣିରେ|पानी|पाण्यात|জলে|পানিতে|தண்ணீரில்|నీటిలో"
+        )
+        and _native(topic, "વાંકી|વાંકું|ಬಾಗಿದಂತೆ|ಬಾಗಿದ|വളഞ്ഞതായി|ਟੇਢੀ|ବଙ୍କା|मुड़ी|टेढ़ी|वाकलेली|বাঁকা|வளைந்து|వంగి")
+    )
+    plant_flow = (
+        _native(
+            topic, "ଚେର(?:ରୁ)?|ਮੂਲ|ਜੜ੍ਹਾਂ|വേരിൽ|വേരുകളിൽ|ಬೇರುಗಳಿಂದ|મૂળમાંથી|जड़ों|मुळांपासून|শিকড়|வேர்களில்|వేర్ల"
+        )
+        and _native(topic, "ପାଣି|ଜଳ|ਪਾਣੀ|വെള്ളം|ജലം|ನೀರು|પાણી|पानी|पाणी|জল|পানি|நீர்|నీరు")
+        and _native(
+            topic, "ପତ୍ର(?:କୁ|ପର୍ଯ୍ୟନ୍ତ)?|ਪੱਤਿਆਂ|ഇലകളിൽ|ಎಲೆಗಳಿಗೆ|પાંદડાં|पत्तियों|पानांपर्यंत|পাতায়|இலைகளுக்கு|ఆకులకు"
+        )
+    )
     # A mixed chapter must never inherit the geometry of just its first
     # concept. Use the requested focus, and only the cited evidence for facts.
     facts = ""
@@ -494,6 +540,60 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                     ),
                 },
             ]
+    elif not from_notes and _blue_sky(topic):
+        facts = (
+            "White daylight contains different wavelengths. In clear air molecules much "
+            "smaller than a wavelength scatter shorter blue wavelengths more strongly than "
+            "longer red wavelengths. This enriches light arriving from the side in blue. "
+            "Keep observer and air fixed. No distance experiment or change of color."
+        )
+        drawing = (
+            "A scattered blue ray goes from the atmosphere to an eye. The sun is off "
+            "the left edge, behind the viewer. No red rays. Keep the observer facing the sky."
+        )
+        progression = [
+            (
+                "Why does light reach the eye from a patch of clear sky? Daylight contains many colors. Air molecules scatter some light sideways toward the eye.",
+                "Show the scattered blue ray in clear air. A blue ray from the upper left travels right to one small air molecule. A blue arrow goes from there down-left to an eye below, looking up-right. Sun behind the eye, off canvas. No red rays.",
+            ),
+            (
+                "Short blue waves scatter more strongly in air than long red waves. More blue light comes from that patch to your eye. That is why the sky looks blue.",
+                "Keep the same scattered blue ray from upper left via one molecule to the eye below. Add a close-up inset comparing a short blue wave above a longer red wave across equal widths. The waves show wavelength only. No red rays enter the eye.",
+            ),
+        ]
+    elif (
+        not from_notes
+        and (
+            re.search(
+                r"\b(?:how (?:do )?raindrops? form|how (?:does )?rain forms?|formation of raindrops?)\b",
+                topic,
+            )
+            or _native(
+                topic,
+                "മഴത്തുള്ളി(?:കൾ)?|ಮಳೆಹನಿಗಳು|વરસાદનાં ટીપાં|ਮੀਂਹ ਦੀਆਂ ਬੂੰਦਾਂ|ବର୍ଷା ବୁନ୍ଦା|बारिश की बूँदें|बारिश की बूंदें|বৃষ্টির ফোঁটা|மழைத்துளிகள்",
+            )
+        )
+        and not re.search(r"\b(?:rainbow|shape|speed|acid|snow|ice|cold|frozen)\b", topic)
+    ):
+        facts = (
+            "Use the warm-cloud mechanism. Cooling humid air can become saturated. "
+            "Vapor condenses onto tiny particles. Small drops collide and merge into "
+            "larger ones. When they fall faster than the updraft they descend as rain. "
+            "Dust is only an initial nucleus, it does not grow the drop again."
+        )
+        drawing = (
+            "Keep liquid drops blue. Show condensation, then colliding drops joining and falling."
+        )
+        progression = [
+            (
+                "How does rain begin inside a warm cloud? As damp air rises and cools, water vapor condenses on tiny particles into small liquid cloud droplets.",
+                "A cloud over land. One magnified inset inside the cloud shows tiny liquid droplets around small specks. No rain below the cloud yet.",
+            ),
+            (
+                "Small droplets meet and merge. Larger drops fall faster and collect more droplets. When they overcome the rising air they fall as rain.",
+                "Close view inside a warm cloud. Two small round blue droplets meet, becoming one larger drop below. Downward arrow follows the drop below the cloud into the rain.",
+            ),
+        ]
     elif _neural_topics(topic)[1] and (
         re.search(
             r"\b(neural[ -]nets?|neural[ -]networks?|perceptrons?|artificial neurons?)\b", topic
@@ -522,7 +622,7 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
             "No robots, brains, extra letters, invented numbers or unexplained formulas."
         )
     elif re.search(r"\b(shadow|shadows|umbra|penumbra)\b", topic) or _native(
-        topic, "परछाई|परछाईं|छाया|छायेचा|सावली|ছায়া|நிழல்|నీడ"
+        topic, "परछाई|परछाईं|छाया|छायेचा|सावली|ছায়া|நிழல்|నీడ|ਪਰਛਾਵਾਂ|ਪਰਛਾਈ|ਛਾਂ|પડછાયો|ನೆರಳು|നിഴൽ|ଛାଇ"
     ):
         if not re.search(
             r"\b(eclipse|shadow price|shadow bank(?:ing|s)?|solar|sunlight|sundial|css|"
@@ -545,7 +645,9 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                 "lower ray grazes its bottom and continues DOWN. Shade only the section "
                 "of wall between the two ray endpoints. Rays never converge behind the object."
             )
-            hand = re.search(r"\bhands?\b", topic) or _native(topic, "हाथ|हात|হাত|கை|చేయి")
+            hand = re.search(r"\bhands?\b", topic) or _native(
+                topic, "हाथ|हात|হাত|கை|చేయి|ਹੱਥ|હાથ|ಕೈ|കൈ|ହାତ"
+            )
             moving_light = re.search(
                 r"\b(?:mov\w*|shift\w*|bring\w*|rais\w*|tilt\w*) (?:the |my |a )?(torch|lamp|flashlight)\b"
                 r"|\b(?:torch|lamp|flashlight) (?:is )?(?:mov\w*|shift\w*)\b"
@@ -556,7 +658,8 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                 facts = "Keep the object fixed as the light moves. Trace rays from the new source position through the object's edges to the wall."
                 drawing = "Preserve the object's position and scale. Change only the named light position between views."
             elif hand and (
-                re.search(r"\b(torch|flashlight|lamp)\b", topic) or _native(topic, "टॉर्च|टोर्च|টর্চ")
+                re.search(r"\b(torch|flashlight|lamp)\b", topic)
+                or _native(topic, "टॉर्च|टोर्च|টর্চ|ਟਾਰਚ|ਰੌਸ਼ਨੀ|ਰੋਸ਼ਨੀ|ટોર્ચ|ಬೆಳಕು|ടോർച്ച്|ଟର୍ଚ୍ଚ")
             ):
                 facts += (
                     " The learner moves a HAND (हाथ), not a book or the torch. "
@@ -566,7 +669,9 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                     "Side view. One small blue flashlight at far LEFT, one peach human "
                     "hand with five fingers between it and a vertical white wall on the RIGHT. "
                     "The flashlight and wall never move. Show a dark gray hand shadow "
-                    "ON the wall, bounded by two straight diverging rays from the flashlight."
+                    "ON the wall, bounded by two straight diverging rays from the flashlight. "
+                    "Light goes left to right. The blocked central ray stops AT the hand. "
+                    "Neighboring rays pass around the hand and reach the wall."
                 )
                 progression = [
                     (
@@ -580,7 +685,7 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                         + " Place the same hand close to the light. Its shadow is much taller than the hand.",
                     ),
                 ]
-    elif (
+    elif pencil_in_water or (
         re.search(r"\b(straw|spoon|pencil|coin|apparent depth)\b", topic)
         and re.search(r"\b(water|submerged|refraction)\b", topic)
         and re.search(r"\b(bent|bend|shift|appear\w*|look\w*|refract\w*|depth)\b", topic)
@@ -598,8 +703,8 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
             "above the water on the right. Use a dashed line only for the backward "
             "extension. No eye-to-object arrows, detached copies or bent utensils."
         )
-        if re.search(r"\b(straw|pencil|spoon)\b", topic):
-            item = next(word for word in ("straw", "pencil", "spoon") if word in topic)
+        if pencil_in_water or re.search(r"\b(straw|pencil|spoon)\b", topic):
+            item = next((word for word in ("straw", "spoon") if word in topic), "pencil")
             progression = [
                 (
                     f"A straight {item} looks bent at the waterline when viewed from an angle. The {item} is intact. The clue is how light reaches the eye.",
@@ -610,10 +715,14 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
                     f"Flat cross-section. One horizontal water surface halfway up. One blue {item} dips diagonally from upper left down towards the right. Eye at upper right. A single solid gold light ray from its submerged tip goes steeply up and right to the surface. There it bends and keeps going up and right more shallowly to the eye. A short dashed extension of the upper segment points back into the water above the real tip.",
                 ),
             ]
-    elif re.search(r"\b(xylem|transpiration)\b", topic) or (
-        re.search(r"\b(roots?|tree|plants?)\b", topic)
-        and re.search(r"\b(water|sap)\b", topic)
-        and re.search(r"\b(leaves|stem|rise|travel|transport|upward)\b", topic)
+    elif (
+        plant_flow
+        or re.search(r"\b(xylem|transpiration)\b", topic)
+        or (
+            re.search(r"\b(roots?|tree|plants?)\b", topic)
+            and re.search(r"\b(water|sap)\b", topic)
+            and re.search(r"\b(leaves|stem|rise|travel|transport|upward)\b", topic)
+        )
     ):
         facts = (
             "In a transpiring plant, water enters through roots and moves up the xylem. "
@@ -627,7 +736,7 @@ def teaching_guidance(topic: str, *, from_notes: bool = False) -> dict:
             "point upward. A close-up shows one water column, evaporation at the leaf. "
             "No pump, chain of icons or separate tubes per phrase."
         )
-        if re.search(r"\b(tree|trees)\b", topic):
+        if plant_flow or re.search(r"\b(tree|trees)\b", topic):
             progression = [
                 (
                     "Water enters the roots from the soil. It rises through narrow channels called xylem to a leaf high on the tree. What pulls it up?",

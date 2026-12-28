@@ -143,7 +143,8 @@ class Ear(_Stream):
         params = {
             "model": "saaras:v4",
             "mode": "transcribe",
-            "language_code": language,
+            # Only realtime STT uses or-IN. REST STT and Bulbul use od-IN.
+            "language_code": "or-IN" if language == "od-IN" else language,
             "stream_type": "fast",
             "encoding": "linear16",
             "sample_rate": 16000,

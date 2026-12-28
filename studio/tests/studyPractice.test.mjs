@@ -7,6 +7,7 @@ import {
   replayRange,
   chapters,
   chooseChapter,
+  translatedExercise,
 } from "../src/studio/studyPractice.ts";
 
 const one = {
@@ -17,6 +18,35 @@ const one = {
   startMs: 0,
 };
 const two = { id: "c2", choices: [], answer: null, scene: 2, startMs: 10040 };
+
+test("practice language changes preserve picks, grading, page and replay", () => {
+  const original = {
+    ...one,
+    page: 2,
+    question: "Warm?",
+    explanation: "Heat enters.",
+  };
+  const round = answerQuestion(startRound([original]), 1);
+  const translated = translatedExercise(original, {
+    question: "गरम?",
+    choices: ["हाँ", "नहीं"],
+    explanation: "ऊष्मा आती है।",
+    // No translated fields can redirect the replay or change the grade.
+    answer: 1,
+    page: 9,
+    scene: 2,
+    startMs: 9999,
+  });
+  assert.equal(translated.choices[round.picked], "नहीं");
+  assert.equal(translated.answer, 0);
+  assert.equal(translated.page, 2);
+  assert.equal(translated.scene, 1);
+  assert.equal(translated.startMs, 0);
+  assert.equal(translatedExercise(original), original);
+  assert.equal(translatedExercise(original, { choices: [] }), original);
+  assert.deepEqual(round.missed, [original]);
+  assert.equal(original.question, "Warm?");
+});
 
 test("grade a multiple-choice item only once and retry just missed concepts", () => {
   let round = startRound([one, two]);

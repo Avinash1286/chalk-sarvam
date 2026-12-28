@@ -81,6 +81,26 @@ def part(say):
     return {"type": "step", "step": {"say": say}}
 
 
+def test_symbols_stay_on_screen_while_bulbul_gets_spoken_words(monkeypatch):
+    original = "It reaches −5°C. The area is 19.63 cm²."
+    spoken = []
+
+    class Voice(FakeVoice):
+        async def say(self, text):
+            spoken.append(text)
+            yield b"ab"
+
+    async def steps():
+        yield part(original)
+
+    async def run():
+        return [e async for e in voice.speak(steps(), "key", "en-IN")]
+
+    monkeypatch.setattr(voice, "Voice", Voice)
+    assert asyncio.run(run())[0] == {**part(original), "audioPending": True}
+    assert spoken == ["It reaches minus 5°C. The area is 19.63 square centimeters."]
+
+
 def test_ink_precedes_handshake_and_generation_overlaps_speech(monkeypatch):
     connecting = asyncio.Event()
     open_socket = asyncio.Event()

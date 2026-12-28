@@ -21,6 +21,11 @@ from chalk.planning import director_inputs, normalize_plan
         ("mr-IN", "चेंडूची गती", "चेंडू कुठे जाईल?", "पृथ्वी त्याला खाली खेचते.", "पृथ्वी"),
         ("ta-IN", "பந்தின் இயக்கம்", "பந்து எங்கே செல்லும்?", "பூமி அதை கீழே இழுக்கிறது.", "பூமி"),
         ("te-IN", "బంతి కదలిక", "బంతి ఎక్కడికి వెళ్తుంది?", "భూమి దానిని కిందికి లాగుతుంది.", "భూమి"),
+        ("gu-IN", "દડાની ગતિ", "દડો ક્યાં જશે?", "પૃથ્વી તેને નીચે ખેંચે છે.", "પૃથ્વી"),
+        ("kn-IN", "ಚೆಂಡಿನ ಚಲನೆ", "ಚೆಂಡು ಎಲ್ಲಿಗೆ ಹೋಗುತ್ತದೆ?", "ಭೂಮಿ ಅದನ್ನು ಕೆಳಗೆ ಎಳೆಯುತ್ತದೆ.", "ಭೂಮಿ"),
+        ("ml-IN", "പന്തിന്റെ ചലനം", "പന്ത് എങ്ങോട്ട് പോകും?", "ഭൂമി അതിനെ താഴേക്ക് വലിക്കുന്നു.", "ഭൂമി"),
+        ("pa-IN", "ਗੇਂਦ ਦੀ ਗਤੀ", "ਗੇਂਦ ਕਿੱਥੇ ਜਾਵੇਗੀ?", "ਧਰਤੀ ਇਸ ਨੂੰ ਹੇਠਾਂ ਖਿੱਚਦੀ ਹੈ।", "ਧਰਤੀ"),
+        ("od-IN", "ବଲର ଗତି", "ବଲଟି କୁଆଡ଼େ ଯିବ?", "ପୃଥିବୀ ଏହାକୁ ତଳକୁ ଟାଣେ।", "ପୃଥିବୀ"),
     ],
 )
 def test_native_label_follows_its_spoken_word(tmp_path, orbit, code, title, phrase, ending, label):
@@ -81,6 +86,28 @@ def test_vowel_signs_are_part_of_a_word():
     assert not contains_name("The Earth turns.", "Ear")
 
 
+@pytest.mark.parametrize(
+    "language,topic,sky,network",
+    [
+        ("gu-IN", "ચેતાકોષો કેવી રીતે સંચાર કરે છે?", "આકાશ વાદળી કેમ દેખાય છે?", "ન્યુરલ નેટવર્ક"),
+        ("kn-IN", "ನರಕೋಶಗಳು ಹೇಗೆ ಸಂವಹನ ನಡೆಸುತ್ತವೆ?", "ಆಕಾಶ ಏಕೆ ನೀಲಿಯಾಗಿ ಕಾಣುತ್ತದೆ?", "ನ್ಯೂರಲ್ ನೆಟ್ವರ್ಕ್"),
+        (
+            "ml-IN",
+            "ന്യൂറോണുകൾ എങ്ങനെ ആശയവിനിമയം നടത്തുന്നു?",
+            "ആകാശം നീലനിറത്തിൽ കാണുന്നത് എന്തുകൊണ്ട്?",
+            "ന്യൂറൽ നെറ്റ്വർക്ക്",
+        ),
+        ("pa-IN", "ਨਿਊਰੋਨ ਕਿਵੇਂ ਸੰਚਾਰ ਕਰਦੇ ਹਨ?", "ਅਸਮਾਨ ਨੀਲਾ ਕਿਉਂ ਹੈ?", "ਨਿਊਰਲ ਨੈੱਟਵਰਕ"),
+        ("od-IN", "ନ୍ୟୁରନ୍ କିପରି ଯୋଗାଯୋଗ କରେ?", "ଆକାଶ ନୀଳ କାହିଁକି?", "ନ୍ୟୁରାଲ ନେଟୱର୍କ"),
+    ],
+)
+def test_localized_science_keeps_subject_and_visual_constraints(language, topic, sky, network):
+    assert "neurotransmitters" in visual_key(topic)
+    assert "No red rays" in diagram_guidance(sky, language=language)
+    assert not visual_key(network)
+    assert "artificial units" in subject_rules(network)[0]
+
+
 def test_rainbow_uses_one_reflection_and_returns_to_the_observer():
     topic = "बारिश के बाद इंद्रधनुष कैसे बनता है?"
     assert "lower LEFT" in diagram_guidance(topic)
@@ -104,6 +131,11 @@ def test_scattering_does_not_convert_red_to_blue():
         "सूर्याकडे पाहा",
         "சூரியனைப் பார்",
         "సూర్యుడిని చూడండి",
+        "સૂર્ય તરફ સીધું જુઓ",
+        "ಸೂರ್ಯನನ್ನು ನೇರವಾಗಿ ನೋಡಿ",
+        "സൂര്യനെ നേരിട്ട് നോക്കൂ",
+        "ਸੂਰਜ ਵੱਲ ਸਿੱਧਾ ਦੇਖੋ",
+        "ସୂର୍ଯ୍ୟ ଆଡ଼କୁ ସିଧା ଦେଖ",
         "Look at the sun",
     ],
 )
@@ -278,3 +310,24 @@ def test_unrelated_or_conflicting_terms_do_not_force_illustrations():
     assert not diagram_guidance("घर्षण वाली स्थिर चरखी")
     assert not diagram_guidance("नीला रंग कैसे बनाएं?")
     assert not subject_rules("मोबाइल नेटवर्क से संदेश भेजना")
+
+
+@pytest.mark.parametrize(
+    ("topic", "mechanism"),
+    [
+        ("પાણીમાં પેન્સિલ કેમ વાંકી દેખાય છે?", "submerged"),
+        ("ಆಕಾಶವು ಏಕೆ ನೀಲಿಯಾಗಿ ಕಾಣುತ್ತದೆ?", "shorter blue"),
+        ("മഴത്തുള്ളികൾ എങ്ങനെ ഉണ്ടാകുന്നു?", "collide"),
+        ("ਰੌਸ਼ਨੀ ਅੱਗੇ ਹੱਥ ਰੱਖਣ ਤੇ ਪਰਛਾਵਾਂ ਕਿਉਂ ਬਣਦਾ ਹੈ?", "opaque"),
+        ("ଚେରରୁ ପତ୍ରକୁ ପାଣି କିପରି ଯାଏ?", "xylem"),
+    ],
+)
+def test_native_mechanisms_reach_both_boards_without_overriding_notes(topic, mechanism):
+    from chalk.brief import teaching_guidance
+
+    guide = teaching_guidance(topic)
+    assert mechanism in guide["explanation"]
+    assert len(guide["progression"]) == 2
+    for board in guide["progression"]:
+        assert board["teach"] and board["layout"]
+    assert "progression" not in teaching_guidance(topic, from_notes=True)
