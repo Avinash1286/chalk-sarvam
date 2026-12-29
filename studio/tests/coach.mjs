@@ -33,7 +33,11 @@ export async function coachFlow(page, button) {
       { role: "user", text: prompt },
       { role: "assistant", text: answer },
     );
-    const events = parts.map((text) => ({ type: "text", text }));
+    const events = [
+      { type: "text", text: "Looking up the lesson…" },
+      { type: "text", text: parts[0] },
+      { type: "replace", text: answer },
+    ];
     events.push({
       type: "action",
       kind: "path",
@@ -88,6 +92,7 @@ export async function coachFlow(page, button) {
     await button("Send to coach").click();
     const response = page.getByText(answer, { exact: true });
     await response.waitFor();
+    assert.equal(await page.getByText(/Looking up the lesson/).count(), 0);
     await button("Open path · Practice with halves").waitFor();
     await page
       .getByText("Practise · Two equal pieces · 2 min", { exact: true })

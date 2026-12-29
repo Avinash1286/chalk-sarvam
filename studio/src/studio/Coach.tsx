@@ -38,7 +38,7 @@ type State = {
 async function stream(
   message: string,
   signal: AbortSignal,
-  onText: (text: string) => void,
+  onText: (text: string, replace?: boolean) => void,
   onAction: (action: Action) => void,
   documentId: string,
   onNotes: (data: CoachEvidence) => void,
@@ -64,6 +64,12 @@ async function stream(
       documentId: documentId || undefined,
     }),
   });
+  if (response.status === 409) {
+    notice(
+      "Another coach request may still be finishing. Check My learning before sending again.",
+    );
+    throw Error();
+  }
   if (!response.ok || !response.body) throw Error();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -77,7 +83,8 @@ async function stream(
         const event = JSON.parse(line);
         if (event.type === "notes") onNotes(event.evidence);
         if (event.type === "notice") notice(event.text);
-        if (event.type === "text") onText(event.text);
+        if (event.type === "text" || event.type === "replace")
+          onText(event.text, event.type === "replace");
         if (event.type === "action") onAction(event);
         if (event.type === "done") return;
         if (event.type === "error") throw Error();
@@ -143,8 +150,8 @@ export function Coach({
       await stream(
         text,
         controller.signal,
-        (delta) => {
-          answer += delta;
+        (delta, replace) => {
+          answer = replace ? delta : answer + delta;
           update(answer);
         },
         (action) => offer((prev) => [...prev, action]),

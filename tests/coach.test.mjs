@@ -66,3 +66,26 @@ test("temporary note sessions survive a failed cleanup without replacing normal 
   assert.equal(final.session, "regular");
   assert.deepEqual(final.history, []);
 });
+
+test("taking over an expired turn preserves its receipt and rejects late completion", async () => {
+  const db = createTest();
+  const api = internal.coach;
+  const owner = "learner";
+  const args = { owner, key: "first", digest: "hash", reset: false };
+  await db.mutation(api.begin, args);
+  await db.mutation(api.bind, { owner, key: "first", session: "private" });
+  await db.run(async ({ db }) => {
+    const row = await db.query("coachSessions").unique();
+    await db.patch(row._id, { busyUntil: Date.now() - 1 });
+  });
+  const next = await db.mutation(api.begin, { ...args, key: "second" });
+  assert.equal(next.session, "private");
+  const receipts = await db.run(({ db }) => db.query("coachUsage").collect());
+  assert.equal(receipts.find((r) => r.key === "first").state, "interrupted");
+  assert.equal(receipts.find((r) => r.key === "second").state, "pending");
+  await assert.rejects(
+    db.mutation(api.finish, { owner, key: "first", success: true }),
+  );
+  await db.mutation(api.finish, { owner, key: "second", success: true });
+  await assert.rejects(db.mutation(api.begin, args));
+});

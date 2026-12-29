@@ -11,6 +11,12 @@ const find = (ctx: QueryCtx, owner: string) =>
     .withIndex("by_owner", (q) => q.eq("owner", owner))
     .unique();
 
+const findUsage = (ctx: QueryCtx, owner: string, key: string) =>
+  ctx.db
+    .query("coachUsage")
+    .withIndex("by_key", (q) => q.eq("owner", owner).eq("key", key))
+    .unique();
+
 export const read = internalQuery({
   args: { owner: v.string() },
   handler: async (ctx, { owner }) => {
@@ -34,12 +40,16 @@ export const begin = internalMutation({
   handler: async (ctx, { owner, key, digest, reset }) => {
     const row = await find(ctx, owner);
     const now = Date.now();
-    const previous = await ctx.db
-      .query("coachUsage")
-      .withIndex("by_key", (q) => q.eq("owner", owner).eq("key", key))
-      .unique();
+    const previous = await findUsage(ctx, owner, key);
     if (previous || (row?.busyUntil && row.busyUntil > now))
       throw new ConvexError(409);
+    // A worker can disappear after submitting a turn. Preserve the old
+    // request key so recovery never replays an uncertain paid request.
+    if (row?.key) {
+      const prior = await findUsage(ctx, owner, row.key);
+      if (prior?.state === "pending")
+        await ctx.db.patch(prior._id, { state: "interrupted" });
+    }
     const lock = { busyUntil: now + 150_000, key };
     if (row) await ctx.db.patch(row._id, lock);
     else
@@ -101,10 +111,7 @@ export const finish = internalMutation({
     { owner, key, success, cleaned, message, reply, input, output },
   ) => {
     const row = await find(ctx, owner);
-    const usage = await ctx.db
-      .query("coachUsage")
-      .withIndex("by_key", (q) => q.eq("owner", owner).eq("key", key))
-      .unique();
+    const usage = await findUsage(ctx, owner, key);
     if (!usage || !row || row.key !== key) throw new ConvexError(409);
     const release = {
       key: undefined,

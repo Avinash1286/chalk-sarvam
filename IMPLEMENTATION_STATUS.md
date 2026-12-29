@@ -1,5 +1,19 @@
 # Implementation status
 
+## Stage 26 · Personal learning coach
+
+- [x] 26A · Private Sarvam Managed Agent and per-learner streamed conversations.
+- [x] 26B · Optional study goals and evidence from assessed practice and self-ratings.
+- [x] 26C · Read-only tools for saved lessons and learning paths.
+- [x] 26D · Adaptive study timetable with prerequisite ordering and feasibility checks.
+- [x] 26E · Open a paused drawing for questions or teach-back practice.
+- [x] 26F · Local-time daily review in Convex with opt-in, pause and expiry.
+- [x] 26G · Owner-selected PDF outlines, page citations and temporary conversations.
+- [x] 26H · Editable voice transcripts and learner-confirmed lesson drafts.
+- [x] 26I · Recovery tests, privacy checks and [private setup and measurements](COACH.md).
+
+Public generation remains disabled. Timings are development checks. Full Chrome regression runs use offline providers. Live coach checks used synthetic speech and study examples.
+
 ## Stage 1 · Lesson planner
 
 - [x] Python 3.12 project with a locked dependency set and repeatable offline checks.

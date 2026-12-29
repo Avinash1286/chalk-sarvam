@@ -194,14 +194,16 @@ def install_coach(app, service, env, auth):
                                 delta,
                                 tools,
                             )
-                            if not parts:
-                                await delta(turn.text)
-                            elif turn.text.startswith("".join(parts)) and len(turn.text) > len(
-                                "".join(parts)
-                            ):
-                                await delta(turn.text[len("".join(parts)) :])
+                            # A polled final answer can differ from earlier tool
+                            # preambles or interrupted deltas. Reconcile to the
+                            # provider's final text without starting a new turn.
+                            shown = "".join(parts)
+                            if not turn.text.startswith(shown):
+                                events.put_nowait({"type": "replace", "text": turn.text})
+                            elif len(turn.text) > len(shown):
+                                await delta(turn.text[len(shown) :])
                             if not private:
-                                record.update(message=message, reply="".join(parts)[:2500])
+                                record.update(message=message, reply=turn.text[:2500])
                             record.update(
                                 input=turn.usage.get("inputTokens"),
                                 output=turn.usage.get("outputTokens"),

@@ -6,6 +6,10 @@ A diagram can show two neurons and still leave a learner wondering how a message
 
 **[Try the interactive lesson](https://chalk-sarvam.vercel.app/lesson/neurons#explore)** · **[Watch the 90-second tour](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Guided-Tour.mp4)** · **[Read the judge guide](JUDGES.md)**
 
+### A private study session
+
+Signed-in learners can use the [Sarvam Cowork learning coach](COACH.md) under **My learning** when the private gateway is configured. Try “I have ten minutes a day for three days. Help me understand household budgeting.” The coach can schedule practice, return to a saved drawing, or explain an explicitly selected page from your notes. You review a proposed video in the editor before starting it. The public gallery has no live agent or generation endpoint.
+
 ### Start with the question
 
 1. Choose the axon in the sample notes. Follow the arrow to the end of the cell.

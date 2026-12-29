@@ -51,3 +51,31 @@ A mobile Chrome check used a sample activity and a two-page sample outline with 
 The coach uses private Studio dictation when the existing paid worker and private generation are enabled. Tap the microphone to speak in the current lesson language, then review the transcript. A canceled recording stays local. Sending text is a separate action. Explicit video requests can produce an editable draft in the composer. Replacing unsent work asks first. Drafts are unavailable for attached PDFs, while a lesson request is pending or when generation is disabled. Creating a video still requires the ordinary Generate video action.
 
 A real Chrome check used 6.2 seconds of existing synthetic Hindi narration as the input device. Saaras returned a transcript 965 ms after stopping capture. A separate edited request produced a Hindi draft in 10.612 s. The test verified the language in the editor and zero video requests. This measures one interaction and does not establish transcription accuracy.
+
+## 26I · Recovery and verification
+
+For local development, start the private Convex deployment first. Use a test account and open **My learning**. The gallery is static and does not have these controls. A basic coach session requires an agent ID and key. Voice and lesson draft creation also need private paid mode and a running worker. Ask Chalk and Teach Back at a saved moment additionally require the live tutor service. If it is unavailable, the coach can offer a replay.
+
+1. Ask “I have 10 minutes a day for three days. Make me a study plan for budgeting.” Check the estimate before saving a goal. A proposed timetable is a preview, not a stored course.
+2. After saving a doubt in a lesson, ask “What was happening at my latest saved doubt?” Open the suggestion. It should pause on that drawing.
+3. Choose an analysed PDF and ask about one page. Inspect its sources, remove the attachment, then reopen My learning. The attached turn should no longer appear.
+4. In paid mode, dictate a topic, edit the transcript and request a video draft. Opening the draft must not submit a job.
+5. Enable a daily review, then pause it. Reset the coach. Existing lessons and study records should remain accessible.
+
+The gateway acquires a per-learner lease before reading evidence. It cancels interrupted work when possible and preserves the submission key. A later turn marks a stale receipt interrupted. Late completion of the displaced request is rejected. If polling retrieves a different final answer after an interrupted stream, the UI replaces the partial text. No second model call is required. Reset removes the coach conversation, its goal and daily schedule. It does not delete the source documents, video library or revision records.
+
+### What the timings measure
+
+The table records single local Chrome observations against Sarvam. First text is measured from sending a question until a visible reply. Completion includes any tool exchanges. Development hardware, network and provider load affect these results.
+
+| Example | First text | Completion | Outcome |
+| --- | ---: | ---: | --- |
+| Explain a shadow | 3.982 s | 4.815 s | English reply |
+| Look up progress and refraction material | 4.074 s | 4.914 s | Two tools in one round |
+| Plan three days, first attempt | 9.102 s | 12.015 s | Searched twice, no timetable |
+| Plan three days, retest | 5.869 s | 7.228 s | Timetable with deadline warning |
+| Revisit echo, first attempt | 7.138 s | 8.521 s | Explanation but missing action |
+| Revisit echo, retest | 5.109 s | 5.964 s | Replay offered at 3.2 seconds |
+| Ask about page 2 in Hindi, retest | 6.158 s | 8.053 s | Page cited, no chat retained on reload |
+
+The echo and Hindi page tests used a controlled sample library and real agent calls in a 390 px viewport. Voice used a synthetic audio device. The full pre-push suite separately uses offline providers with local Convex, real codecs, Chrome and the public gallery checks. These figures measure coach interactions only. They do not represent the time to generate a new video.
