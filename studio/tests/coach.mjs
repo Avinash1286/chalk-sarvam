@@ -32,6 +32,12 @@ export async function coachFlow(page, button) {
       { role: "assistant", text: answer },
     );
     const events = parts.map((text) => ({ type: "text", text }));
+    events.push({
+      type: "action",
+      kind: "path",
+      path: "test-lesson",
+      title: "Practice with halves",
+    });
     return route.fulfill({
       contentType: "application/x-ndjson",
       body: [...events, { type: "done" }]
@@ -56,6 +62,7 @@ export async function coachFlow(page, button) {
     await button("Send to coach").click();
     const response = page.getByText(answer, { exact: true });
     await response.waitFor();
+    await button("Open path · Practice with halves").waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].postDataJSON().message, prompt);
     assert.ok(writes[0].headers()["idempotency-key"]);

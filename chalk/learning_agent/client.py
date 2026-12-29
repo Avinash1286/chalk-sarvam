@@ -76,6 +76,18 @@ def _settings(functions: list[dict]) -> dict:
     }
 
 
+def _validate_settings(data: dict) -> None:
+    # The provider reserves platform control tools even with a default-deny policy.
+    # Keep the deny rule for every ordinary tool. Never accept other warnings.
+    for warning in data.get("warnings") or []:
+        if (
+            not isinstance(warning, dict)
+            or warning.get("code") != "rule_matches_platform_tool"
+            or warning.get("path") != "tool_policy.default"
+        ):
+            raise AgentError(502, "AGENT_SETTINGS_WARNING")
+
+
 def _decode(data: bytes | str) -> dict:
     try:
         value = json.loads(data)
@@ -213,8 +225,7 @@ class AgentClient:
     async def bootstrap(self, name: str, instructions: str, key: str, *, functions=None) -> str:
         body = {"name": name, "instructions": instructions, "settings": _settings(functions or [])}
         data = await self._request("POST", "/v2/agents", body, f"{key}-create")
-        if data.get("warnings"):
-            raise AgentError(502, "AGENT_SETTINGS_WARNING")
+        _validate_settings(data)
         agent = _id(data.get("id"))
         await self._deploy(agent, key)
         return agent
@@ -225,8 +236,7 @@ class AgentClient:
         updated = await self._request(
             "PUT", f"{path}/settings", _settings(functions or []), f"{key}-settings"
         )
-        if updated.get("warnings"):
-            raise AgentError(502, "AGENT_SETTINGS_WARNING")
+        _validate_settings(updated)
         return await self._deploy(agent_id, key)
 
     async def _deploy(self, agent_id: str, key: str) -> int:

@@ -1,0 +1,45 @@
+from chalk.learning_agent.tools import Tools
+
+
+def test_tool_references_are_scoped_to_owner():
+    snapshot = {
+        "lessons": [{"id": "secret", "title": "Echoes", "language": "en-IN"}],
+        "paths": [{"id": "path", "title": "Music", "language": "hi-IN"}],
+        "concepts": [
+            {
+                "id": "doubt",
+                "kind": "doubt",
+                "job": "secret",
+                "atMs": 1700,
+                "scene": 1,
+                "status": "unassessed",
+                "selfReview": None,
+            }
+        ],
+    }
+    tools = Tools(snapshot)
+    lessons = tools.run("find_lessons", {"query": "ECHO"})
+    assert len(lessons["lessons"]) == 1 and not lessons["paths"]
+    assert "secret" not in str(lessons)
+    key = tools.run("review_progress", {})["activities"][0]["ref"]
+    args = {"ref": key, "activity": "watch"}
+    assert "error" in Tools({}).run("recommend_activity", args)
+    assert tools.run("recommend_activity", args)["offered"]
+    assert tools.actions[0]["atMs"] == 1700
+    assert "error" in tools.run("generate_video", {"owner": "admin"})
+    assert "error" in tools.run("recommend_activity", {"ref": "secret", "activity": "watch"})
+    path = tools.run("find_lessons", {})["paths"][0]
+    assert tools.run("recommend_activity", {"activity": "path", "ref": path["ref"]})["offered"]
+    assert tools.actions[-1]["path"] == "path"
+
+
+def test_keep_deny_policy_with_platform_control_warning():
+    import pytest
+
+    from chalk.learning_agent.client import AgentError, _settings, _validate_settings
+
+    warning = {"code": "rule_matches_platform_tool", "path": "tool_policy.default"}
+    _validate_settings({"warnings": [warning]})
+    assert _settings([])["tool_policy"]["default"] == "deny"
+    with pytest.raises(AgentError):
+        _validate_settings({"warnings": [{**warning, "code": "invalid_function"}]})

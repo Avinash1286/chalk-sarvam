@@ -15,6 +15,7 @@ from ..accounts import Key
 from ..control import ControlError
 from .client import AgentClient, AgentError
 from .memory import Goal, ground
+from .tools import Tools
 
 
 class Question(BaseModel):
@@ -26,11 +27,20 @@ def digest(value):
     return sha256(value.encode()).hexdigest()
 
 
-async def answer(client, session, message, key, delta):
+async def answer(client, session, message, key, delta, tools):
     turn = await client.turn(session, message, key, on_delta=delta)
-    while turn.status == "in_progress":
-        await asyncio.sleep(0.5)
-        turn = await client.poll(session, turn.id)
+    seen = set()
+    while turn.status in ("in_progress", "requires_action"):
+        if turn.status == "in_progress":
+            await asyncio.sleep(0.5)
+            turn = await client.poll(session, turn.id)
+            continue
+        outputs = tools.results(turn.calls)
+        rid = turn.calls[0].request_id
+        if rid in seen:
+            raise AgentError()
+        seen.add(rid)
+        turn = await client.results(session, turn.id, rid, outputs, on_delta=delta)
     if turn.status != "completed" or not turn.text.strip():
         raise AgentError()
     return turn
@@ -88,6 +98,7 @@ def install_coach(app, service, env, auth):
         request_key = digest(f"{owner}:{key}")
         params = dict(owner=owner, key=request_key)
         state = await call("coachBegin", **params, digest=digest(message), reset=False)
+        tools = Tools(snapshot)
         events = asyncio.Queue()
         parts = []
 
@@ -110,7 +121,12 @@ def install_coach(app, service, env, auth):
                                 )
                                 await call("coachBind", **params, session=session)
                             turn = await answer(
-                                client, session, ground(message, snapshot), request_key, delta
+                                client,
+                                session,
+                                ground(message, snapshot),
+                                request_key,
+                                delta,
+                                tools,
                             )
                             if not parts:
                                 await delta(turn.text)
@@ -143,6 +159,9 @@ def install_coach(app, service, env, auth):
                         )
                     except ControlError:
                         done = False
+                    if done:
+                        for action in tools.actions:
+                            events.put_nowait({"type": "action", **action})
                     events.put_nowait({"type": "done" if done else "error"})
 
         async def body():

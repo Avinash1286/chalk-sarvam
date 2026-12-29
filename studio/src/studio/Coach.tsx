@@ -3,6 +3,13 @@ import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
 import { request } from "./api";
 import { StudyGoal, type Goal } from "./StudyGoal";
 
+type Action =
+  | { kind: "watch"; job: string; atMs: number; title: string }
+  | { kind: "path"; path: string; title: string };
+type Props = {
+  openLesson: (job: string, atMs: number) => void;
+  openPath: (id: string | null) => void;
+};
 type Message = { role: "user" | "assistant"; text: string };
 type State = { enabled: boolean; history: Message[]; profile?: Goal | null };
 
@@ -10,6 +17,7 @@ async function stream(
   message: string,
   signal: AbortSignal,
   onText: (text: string) => void,
+  onAction: (action: Action) => void,
 ) {
   const response = await fetch("/v1/coach/turn", {
     method: "POST",
@@ -35,6 +43,7 @@ async function stream(
       for (const line of lines) {
         const event = JSON.parse(line);
         if (event.type === "text") onText(event.text);
+        if (event.type === "action") onAction(event);
         if (event.type === "done") return;
         if (event.type === "error") throw Error();
       }
@@ -44,7 +53,8 @@ async function stream(
   }
 }
 
-export function Coach() {
+export function Coach({ openLesson, openPath }: Props) {
+  const [actions, offer] = useState<Action[]>([]);
   const [state, show] = useState<State>();
   const [message, setMessage] = useState("");
   const [partial, update] = useState("");
@@ -72,12 +82,18 @@ export function Coach() {
     working(true);
     report("");
     update("");
+    offer([]);
     let answer = "";
     try {
-      await stream(text, controller.signal, (delta) => {
-        answer += delta;
-        update(answer);
-      });
+      await stream(
+        text,
+        controller.signal,
+        (delta) => {
+          answer += delta;
+          update(answer);
+        },
+        (action) => offer((prev) => [...prev, action]),
+      );
       show({
         enabled: true,
         profile: state?.profile,
@@ -112,6 +128,7 @@ export function Coach() {
     report("");
     try {
       await request("coach", "DELETE");
+      offer([]);
       show({ enabled: true, history: [] });
       setMessage("");
     } catch {
@@ -171,6 +188,21 @@ export function Coach() {
           {m.text}
         </p>
       ))}
+      {!busy &&
+        actions.map((act, i) => (
+          <button
+            className="rounded-xl border px-4 py-2 text-sm font-medium hover:bg-muted mr-2"
+            key={i}
+            type="button"
+            onClick={() =>
+              act.kind === "path"
+                ? openPath(act.path)
+                : openLesson(act.job, act.atMs)
+            }
+          >
+            {act.kind === "path" ? "Open path" : "Watch"} · {act.title}
+          </button>
+        ))}
       {busy && (
         <p role="status" className="text-sm whitespace-pre-wrap">
           {partial || "One moment…"}

@@ -177,9 +177,11 @@ def verify(src, env):
     check_ports(VERIFICATION)
     env["CHALK_VERIFY_BACKEND"] = "1"
     run("node", "-e", "if (process.versions.node.split('.')[0] !== '24') process.exit(1)")
-    run("uv", "sync", "--locked")
-    run(NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
+    python_install = ("uv", "sync", "--locked")
+    node_install = (NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
     if os.environ.get("CHALK_VERIFY_SERIAL") == "1":
+        run(*python_install)
+        run(*node_install)
         # Useful on laptops with little memory to spare for multiple Chrome
         # profiles, media encoders and local ONNX sessions at the same time.
         env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
@@ -192,6 +194,11 @@ def verify(src, env):
     # Studio gets the machine to itself for the Convex and browser checks.
     env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     with ThreadPoolExecutor(max_workers=1) as pool:
+        # .venv and node_modules are independent within each clean export.
+        # Require both installers to finish successfully before any checks run.
+        install = pool.submit(run, *python_install)
+        run(*node_install)
+        install.result()
         units = pool.submit(check_python, run)
         check_gallery(src, run)
         units.result()

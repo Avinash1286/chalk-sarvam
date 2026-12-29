@@ -17,3 +17,9 @@ Each learner has a pseudonymous remote session and the last eight exchanges in C
 ## 26B · Learner memory
 
 A learner can give the coach a study goal, time per day and optional deadline. At question time the gateway reads current path checks and revision outcomes. Self-reported recall is distinguished from assessed practice. A bounded summary goes to the private agent, without recordings, raw answers or permanent media links. Reset also clears the goal. Existing lesson, practice and revision records are preserved. Previous messages can still mention older material until reset.
+
+## 26C · Owner-scoped actions
+
+Re-run the configuration command with the private agent ID to publish this version. The coach can check progress, search saved lessons and suggest an existing lesson or path. Compact references resolve against a fresh owner-filtered snapshot. The agent receives no media URLs or generic execution tools. It can propose an activity but cannot submit an answer or create a paid job. Sarvam reserves platform control tools even under the default-deny policy. All configurable built-ins stay off.
+
+In one live Chrome test with a new learner, the agent called both progress and library tools in one round. First response text arrived in 4.074 s and the turn finished in 4.914 s. These are single developer-machine observations, not a service guarantee.
