@@ -62,8 +62,8 @@ async function setup() {
       }),
     read: (atMs, user = owner) =>
       db.query(internal.jobs.context, { id, owner: user, atMs }),
-    teach: (user = owner) =>
-      db.query(internal.jobs.context, { id, owner: user, atMs: 0, teachBack: true }),
+    teach: (user = owner, atMs = 0) =>
+      db.query(internal.jobs.context, { id, owner: user, atMs, teachBack: true }),
     send: async (index, cueMaps) =>
       db.mutation(internal.jobs.segment, {
         id,
@@ -133,12 +133,13 @@ test("active, owner-only context follows the published, frame-quantized timeline
     phrase: "एक",
     history: [],
     heading: "पृथ्वी",
-    regions: [{ id: "s02:t001", kind: "text", label: "पृथ्वी", box }],
+    regions: [{ id: "s02:t001", kind: "text", label: "पृथ्वी", atMs: 2040, box }],
   });
   assert.deepEqual((await read(2800)).regions[1], {
     id: "s02:g001",
     kind: "graphic",
     label: "एक",
+    atMs: 2800,
     box,
   });
   // A replacement publishing an identical segment cannot rewrite a visible map.
@@ -151,6 +152,30 @@ test("active, owner-only context follows the published, frame-quantized timeline
   assert.equal(JSON.stringify(await status()).includes("पृथ्वी"), false);
   await cancel();
   await assert.rejects(read(3100), /404/);
+});
+
+test("crossing a cut carries only the last audible phrase, without old labels or future words", async () => {
+  const { read, send } = await setup();
+  await send(0, [{
+    ...map, scene: 1, startMs: 0,
+    cues: [{
+      startMs: 20, endMs: 2040,
+      words: [{ atMs: 20, text: "पहले" }, { atMs: 2041, text: "future" }],
+    }],
+  }, map]);
+  const cut = await read(2040);
+  assert.equal(cut.previousPhrase, "पहले");
+  assert.equal((await read(2200)).previousPhrase, "पहले");
+  assert.deepEqual(cut.history, []);
+  assert.equal(cut.phrase, "");
+  assert.deepEqual(cut.regions.map(r => r.label), ["पृथ्वी"]);
+  await send(1);
+  assert.equal("previousPhrase" in await read(3510), false);
+  await send(2);
+  const next = await read(6000);
+  assert.equal(next.previousPhrase, "गिरता");
+  assert.deepEqual(next.regions, []);
+  await assert.rejects(read(6000, "other"), /404/);
 });
 
 test("only the owner can teach back a complete, ordered lesson", async () => {
@@ -168,6 +193,7 @@ test("only the owner can teach back a complete, ordered lesson", async () => {
   await finish();
   await assert.rejects(teach("other"), /404/);
   assert.deepEqual(await teach(), {
+    scene: 1, atMs: 0, heading: "",
     title: "Orbit", language: "hi-IN",
     lines: [
       { scene: 1, atMs: 10, endMs: 750, text: "पहले" },
@@ -176,6 +202,11 @@ test("only the owner can teach back a complete, ordered lesson", async () => {
       { scene: 3, atMs: 6100, endMs: 8400, text: "अंत" },
     ],
   });
+  const focused = await teach("learner", 2500);
+  assert.equal(focused.scene, 2);
+  assert.equal(focused.atMs, 2500);
+  assert.equal(focused.heading, "पृथ्वी");
+  assert.equal(focused.lines.length, 4);
   assert.equal("lines" in (await read(0)), false);
   await cancel();
   await assert.rejects(teach(), /404/);

@@ -4,19 +4,24 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { ownedDocument } from "./documents";
+import { beforeMedia, canResume } from "./jobState";
 import { ownedPath, requireChapter } from "./paths";
 import { chapterRef, cueMaps, details, failure, fileRef, kind, options, sourceIds } from "./schema";
 import { findFile, publish, readFile } from "./storage";
 
 const LEASE_MS = 45_000;
 const EPSILON = 0.05;
+// An independently muxed board is frame-aligned. A 40 ms tail is real media.
+const EXACT_EPSILON = 1e-6;
 const SOURCE = -2;
 const FINAL = -1;
 const POSTER = -3;
 const CHECKPOINT = -4;
 const ownerArgs = { id: v.string(), owner: v.string() };
 const leaseArgs = { id: v.string(), lease: v.string() };
-const released = { lease: undefined, worker: undefined, expires: undefined };
+const released = {
+  lease: undefined, worker: undefined, expires: undefined, streamPlayable: undefined,
+};
 const duration = (job: Doc<"jobs">) => job.segments.reduce((a, b) => a + b, 0);
 const positive = (n: number) => Number.isFinite(n) && n > 0;
 
@@ -48,6 +53,7 @@ async function enqueue(ctx: MutationCtx, id: Id<"jobs">, due: number) {
     ready: false,
     due,
     error: undefined,
+    leaseExpired: undefined,
     updatedAt: Date.now(),
   });
   await ctx.scheduler.runAt(due, internal.jobs.wake, { id });
@@ -75,6 +81,7 @@ export const restore = internalMutation({
     if (
       job.kind !== "generate" ||
       job.status !== "failed" ||
+      job.supersededBy ||
       (job.error !== "generation_failed" && job.error !== "storage_failed") ||
       job.checkpoint ||
       (job.title !== undefined && job.title !== title) ||
@@ -87,14 +94,6 @@ export const restore = internalMutation({
     return { id: job._id, status: job.status };
   },
 });
-
-function canResume(job: Doc<"jobs">) {
-  return (
-    job.status === "failed" &&
-    job.error !== "source_invalid" &&
-    (job.kind === "render" || !!job.checkpoint)
-  );
-}
 
 // Manual retry is safe only when all inputs already exist. Retain the attempt
 // counter for scheduled watchdogs and the segment prefix for hash verification.
@@ -121,6 +120,36 @@ export const resume = internalMutation({
 
 const conceptId = /^c[1-9][0-9]*$/;
 
+function intent(ctx: QueryCtx, owner: string, key: string) {
+  return ctx.db
+    .query("jobs")
+    .withIndex("by_owner_key", (q) => q.eq("owner", owner).eq("key", key))
+    .unique();
+}
+
+async function queueJob(
+  ctx: MutationCtx,
+  request: Pick<Doc<"jobs">, "owner" | "key" | "kind" | "details" | "chapter">,
+  path?: Doc<"paths">,
+) {
+  const now = Date.now();
+  const id = await ctx.db.insert("jobs", {
+    ...request,
+    status: "queued",
+    ready: false,
+    createdAt: now,
+    updatedAt: now,
+    attempt: 0,
+    segments: [],
+  });
+  if (path && request.chapter) {
+    requireChapter(path, request.chapter.index).jobId = id;
+    await ctx.db.patch("paths", path._id, { chapters: path.chapters, updatedAt: now });
+  }
+  await enqueue(ctx, id, now);
+  return id;
+}
+
 export const create = internalMutation({
   args: {
     owner: v.string(), key: v.string(), source: fileRef, kind, details: v.optional(details),
@@ -133,11 +162,10 @@ export const create = internalMutation({
     const part = path && chapter && requireChapter(path, chapter.index);
     if (path && (kind !== "generate" || details?.study || path.language !== details?.language))
       throw new ConvexError(400);
-    const row = await ctx.db
-      .query("jobs")
-      .withIndex("by_owner_key", (q) => q.eq("owner", owner).eq("key", key))
-      .unique();
+    const row = await intent(ctx, owner, key);
     if (row) {
+      if ((row.details?.model ?? "sarvam-105b") !== (details?.model ?? "sarvam-105b"))
+        throw new ConvexError(409);
       // A late browser retry must never recreate a deleted paid request.
       if (row.status === "cancelled" || row.chapter?.id !== chapter?.id ||
           row.chapter?.index !== chapter?.index || (part && part.jobId !== row._id))
@@ -161,27 +189,65 @@ export const create = internalMutation({
         concepts.some((id) => !conceptId.test(id)) || new Set(concepts).size !== concepts.length
       ) throw new ConvexError(400);
     }
-    const now = Date.now();
-    const id = await ctx.db.insert("jobs", {
-      owner,
-      key,
-      kind,
-      details,
-      chapter,
-      status: "queued",
-      ready: false,
-      createdAt: now,
-      updatedAt: now,
-      attempt: 0,
-      segments: [],
-    });
+    const id = await queueJob(ctx, { owner, key, kind, details, chapter }, path);
     await publish(ctx, id, SOURCE, source);
-    if (path && part) {
-      part.jobId = id;
-      await ctx.db.patch("paths", path._id, { chapters: path.chapters, updatedAt: now });
-    }
-    await enqueue(ctx, id, now);
     return { id, status: "queued" };
+  },
+});
+
+// A retry is a new paid intent. Never let a stale tab reissue a more recent
+// attempt. The gateway alone can attest to a legacy worker's private receipts.
+export const retryChapter = internalMutation({
+  args: {
+    ...ownerArgs,
+    key: v.string(),
+    chapter: chapterRef,
+    verifiedPlanInvalid: v.optional(v.literal(true)),
+  },
+  handler: async (ctx, { owner, id, key, chapter, verifiedPlanInvalid }) => {
+    if (!owner.trim() || !key.trim()) throw new ConvexError(400);
+    const failed = await owned(ctx, { owner, id });
+    const path = await ownedPath(ctx, { owner, id: chapter.id });
+    const part = requireChapter(path, chapter.index);
+    if (failed.status !== "failed") throw new ConvexError(409);
+    const prior = await intent(ctx, owner, key);
+    if (prior) {
+      if (
+        failed.supersededBy !== prior._id || prior.status === "cancelled" ||
+        part.jobId !== prior._id || prior.chapter?.id !== path._id ||
+        prior.chapter.index !== chapter.index
+      ) throw new ConvexError(409);
+      return { id: prior._id, status: prior.status };
+    }
+    const rejected = failed.error === "plan_invalid" ||
+      (failed.error === "generation_failed" && verifiedPlanInvalid);
+    if (
+      part.jobId !== failed._id || failed.supersededBy ||
+      failed.chapter?.id !== path._id || failed.chapter.index !== chapter.index ||
+      !failed.details || failed.details.study || failed.details.language !== path.language ||
+      failed.ready || failed.lease !== undefined || failed.expires !== undefined ||
+      failed.leaseExpired || !beforeMedia(failed) || !rejected
+    ) throw new ConvexError(409);
+
+    // There must be exactly one bound input and no checkpoint or published
+    // output. Transfer its binding atomically so cancellation can only purge
+    // the new job's input when the owner actually deletes that job.
+    const files = await ctx.db.query("files")
+      .withIndex("by_job_index", (q) => q.eq("job", failed._id)).take(2);
+    if (
+      files.length !== 1 || files[0].index !== SOURCE ||
+      !(await ctx.db.system.get("_storage", files[0].data.storageId))
+    ) throw new ConvexError(409);
+    const next = await queueJob(ctx, {
+      owner, key, kind: "generate", details: failed.details, chapter,
+    }, path);
+    await ctx.db.patch("files", files[0]._id, { job: next });
+    // Preserve the failed attempt and its receipt identity without keeping
+    // another copy of the learner's private request after deletion.
+    await ctx.db.patch("jobs", failed._id, {
+      supersededBy: next, details: undefined, chapter: undefined,
+    });
+    return { id: next, status: "queued" };
   },
 });
 
@@ -191,16 +257,26 @@ function summary(job: Doc<"jobs">) {
     id: job._id,
     status: job.status,
     kind: job.kind,
-    details: job.details ?? null,
+    // Older lessons predate the model selector and were authored with 105B.
+    details: job.details ? { ...job.details, model: job.details.model ?? "sarvam-105b" } : null,
     title: job.title ?? null,
     hasPoster: job.hasPoster ?? false,
     canResume: canResume(job),
     assetsReady: job.kind === "render" || !!job.checkpoint,
     sceneEnds: job.sceneEnds ?? [],
-    ...(job.details?.study && job.sourceIds ? { sourceIds: job.sourceIds } : {}),
+    ...(job.details?.study && job.sourceIds
+      ? { sourceIds: job.sourceIds.slice(0, job.sceneEnds?.length ?? 0) }
+      : {}),
+    ...(job.streamClock === "provisional" ? { provisional: true } : {}),
+    ...(job.streamClock
+      ? { streamPlayable: job.status === "complete" || !!job.streamPlayable }
+      : {}),
     segments: job.segments,
-    totalSeconds: job.totalSeconds ?? null,
+    totalSeconds: job.streamClock === "provisional"
+      ? Math.max(job.totalSeconds ?? 0, job.sceneEnds?.at(-1) ?? 0, duration(job))
+      : job.totalSeconds ?? null,
     error: job.error ?? null,
+    ...(job.leaseExpired && { leaseExpired: true }),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     attempt: job.attempt,
@@ -238,7 +314,7 @@ export const finishTutor = internalMutation({
 
 // A teach-back covers a completed lesson, never a partial or missing transcript.
 // Keep words on the original lesson clock so a learner can replay the cited cue.
-async function completedLesson(ctx: QueryCtx, job: Doc<"jobs">) {
+async function completedLesson(ctx: QueryCtx, job: Doc<"jobs">, scene: number, atMs: number) {
   if (job.status !== "complete" || !job.sceneEnds?.length) throw new ConvexError(409);
   const files = await ctx.db.query("files")
     .withIndex("by_job_index", q => q.eq("job", job._id).gte("index", 0))
@@ -253,6 +329,9 @@ async function completedLesson(ctx: QueryCtx, job: Doc<"jobs">) {
     return spoken;
   });
   return {
+    atMs,
+    scene,
+    heading: scenes[scene - 1].regions.find(r => r.title && r.atMs <= atMs)?.text ?? "",
     title: job.title || "Saved lesson",
     language: job.details?.language ?? scenes[0].language,
     lines,
@@ -273,7 +352,18 @@ export function sceneAt(job: Doc<"jobs">, atMs: number) {
     throw new ConvexError(409);
   }
   const previous = sceneCuts(job).filter((ms) => ms <= atMs);
-  return { scene: previous.length + 1, start: previous.at(-1) ?? 0, published };
+  return {
+    scene: previous.length + 1, start: previous.at(-1) ?? 0,
+    previousStart: previous.at(-2) ?? 0, published,
+  };
+}
+
+function segmentAt(job: Doc<"jobs">, start: number) {
+  let end = 0;
+  return job.segments.findIndex((seconds) => {
+    end += seconds;
+    return Math.round(end * 1000) > start;
+  });
 }
 
 export const context = internalQuery({
@@ -281,23 +371,30 @@ export const context = internalQuery({
   handler: async (ctx, args) => {
     const job = await owned(ctx, args);
     const { atMs } = args;
-    const { scene, start, published } = sceneAt(job, atMs);
-    if (args.teachBack) return completedLesson(ctx, job);
-    let end = 0;
-    const index = job.segments.findIndex((seconds) => {
-      end += seconds;
-      return Math.round(end * 1000) > start;
-    });
-    const file = await ctx.db
+    const { scene, start, previousStart, published } = sceneAt(job, atMs);
+    if (args.teachBack) return completedLesson(ctx, job, scene, atMs);
+    const readSegment = (index: number) => ctx.db
       .query("files")
       .withIndex("by_job_index", (q) => q.eq("job", job._id).eq("index", index))
       .unique();
+    const index = segmentAt(job, start);
+    const file = await readSegment(index);
     const map = file?.cueMaps?.find((m) => m.scene === scene && m.startMs === start);
     const spoken = (map?.cues ?? []).filter((c) => c.startMs <= atMs);
     const phrases = spoken.map((c) =>
       c.words.filter((w) => w.atMs <= atMs).map((w) => w.text).join(" "),
     );
     const visible = (map?.regions ?? []).filter((r) => r.atMs <= atMs);
+    // At a cut a learner may have heard only the first word of the new scene.
+    // Keep the preceding spoken phrase separate from this scene's practice data.
+    let previousPhrase = "";
+    if (scene > 1 && spoken.length < 2) {
+      const previousIndex = segmentAt(job, previousStart);
+      const previous = previousIndex === index ? file : await readSegment(previousIndex);
+      const prior = previous?.cueMaps?.find(m => m.scene === scene - 1 && m.startMs === previousStart);
+      previousPhrase = prior?.cues.findLast(c => c.startMs < start && c.words.length)
+        ?.words.filter(w => w.atMs < start).map(w => w.text).join(" ").trim() ?? "";
+    }
     return {
       atMs,
       title: job.title || "Saved lesson",
@@ -306,11 +403,12 @@ export const context = internalQuery({
       heading: visible.find((r) => r.title)?.text ?? "",
       phrase: phrases.at(-1) ?? "",
       history: phrases.slice(0, -1),
+      ...(previousPhrase ? { previousPhrase } : {}),
       ...(job.details?.study ? { hasNotes: true } : {}),
       startMs: spoken.at(-1)?.startMs ?? map?.startMs ?? atMs,
       endMs: Math.min(spoken.at(-1)?.endMs ?? map?.startMs ?? atMs, published),
-      regions: visible.map(({ id, kind, text, cue, box }) => ({
-        id, kind, box, label: text ?? phrases[cue ?? -1] ?? "",
+      regions: visible.map(({ id, kind, text, cue, box, atMs }) => ({
+        id, kind, box, atMs, label: text ?? phrases[cue ?? -1] ?? "",
       })),
     };
   },
@@ -336,7 +434,9 @@ export const library = internalQuery({
       .query("jobs")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .order("desc")
-      .filter((q) => q.neq(q.field("status"), "cancelled"))
+      .filter((q) => q.and(
+        q.neq(q.field("status"), "cancelled"), q.eq(q.field("supersededBy"), undefined),
+      ))
       .paginate({ numItems: 24, cursor, maximumRowsRead: 96 });
     return {
       items: result.page.map(summary),
@@ -357,8 +457,8 @@ export const preferences = internalQuery({
   handler: async (ctx, { owner }) => {
     const row = await findPreferences(ctx, owner);
     if (!row) return null;
-    const { revision, seconds, pace, quality, voice, language } = row;
-    return { revision, seconds, pace, quality, voice, language };
+    const { revision, seconds, pace, quality, voice, language, model } = row;
+    return { revision, seconds, pace, quality, voice, language, model };
   },
 });
 
@@ -368,7 +468,8 @@ export const savePreferences = internalMutation({
     if (!owner.trim() || !settings.voice.trim()) throw new ConvexError(400);
     const row = await findPreferences(ctx, owner);
     if (revision !== (row?.revision ?? 0)) throw new ConvexError(409);
-    const next = { ...settings, revision: revision + 1 };
+    // Older Studio clients send a full settings update without the model field.
+    const next = { ...settings, model: settings.model ?? row?.model, revision: revision + 1 };
     if (row) await ctx.db.patch("preferences", row._id, { ...next, language: settings.language });
     else await ctx.db.insert("preferences", { owner, ...next });
     return next;
@@ -412,6 +513,7 @@ export const cancel = internalMutation({
         ready: false,
         due: undefined,
         error: undefined,
+        leaseExpired: undefined,
         details: undefined,
         chapter: undefined,
         title: undefined,
@@ -421,6 +523,7 @@ export const cancel = internalMutation({
         sourceIds: undefined,
         segments: [],
         totalSeconds: undefined,
+        streamClock: undefined,
         updatedAt: Date.now(),
       });
       await ctx.scheduler.runAfter(0, internal.storage.purge, { job: job._id });
@@ -445,6 +548,7 @@ export const claim = internalMutation({
     await ctx.db.patch("jobs", id, {
       status: "running",
       ready: false,
+      streamPlayable: undefined,
       attempt,
       worker,
       lease,
@@ -474,39 +578,65 @@ export const heartbeat = internalMutation({
   },
 });
 
+// A forecast belongs to the current worker attempt. Uploads and readiness
+// race independently, so approval can precede the first visible fragment.
+export const playable = internalMutation({
+  args: leaseArgs,
+  handler: async (ctx, args) => {
+    const job = await active(ctx, args);
+    if (!job.streamClock) throw new ConvexError(409);
+    if (!job.streamPlayable) {
+      await ctx.db.patch("jobs", job._id, { streamPlayable: true, updatedAt: Date.now() });
+    }
+    return { ok: true };
+  },
+});
+
 export const start = internalMutation({
   args: {
     ...leaseArgs,
     totalSeconds: v.number(),
     title: v.optional(v.string()),
     sceneEnds: v.optional(v.array(v.number())),
+    incremental: v.optional(v.boolean()),
     sourceIds,
     checkpoint: v.optional(fileRef),
   },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
-    const { totalSeconds, title, sceneEnds, sourceIds } = args;
-    if (!positive(totalSeconds)) throw new ConvexError(400);
+    const { totalSeconds, title, sceneEnds, sourceIds, incremental = false } = args;
+    const opening = incremental && sceneEnds?.length === 0;
+    const completing = job.streamClock === "provisional" && !opening;
+    if (!positive(totalSeconds) || (incremental && !sceneEnds)) throw new ConvexError(400);
+    if (opening && (args.checkpoint || job.kind !== "generate")) throw new ConvexError(400);
     if (
-      sceneEnds &&
+      !opening && sceneEnds &&
       (!sceneEnds.length ||
         sceneEnds.some((t, i) => !positive(t) || (i > 0 && t <= sceneEnds[i - 1])) ||
-        Math.abs(sceneEnds.at(-1)! - totalSeconds) > EPSILON)
+        Math.abs(sceneEnds.at(-1)! - totalSeconds) > (incremental ? EXACT_EPSILON : EPSILON))
     )
       throw new ConvexError(400);
     if (
-      (job.totalSeconds !== undefined && job.totalSeconds !== totalSeconds) ||
+      (job.totalSeconds !== undefined && !!job.streamClock !== incremental) ||
+      (job.totalSeconds !== undefined && !completing && job.totalSeconds !== totalSeconds) ||
       (job.title !== undefined && title !== undefined && job.title !== title) ||
-      (job.sceneEnds &&
-        sceneEnds &&
-        (job.sceneEnds.length !== sceneEnds.length ||
+      (opening && job.streamClock === "exact") ||
+      (!opening && job.sceneEnds && sceneEnds &&
+        ((!completing && job.sceneEnds.length !== sceneEnds.length) ||
           job.sceneEnds.some((t, i) => t !== sceneEnds[i])))
     ) {
       throw new ConvexError(409);
     }
+    // A provisional target is a forecast. The final timeline must extend the
+    // scene cuts already attached to published media, without changing any.
+    if (incremental && !opening &&
+        (duration(job) > totalSeconds + EXACT_EPSILON ||
+         (job.sourceIds && job.sourceIds.length !== sceneEnds?.length)))
+      throw new ConvexError(409);
     if (sourceIds) {
       const selected = job.details?.study?.concepts;
-      if (!selected || sourceIds.length !== (sceneEnds ?? job.sceneEnds)?.length)
+      if (!selected || !sourceIds.length ||
+          (!opening && sourceIds.length !== (sceneEnds ?? job.sceneEnds)?.length))
         throw new ConvexError(400);
       if (job.sourceIds && JSON.stringify(job.sourceIds) !== JSON.stringify(sourceIds))
         throw new ConvexError(409);
@@ -528,13 +658,47 @@ export const start = internalMutation({
       checkpoint: args.checkpoint ? true : job.checkpoint,
       totalSeconds,
       title: title ?? job.title,
-      sceneEnds: sceneEnds ?? job.sceneEnds,
+      streamClock: incremental ? (opening ? "provisional" : "exact") : undefined,
+      sceneEnds: opening ? job.sceneEnds ?? [] : sceneEnds ?? job.sceneEnds,
       sourceIds: sourceIds ?? job.sourceIds,
       updatedAt: Date.now(),
     });
     return { ok: true };
   },
 });
+
+// Independent boards can have short final fragments. A scene owns its first
+// segment's cue map, so retain its cut in the very same transaction as the TS.
+function appendClock(
+  job: Doc<"jobs">,
+  seconds: number,
+  maps: Doc<"files">["cueMaps"],
+) {
+  const start = duration(job);
+  if (job.streamClock !== "provisional" && start + seconds > job.totalSeconds! + EPSILON)
+    throw new ConvexError(409);
+  if (!job.streamClock) return job.sceneEnds;
+
+  const startMs = Math.round(start * 1000);
+  const stopMs = Math.round((start + seconds) * 1000);
+  if (seconds > 3 || stopMs <= startMs || (maps && maps.length > 1))
+    throw new ConvexError(400);
+  const ends = job.sceneEnds ?? [];
+  const index = ends.findIndex(t => Math.round(t * 1000) > startMs);
+  const next = index < 0 ? ends.length : index;
+  const atCut = Math.round((ends[next - 1] ?? 0) * 1000) === startMs;
+  const map = maps?.[0];
+  if (map && (!atCut || map.scene !== next + 1 || map.startMs !== startMs))
+    throw new ConvexError(409);
+  const endMs = next < ends.length ? Math.round(ends[next] * 1000) : map?.endMs;
+  if (endMs === undefined || !Number.isSafeInteger(endMs) ||
+      stopMs > endMs || (map?.endMs !== undefined && map.endMs !== endMs))
+    throw new ConvexError(409);
+  if (next < ends.length) return ends;
+  if (job.streamClock !== "provisional" || (job.sourceIds && next >= job.sourceIds.length))
+    throw new ConvexError(409);
+  return [...ends, endMs / 1000];
+}
 
 export const segment = internalMutation({
   args: { ...leaseArgs, index: v.number(), duration: v.number(), file: fileRef, cueMaps },
@@ -549,9 +713,10 @@ export const segment = internalMutation({
       if (!prior || job.segments[index] !== args.duration) throw new ConvexError(409);
       await publish(ctx, job._id, index, args.file, prior);
     } else {
-      if (duration(job) + args.duration > job.totalSeconds + EPSILON) throw new ConvexError(409);
+      const sceneEnds = appendClock(job, args.duration, args.cueMaps);
       await publish(ctx, job._id, index, args.file, undefined, args.cueMaps);
       await ctx.db.patch("jobs", job._id, {
+        sceneEnds,
         segments: [...job.segments, args.duration],
         updatedAt: Date.now(),
       });
@@ -566,9 +731,10 @@ export const finish = internalMutation({
     const job = await active(ctx, args);
     if (
       !job.segments.length ||
+      job.streamClock === "provisional" ||
       (job.kind === "generate" && !job.checkpoint) ||
       job.totalSeconds === undefined ||
-      Math.abs(duration(job) - job.totalSeconds) > EPSILON
+      Math.abs(duration(job) - job.totalSeconds) > (job.streamClock ? EXACT_EPSILON : EPSILON)
     )
       throw new ConvexError(409);
     if (args.poster) {
@@ -590,6 +756,7 @@ export const fail = internalMutation({
   args: { ...leaseArgs, error: failure },
   handler: async (ctx, args) => {
     const job = await active(ctx, args);
+    if (args.error === "plan_invalid" && !beforeMedia(job)) throw new ConvexError(409);
     await ctx.db.patch("jobs", job._id, {
       ...released,
       status: "failed",
@@ -601,17 +768,26 @@ export const fail = internalMutation({
 });
 
 async function expire(ctx: MutationCtx, job: Doc<"jobs">) {
-  // A generation lease may have paid for a prediction that never reached us.
-  if ((job.kind === "render" || job.checkpoint) && job.attempt < 3) {
-    await enqueue(ctx, job._id, Date.now() + job.attempt * 1000);
-  } else {
-    await ctx.db.patch("jobs", job._id, {
-      ...released,
-      status: "failed",
-      updatedAt: Date.now(),
-      error: job.kind === "render" || job.checkpoint ? "render_failed" : "generation_failed",
-    });
+  // Only a saved bundle can be replayed without a new provider submission.
+  // Never put a missing source back at the head of the ready queue.
+  const replay = job.kind === "render" || !!job.checkpoint;
+  if (replay) {
+    const source = await findFile(ctx, job._id, job.checkpoint ? CHECKPOINT : SOURCE);
+    if (source && await ctx.db.system.get("_storage", source.storageId)) {
+      // Only the watchdog/cron handles interrupted leases. Back off from one
+      // second to fifteen minutes, keeping one fenced, cancellable wake per job.
+      const delay = Math.min(15 * 60_000, 1_000 * 2 ** (job.attempt - 1));
+      await enqueue(ctx, job._id, Date.now() + delay);
+      return;
+    }
   }
+  await ctx.db.patch("jobs", job._id, {
+    ...released,
+    status: "failed",
+    updatedAt: Date.now(),
+    leaseExpired: replay ? undefined : true,
+    error: replay ? "source_invalid" : "generation_failed",
+  });
 }
 
 export const watch = internalMutation({

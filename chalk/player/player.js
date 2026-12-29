@@ -67,19 +67,25 @@ async function begin() {
   }
 }
 
-function startWhenReady() {
-  if (!attached || started || fault || !play.hidden || video.readyState < 3) return;
-  if (state.status === "complete") return begin();
-  // Use actual buffered media, not the count of files on the server. Allow
-  // for playlist refreshes and for variable work around each scene cut.
-  const available = state.segments.reduce((sum, seconds) => sum + seconds, 0);
+function legacyLead(available) {
   const gained = available - firstBatch.seconds;
   const cost = gained > 0 ? (performance.now()-firstBatch.time)/1000/gained : 1;
   const remaining = Math.max(0, (state.totalSeconds ?? available) - available);
-  const reserve = Math.max(0, cost - 1) * remaining;
-  const needed = Math.min(state.totalSeconds ?? Infinity, 10 + reserve);
+  return 10 + Math.max(0, cost - 1) * remaining;
+}
+
+function startWhenReady() {
+  if (!attached || started || fault || !play.hidden || video.readyState < 3) return;
+  if (state.status === "complete") return begin();
+  if (state.status !== "running" || state.streamPlayable === false) return;
+  // Match Studio. A worker-approved stream needs two buffered GOPs. Only
+  // older streams without a forecast need the publication-rate estimate.
+  const available = state.segments.reduce((sum, seconds) => sum + seconds, 0);
+  const lead = state.streamPlayable ? 6 : legacyLead(available);
+  const needed = Math.min(state.totalSeconds ?? Infinity, lead);
+  if (available + 0.05 < needed) return;
   for (let i = 0; i < video.buffered.length; i++) {
-    if (video.buffered.start(i) <= video.currentTime + 0.1 &&
+    if (video.buffered.start(i) <= video.currentTime + 0.05 &&
         video.buffered.end(i) - video.currentTime >= needed - 0.05) {
       begin();
       return;

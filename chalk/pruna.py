@@ -153,30 +153,136 @@ def _download(client: httpx.Client, headers: dict, delivery: str) -> bytes:
             raise RunError(f"Pruna download HTTP {response.status_code}. Resume this run later.")
         if response.headers.get("content-type", "").split(";")[0].lower() != "image/png":
             raise RunError("Expected a PNG from Pruna.")
-        return _verify_png(_body(response, MAX_PNG, headers["apikey"]))
+        raw = _verify_png(_body(response, MAX_PNG, headers["apikey"]))
+        # Normalize only a new delivery. Old, already bound receipts are immutable.
+        # The renderer owns every RGB pixel, including ink with nonopaque alpha.
+        with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
+            if image.mode == "RGB" and "transparency" not in image.info:
+                return raw
+            output = io.BytesIO()
+            image.convert("RGB").save(output, "PNG", compress_level=2)
+            return output.getvalue()
+
+
+def _upload(client: httpx.Client, key: str, original: bytes, directory: Path) -> str:
+    """Bind one Pruna file ID to this PNG before submitting its optional edit."""
+    endpoint = "https://api.pruna.ai/v1/files"
+    payload = _encode({"source_sha256": digest(_verify_png(original)), "endpoint": endpoint})
+    receipt = directory / "receipt.json"
+    request = directory / "request.json"
+    response_file = directory / "response.bin"
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except FileExistsError:
+        record = _object(_read(receipt))
+        if (
+            record.get("status") != "complete"
+            or record.get("request_sha256") != digest(payload)
+            or _read(request) != payload
+        ):
+            raise RunError(
+                "Pruna upload is unsettled or changed. No upload was repeated."
+            ) from None
+        raw = _read(response_file)
+        if digest(raw) != record.get("response_sha256"):
+            raise RunError("Pruna upload receipt mismatch.") from None
+    else:
+        _save(request, payload)
+        record = {"status": "submitted", "request_sha256": digest(payload)}
+        _save(receipt, _encode(record))
+        started = time.perf_counter()
+        try:
+            with client.stream(
+                "POST",
+                endpoint,
+                headers={"apikey": key, "Accept-Encoding": "identity"},
+                files={"content": ("scene.png", original, "image/png")},
+                follow_redirects=False,
+            ) as response:
+                record["http_status"] = response.status_code
+                if response.status_code not in (200, 201):
+                    if 400 <= response.status_code < 500:
+                        record["status"] = "rejected"
+                    raise RunError("Pruna upload failed. No retry was sent.")
+                raw = _body(response, MAX_JSON, key)
+            _save(response_file, raw)
+            record.update(status="complete", response_sha256=digest(raw))
+        except httpx.RequestError:
+            raise RunError("Pruna upload uncertain. No retry was sent.") from None
+        finally:
+            if record["status"] == "submitted":
+                record["status"] = "unknown"
+            record["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+            _save(receipt, _encode(record))
+    file_id = _object(raw).get("id")
+    if not isinstance(file_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,160}(?:\.[A-Za-z0-9]{1,8})?", file_id
+    ):
+        raise RunError("Invalid Pruna file identifier.")
+    return endpoint + "/" + file_id
+
+
+def _terminal_edit_failure(directory: Path, record: dict) -> bool:
+    """An accepted edit can fail at the provider while fetching its uploaded input."""
+    raw = _read(directory / "status.json")
+    if digest(raw) != record.get("failure_sha256"):
+        return False
+    state = _object(raw)
+    # The status GET is tied to the saved prediction ID. An upstream file fetch
+    # can fail with no ID in the body. Match only that explicit terminal shape.
+    # Never follow the quoted URL, ignore moderation or repeat the edit.
+    if (
+        state.get("id", record.get("prediction_id")) == record.get("prediction_id")
+        and state.keys() <= {"id", "status", "status_code", "message", "error", "moderation"}
+        and state.get("status") == "failed"
+        and state.get("status_code") == 500
+        and state.get("message") == "Prediction failed"
+        and state.get("moderation") is None
+        and isinstance(state.get("error"), str)
+        and re.fullmatch(
+            r"Input validation error: 500 Server Error: Internal Server Error for url: https://\S+",
+            state["error"],
+        )
+    ):
+        return True
+    return (
+        state.get("id") == record.get("prediction_id")
+        and state.get("status") in ("failed", "canceled", "cancelled")
+        and all(k in {"id", "status"} or v is None or v == "" for k, v in state.items())
+    )
 
 
 def generate(
-    *, client: httpx.Client, key: str, prompt: str, quality: str, directory: Path
+    *,
+    client: httpx.Client,
+    key: str,
+    prompt: str,
+    quality: str,
+    directory: Path,
+    original: bytes | None = None,
 ) -> bytes:
     """Reserve one submission and resume a previously accepted prediction by its ID."""
     if quality not in ("medium", "high"):
         raise RunError("Expected medium or high board quality.")
     _object(prompt)
-    payload = _encode(
-        {
-            "input": {
-                "prompt": prompt,
-                "prompt_upsampling": True,
-                "mode": "quality" if quality == "high" else "speed",
-                "aspect_ratio": "custom",
-                "width": SIZE[0],
-                "height": SIZE[1],
-                "output_format": "png",
-                "enable_safety_filter": True,
-            }
-        }
-    )
+    data = {
+        "prompt": prompt,
+        "prompt_upsampling": True,
+        "mode": "quality" if quality == "high" else "speed",
+        "aspect_ratio": "custom",
+        "width": SIZE[0],
+        "height": SIZE[1],
+        "output_format": "png",
+        "enable_safety_filter": True,
+    }
+    if original is not None:
+        if not key or not key.isascii() or not key.isprintable() or " " in key:
+            raise RunError("Configure PRUNA_API_KEY in the environment or local .env.")
+        upload = directory.parent / "upload"
+        if directory.exists() and any(directory.iterdir()) and not upload.exists():
+            raise RunError("Missing original upload. No repeat allowed.")
+        data["images"] = [_upload(client, key, original, upload)]
+    payload = _encode({"input": data})
     if len(payload) > MAX_JSON or (key and key.encode() in payload):
         raise RunError("Pruna prompt could not be stored safely.")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -194,6 +300,13 @@ def generate(
             or _read(request) != payload
         ):
             raise RunError("Pruna request changed. Use the original scene and settings.")
+        if (
+            original is not None
+            and record.get("status") == "failed"
+            and _terminal_edit_failure(directory, record)
+        ):
+            _restore_acceptance(record, accepted)
+            return original
         if record.get("status") not in ("accepted", "complete"):
             raise RunError("Pruna submission already recorded. Check usage before continuing.")
         _restore_acceptance(record, accepted)
@@ -270,6 +383,10 @@ def generate(
         return image
     except _FailedPrediction:
         record["status"] = "failed"
+        if original is not None:
+            record["failure_sha256"] = digest(_read(directory / "status.json"))
+            if _terminal_edit_failure(directory, record):
+                return original
         raise
     except httpx.RequestError:
         if record["status"] == "accepted":

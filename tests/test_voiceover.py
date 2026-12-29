@@ -39,7 +39,7 @@ def test_voiceover_uses_whole_lesson_and_never_speaks_control_fields(tmp_path, j
     calls = []
     ids = ["s01", "s02", "s03"]
     valid = {
-        i: ["An electrical impulse reaches the sending terminal.", "How can it cross the gap?"] * 3
+        i: ["An impulse reaches the sending neuron’s terminal.", "How can it cross the gap?"] * 3
         for i in ids
     }
 
@@ -59,7 +59,10 @@ def test_voiceover_uses_whole_lesson_and_never_speaks_control_fields(tmp_path, j
 
 
 def test_bad_repair_does_not_replace_speakable_script(tmp_path, jobs):
-    valid = {f"s0{i}": ["This is a sentence.", "And here is another."] for i in range(1, 4)}
+    valid = {
+        f"s0{i}": ["One neuron sends a signal.", "A second neuron receives it."]
+        for i in range(1, 4)
+    }
     responses = iter([valid, {"s01": ["spoken_words", "44"]}])
     with httpx.Client(transport=httpx.MockTransport(lambda _: answer(next(responses)))) as client:
         assert write_script(client=client, key=KEY, jobs=jobs, directory=tmp_path) == valid

@@ -90,7 +90,9 @@ def check(gateway, worker):
         row = gateway.call("status", **target)
         assert row["attempt"] == 2 and row["segments"] == [1] and row["error"] is None
         assert row["title"] == title and row["sceneEnds"] == [9, 18]
-        assert row["details"] == details and row["kind"] == "render"
+        # Older jobs omit model on creation. Readback preserves their original planner.
+        assert row["details"] == {**details, "model": "sarvam-105b"}
+        assert row["kind"] == "render"
         assert not {"lease", "worker", "owner", "key", "source"}.intersection(row)
         worker.call("start", **replacement, **start)
         # More than one cleanup batch. Check both the first and last segment.

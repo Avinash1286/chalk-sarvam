@@ -22,10 +22,12 @@ from PIL import Image, ImageDraw, ImageFont
 from chalk import pruna, speech, worker
 from chalk.alignment import SAMPLE_RATE
 from chalk.control import origin
+from chalk.models import CEREBRAS_ENDPOINT, chat_endpoint
 from chalk.paid import STT, TTS
 from chalk.sarvam import ENDPOINT
 from tests.plan_stream import plan_response
-from tests.test_assets import P_KEY, S_KEY, answer
+from tests.storyboard_fixtures import direction, selectors
+from tests.test_assets import C_KEY, P_KEY, S_KEY, answer
 
 QUESTION = "आयत का क्षेत्रफल कैसे निकालते हैं?"
 LESSONS = {
@@ -92,7 +94,7 @@ def board(title):
     cols, rows, colored = GRIDS[title]
     image = Image.new("RGB", pruna.SIZE, "white")
     draw = ImageDraw.Draw(image)
-    draw.text((768, 60), title, anchor="mt", font=heading_font(title), fill="black")
+    draw.text((768, 60), title.upper(), anchor="mt", font=heading_font(title), fill="black")
     for i in range(cols * rows):
         x = 768 - 140 * cols + 280 * (i % cols)
         y = 490 - 140 * rows + 280 * (i // cols)
@@ -144,14 +146,16 @@ def plan(topic):
 
 def fixture(request):
     url = str(request.url)
-    if url == ENDPOINT:
+    if url in (ENDPOINT, CEREBRAS_ENDPOINT):
         body = json.loads(request.content)
+        assert url == chat_endpoint(body["model"])
         content = body["messages"][1]["content"]
         match body["response_format"]["json_schema"]["name"]:
             case "lesson_plan":
                 brief = json.loads(content)
                 if brief["topic"].startswith("What is one quarter?\n"):
-                    assert "Learning path: Fractions by sharing" in brief["topic"]
+                    assert "Learning path: Fractions by sharing" in brief["chapter_context"]
+                    assert "Learning path:" not in brief["topic"]
                     brief["topic"] = "What is one quarter?"
                 if brief["target_seconds"] == 30 and brief["topic"] in LESSONS:
                     proposal = plan(brief["topic"])
@@ -163,28 +167,29 @@ def fixture(request):
                             scene["source_ids"] = [concept["id"]]
                     assert body["stream"]
                     return plan_response(proposal)
-            case "lesson_voiceover":
-                lesson = next(scene for topic, scene in LESSONS.items() if topic in content)
-                return answer({f"s0{i}": v for i, v in enumerate(lesson.values(), 1)})
-            case "board_direction":
-                scene = json.loads(content)
+            case "Annotation" | "SelectorPatch":
+                return answer(selectors(body))
+            case "SceneDirection":
+                scene = json.loads(content)["task"]["scene_plan"]
+                title = scene["title"]
+                cols, rows, colored = GRIDS[title]
+                color = "#f3a66b" if cols == 2 else "#62c2da"
+                x = 500 - 91 * cols
+                y = 567 - 162 * rows
                 return answer(
-                    {
-                        "teaching_point": scene["teaching_point"],
-                        "composition": scene["layout_guide"],
-                        "beats": {
-                            "ink_1": {
-                                "drawing": "One square tile",
-                                "position": "left",
-                                "labels": [],
-                            },
-                            "ink_2": {
-                                "drawing": "Remaining tiles",
-                                "position": "right",
-                                "labels": [],
-                            },
-                        },
-                    }
+                    direction(
+                        scene,
+                        PHRASES[title],
+                        [
+                            ("One square tile on the left.", color, (x, y, 174, 310)),
+                            (
+                                "Equal square tiles completing the grid.",
+                                color if colored > 1 else "#FFFFFF",
+                                (x + 182, y, 182 * (cols - 1) - 8, 324 * rows - 14),
+                            ),
+                        ],
+                    ),
+                    model=body["model"],
                 )
     if url == TTS:
         body = json.loads(request.content)
@@ -208,7 +213,8 @@ def fixture(request):
             },
         )
     if url == pruna.ENDPOINT:
-        title = json.loads(json.loads(request.content)["input"]["prompt"])["heading"]["text"]
+        composition = json.loads(json.loads(request.content)["input"]["prompt"])["composition"]
+        title = next(k for k in GRIDS if f"“{k.upper()}”" in composition)
         return httpx.Response(201, json={"id": str(list(GRIDS).index(title))})
     if url.startswith(pruna.ENDPOINT + "/status/"):
         pid = url.rsplit("/", 1)[1]
@@ -383,6 +389,7 @@ def main():
                 **env,
                 "CHALK_ENABLE_PAID": "1",
                 "SARVAM_API_KEY": S_KEY,
+                "CEREBRAS_API_KEY": C_KEY,
                 "PRUNA_API_KEY": P_KEY,
             },
         ),

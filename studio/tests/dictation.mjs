@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { coachVoice } from "./coachVoice.mjs";
+import { chooseComposerOption, composerPicker } from "./composerPicker.mjs";
 
 // Chrome supplies a synthetic input device. The API server is stubbed.
 export async function checkDictation(page, session) {
@@ -7,7 +8,7 @@ export async function checkDictation(page, session) {
   const start = button("Start voice input");
   const stop = button("Stop and transcribe");
   const cancel = button("Cancel voice input");
-  const language = page.getByLabel("Lesson language", { exact: true });
+  const language = composerPicker(page, "Lesson language");
   const topic = page.locator("textarea");
   const transcript = "पानी की बूँदें कैसे बनती हैं?";
   const recordings = [];
@@ -52,24 +53,9 @@ export async function checkDictation(page, session) {
       json: { detail: "Fixture submission received" },
     });
   });
-  await page.route("**/v1/settings", async (route) => {
-    session.settings = { ...route.request().postDataJSON(), revision: 1 };
-    await route.fulfill({ json: session.settings });
-  });
   await page.reload();
   await topic.fill("My question");
-  await language.selectOption("hi-IN");
-  await button("Guide").waitFor();
-  await button("Video options").click();
-  await page.getByRole("combobox", { name: "Bulbul voice" }).click();
-  assert.equal(
-    await page.getByRole("option", { name: /Artist|Guide/ }).count(),
-    2,
-  );
-  assert.equal(await page.getByRole("option", { name: /Tutor/ }).count(), 0);
-  await page.getByRole("option", { name: "Artist" }).click();
-  await page.keyboard.press("Escape");
-  await button("Artist").waitFor();
+  await chooseComposerOption(language, "hi-IN");
   await page.evaluate(() => (window.denyMic = true));
   await start.click();
   await alerts.filter({ hasText: /Allow microphone access/ }).waitFor();
@@ -78,6 +64,8 @@ export async function checkDictation(page, session) {
   await stop.waitFor();
   assert(await topic.isDisabled());
   assert(await language.isDisabled());
+  assert(await composerPicker(page, "Target length").isDisabled());
+  assert(await button("Attach PDF").isDisabled());
   await cancel.click();
   await start.waitFor();
   assert.equal(await topic.inputValue(), "My question");
@@ -85,7 +73,7 @@ export async function checkDictation(page, session) {
   await stop.waitFor();
   await button("New chat").click();
   await start.waitFor();
-  assert.equal(await language.inputValue(), "en-IN");
+  assert.equal(await language.getAttribute("data-option-value"), "en-IN");
   assert.equal(recordings.length, 0);
   assert(
     await page.evaluate(
@@ -96,15 +84,29 @@ export async function checkDictation(page, session) {
   );
 
   await button("Settings").click();
+  await button("Scene images").click();
+  await page.getByRole("combobox", { name: "Pruna image quality" }).click();
+  await page.getByRole("option", { name: "Standard" }).click();
   await button("Narration").click();
   await page.getByRole("combobox", { name: "Lesson language" }).click();
   await page.getByRole("option", { name: /Hindi/ }).click();
+  const voice = page.getByRole("combobox", { name: "Bulbul voice" });
+  assert.equal(await voice.innerText(), "Guide");
+  await voice.click();
+  assert.equal(
+    await page.getByRole("option", { name: /Artist|Guide/ }).count(),
+    2,
+  );
+  assert.equal(await page.getByRole("option", { name: /Tutor/ }).count(), 0);
+  await page.getByRole("option", { name: "Artist" }).click();
+  await page.getByRole("combobox", { name: "Narration pace" }).click();
+  await page.getByRole("option", { name: "slow" }).click();
   await button("Save preferences").click();
   await page.getByText("Preferences saved.").waitFor();
-  assert.equal(session.settings.voice, "guide");
+  assert.equal(session.settings.voice, "artist");
   assert.equal(session.settings.language, "hi-IN");
   await page.reload();
-  assert.equal(await language.inputValue(), "hi-IN");
+  assert.equal(await language.getAttribute("data-option-value"), "hi-IN");
   await topic.fill("My question");
   async function record() {
     await start.click();
@@ -152,7 +154,14 @@ export async function checkDictation(page, session) {
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].topic, transcript.normalize("NFC"));
   assert.equal(jobs[0].language, "hi-IN");
-  assert.equal(jobs[0].voice, "guide");
+  assert.equal(jobs[0].voice, "artist");
+  assert.equal(jobs[0].pace, "slow");
+  assert.equal(jobs[0].quality, "medium");
+  assert.equal(jobs[0].model, session.config.default_model);
+  assert.equal(
+    session.settings.model ?? session.config.default_model,
+    jobs[0].model,
+  );
   await coachVoice(page, recordings, transcript);
   await start.click();
   await stop.waitFor();

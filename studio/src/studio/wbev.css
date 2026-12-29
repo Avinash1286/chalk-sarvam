@@ -130,14 +130,6 @@
   }
 }
 /* Chalk AI's native controls use the source application's light theme. */
-.az-model-picker {
-  --effort-accent: var(--primary);
-  margin-top: 0;
-  padding: 15px 15px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card);
-}
 .az-model-trigger {
   display: flex;
   align-items: center;
@@ -251,16 +243,152 @@
   background: var(--card);
   color: var(--foreground);
 }
-.wb-control-popover {
-  z-index: 700;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--popover);
-  box-shadow: 0 12px 32px #0002;
+.wb-composer-tools {
+  grid-template-columns: auto minmax(0, max-content) auto minmax(
+      max-content,
+      1fr
+    );
 }
-.wb-control-popover .az-model-picker {
-  border: 0;
+.wb-composer-tools .wb-pill {
+  min-width: 0;
+  max-width: 100%;
+}
+.wb-picker {
+  white-space: nowrap;
+  font-weight: 500;
+  transition:
+    background-color 140ms,
+    border-color 140ms,
+    color 140ms;
+}
+.wb-picker > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-picker > svg {
+  flex-shrink: 0;
+}
+.wb-picker > svg:last-child {
+  transition: transform 150ms;
+}
+.wb-picker[aria-expanded="true"] {
+  background: var(--secondary);
+  border-color: color-mix(in oklch, var(--primary) 18%, var(--border));
+}
+.wb-picker[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.wb-picker-menu {
+  padding: 6px;
+  scroll-padding-block: 6px;
+  scroll-snap-type: y proximity;
+  border-radius: 18px;
+  box-shadow:
+    0 12px 34px -6px #17203920,
+    0 2px 6px #1720390a;
+  scrollbar-color: #d5d8e0 transparent;
+  animation: wb-picker-in 130ms ease-out;
+  transform-origin: top left;
+}
+.wb-picker-menu[data-side="top"] {
+  transform-origin: bottom left;
+}
+@keyframes wb-picker-in {
+  from {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+.wb-picker-menu .az-model-option {
+  padding: 5px 11px;
+  min-height: 34px;
+  scroll-snap-align: start;
+  gap: 10px;
+  border-radius: 12px;
+  user-select: none;
+  touch-action: pan-y;
+}
+@media (pointer: coarse) {
+  .wb-picker-menu .az-model-option {
+    min-height: 42px;
+  }
+}
+.wb-picker-menu .az-model-option > span:first-child {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wb-picker-menu .az-model-option > span:last-child {
+  flex: 0 0 16px;
+}
+.wb-picker-menu .az-model-option strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.wb-picker-menu .az-model-option small {
+  font-size: 13px;
+  margin: 0;
+  color: color-mix(in oklch, var(--muted-foreground) 90%, var(--primary));
+}
+.wb-picker-menu .az-model-option.is-highlighted {
+  background: var(--secondary);
+}
+.wb-picker-menu .az-model-option[aria-selected="true"] {
+  background: #eef1f8;
+}
+.wb-picker-menu .az-model-option[aria-selected="true"] strong {
+  font-weight: 650;
+}
+@media (forced-colors: active) {
+  .wb-picker-menu .is-highlighted {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@container (max-width: 420px) {
+  .wb-composer-tools .wb-pill {
+    padding-inline: 8px;
+  }
+  .wb-composer-tools .wb-picker > svg:first-child {
+    display: none;
+  }
+}
+@container (max-width: 350px) {
+  .wb-composer-tools {
+    gap: 4px;
+    padding-inline: 0;
+  }
+  .wb-composer-tools .wb-picker {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 330px) {
+  .wb-composer-tools > button:first-child {
+    width: 40px;
+  }
+  .wb-composer-tools > button:first-child span {
+    display: none;
+  }
+}
+@container (max-width: 296px) {
+  .wb-composer-tools {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .wb-composer-tools > div {
+    grid-column: 1 / -1;
+  }
+}
+.wb-picker-heading {
+  padding: 7px 10px;
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .wb-field {
   display: block;

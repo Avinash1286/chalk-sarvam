@@ -164,7 +164,7 @@ export function AttachButton({
       onClick={onOpen}
     >
       <Paperclip size={15} />
-      PDF
+      <span>PDF</span>
     </button>
   );
 }

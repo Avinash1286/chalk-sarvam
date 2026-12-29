@@ -137,11 +137,13 @@ route("savePreferences", "gateway", { mutation: internal.jobs.savePreferences })
 route("file", "gateway", { query: internal.jobs.file });
 route("cancel", "gateway", { mutation: internal.jobs.cancel });
 route("resume", "gateway", { mutation: internal.jobs.resume });
+route("retryChapter", "gateway", { mutation: internal.jobs.retryChapter });
 route("claim", "worker", { mutation: internal.jobs.claim });
 route("retention", "worker", { query: internal.jobs.retention });
 route("restore", "worker", { mutation: internal.jobs.restore });
 route("heartbeat", "worker", { mutation: internal.jobs.heartbeat });
 route("start", "worker", { mutation: internal.jobs.start });
+route("playable", "worker", { mutation: internal.jobs.playable });
 route("segment", "worker", { mutation: internal.jobs.segment });
 route("finish", "worker", { mutation: internal.jobs.finish });
 route("fail", "worker", { mutation: internal.jobs.fail });

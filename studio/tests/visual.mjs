@@ -1,5 +1,30 @@
 import assert from "node:assert/strict";
 
+// Compare with the held frame in Chrome, without uploading lesson pixels.
+export async function verifyHeldFrame(target) {
+  assert.ok(
+    await target.evaluate((canvas) => {
+      const frame = document.querySelector("video");
+      if (
+        !frame.videoWidth ||
+        frame.videoWidth !== canvas.width ||
+        frame.videoHeight !== canvas.height
+      )
+        return false;
+      const copy = document.createElement("canvas");
+      copy.width = frame.videoWidth;
+      copy.height = frame.videoHeight;
+      const ctx = copy.getContext("2d");
+      ctx.drawImage(frame, 0, 0);
+      const actual = canvas
+        .getContext("2d")
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      const expected = ctx.getImageData(0, 0, copy.width, copy.height).data;
+      return actual.every((byte, i) => expected[i] === byte);
+    }),
+  );
+}
+
 // The paused video is real. Use a known layout here to exercise every mode,
 // including a deliberate miss, even when the test recording has no scene map.
 export async function checkVisualPractice(page, reviewUrl, cue) {
@@ -53,26 +78,7 @@ export async function checkVisualPractice(page, reviewUrl, cue) {
     const at = await video.evaluate((v) => v.currentTime);
     await button("Visual practice").click();
     await dialog.getByRole("heading", { name: /immediately after/ }).waitFor();
-    assert.equal(
-      await dialog.locator("canvas").evaluate((el) => el.width),
-      await video.evaluate((v) => v.videoWidth),
-    );
-    // Compare the held frame in memory. No screenshot or lesson bytes leave Chrome.
-    assert.ok(
-      await dialog.locator("canvas").evaluate((el) => {
-        const { width, height } = el;
-        const frame = document.createElement("canvas");
-        frame.width = width;
-        frame.height = height;
-        const expected = frame.getContext("2d");
-        expected.drawImage(document.querySelector("video"), 0, 0);
-        const actual = el
-          .getContext("2d")
-          .getImageData(0, 0, width, height).data;
-        const pixels = expected.getImageData(0, 0, width, height).data;
-        return pixels.every((byte, i) => actual[i] === byte);
-      }),
-    );
+    await verifyHeldFrame(dialog.locator("canvas"));
     assert.ok(await button("Check answer").isDisabled());
     await choice(/seed opens/).press("Enter");
     await button("Check answer").click();

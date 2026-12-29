@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { request, type Preferences, type Config } from "./api";
 import { SelectMenu } from "./SelectMenu";
+import { ExplainerModel } from "./ExplainerModel";
 import "./settings.css";
 
 const sections = [
@@ -17,8 +18,8 @@ const sections = [
   { id: "images", label: "Scene images", icon: Image },
   { id: "narration", label: "Narration", icon: Mic },
 ] as const;
-export type Section = (typeof sections)[number]["id"];
-export const voices = (c: Config, language: string) =>
+type Section = (typeof sections)[number]["id"];
+const voices = (c: Config, language: string) =>
   c.voices.filter((v) => v.language === language);
 export const languageLabel = ({
   name,
@@ -42,12 +43,12 @@ export function changePreference<K extends keyof Preferences>(
   }
   return { ...prev, [key]: value };
 }
-export const qualityLabel = (s: string) =>
-  s === "medium" ? "Standard" : "High";
+const qualityLabel = (s: string) => (s === "medium" ? "Standard" : "High");
 export const lengthLabel = (n: number) =>
   n % 60 ? n + " sec" : n / 60 + " min";
 export function unavailable(c: Config, p: Preferences) {
   if (
+    (p.model !== undefined && !c.models.some((m) => m.id === p.model)) ||
     !c.languages.some((item) => item.code === p.language) ||
     !voices(c, p.language).some((v) => v.id === p.voice) ||
     !c.qualities.includes(p.quality) ||
@@ -61,18 +62,18 @@ type Update = <K extends keyof Preferences>(
   key: K,
   val: Preferences[K],
 ) => void;
-export function Choices({
+function Choices({
   config,
   section,
   draft,
   update,
-  showLanguage = false,
+  modelLocked,
 }: {
   config: Config;
   section: Section;
   draft: Preferences;
   update: Update;
-  showLanguage?: boolean;
+  modelLocked: boolean;
 }) {
   function field<
     K extends "seconds" | "quality" | "language" | "voice" | "pace",
@@ -107,10 +108,15 @@ export function Choices({
   if (section === "director")
     return (
       <>
-        <p className="text-xs text-muted-foreground">
-          Sarvam plans the lesson, writes the narration and directs each
-          whiteboard scene.
-        </p>
+        <div className="flex min-w-0 flex-col gap-2 text-xs">
+          <span>Explainer model</span>
+          <ExplainerModel
+            config={config}
+            model={draft.model ?? config.default_model}
+            onChange={(id) => update("model", id)}
+            disabled={modelLocked}
+          />
+        </div>
         {field("seconds", "Default duration", config.durations, (n) =>
           lengthLabel(+n),
         )}
@@ -134,14 +140,13 @@ export function Choices({
   const catalog = voices(config, draft.language);
   return (
     <>
-      {showLanguage &&
-        field(
-          "language",
-          "Lesson language",
-          config.languages.map((item) => item.code),
-          (code) =>
-            languageLabel(config.languages.find((item) => item.code === code)!),
-        )}
+      {field(
+        "language",
+        "Lesson language",
+        config.languages.map((item) => item.code),
+        (code) =>
+          languageLabel(config.languages.find((item) => item.code === code)!),
+      )}
       {field(
         "voice",
         "Bulbul voice",
@@ -154,24 +159,26 @@ export function Choices({
 }
 export function SettingsPage({
   config,
-  initialSection,
+  modelLocked,
   settings,
   onSaved,
   onClose,
 }: {
   config: Config;
-  initialSection: Section;
+  modelLocked: boolean;
   settings: Preferences;
   onSaved: (p: Preferences) => void;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState(initialSection),
+  const [section, setSection] = useState<Section>("director"),
     [draft, setDraft] = useState(settings),
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(settings),
+  const dirty = (Object.keys(settings) as (keyof Preferences)[]).some(
+      (key) => draft[key] !== settings[key],
+    ),
     validationIssue = unavailable(config, draft);
   const update: Update = (key, val) => {
     setNotice("");
@@ -181,7 +188,7 @@ export function SettingsPage({
     setLoading(true);
     try {
       const p = await request<Preferences>("settings");
-      setDraft(p);
+      setDraft({ ...p, model: p.model ?? settings.model });
       onSaved(p);
       setError("");
     } catch {
@@ -269,7 +276,7 @@ export function SettingsPage({
               <div className="wb-settings-card">
                 <h3>
                   {section === "director"
-                    ? "Sarvam 105B"
+                    ? "Lesson planning and direction"
                     : section === "images"
                       ? "Pruna P-Image-2"
                       : "Bulbul v4 Flash"}
@@ -277,7 +284,7 @@ export function SettingsPage({
                 <div className="wb-settings-fields">
                   <Choices
                     section={section}
-                    showLanguage
+                    modelLocked={modelLocked || busy}
                     config={config}
                     draft={draft}
                     update={update}

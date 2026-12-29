@@ -10,27 +10,20 @@ import {
   ArrowUp,
   Loader2,
   Clock3,
-  Image,
   Languages,
-  Volume2,
   Menu,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { Sidebar, BrandMark, type StudioView } from "./WbevShell";
 import { ChatView, GalleryView } from "./WbevViews";
-import { PickerPopover } from "./PickerPopover";
+import { initialModel, legacyModel } from "./models";
 import { Dictation, useDictation } from "./Dictation";
+import { SelectMenu } from "./SelectMenu";
 import {
   changePreference,
-  Choices,
-  languageLabel,
   SettingsPage,
-  voices,
   lengthLabel,
-  qualityLabel,
   unavailable,
-  type Section,
 } from "./SettingsPage";
 import {
   applyDetail,
@@ -243,13 +236,27 @@ function Workspace({
   onLogout,
 }: Session & { onLogout: () => void }) {
   const storageKey = "chalk:" + user.id;
-  const [defaults, setDefaults] = useState(settings),
-    [pending, setPending] = useState<Pending | null>(() =>
-      JSON.parse(sessionStorage.getItem(storageKey) || "null"),
-    );
+  const [defaults, setDefaults] = useState(() => ({
+    ...settings,
+    // Only a saved Settings choice overrides the current server default.
+    model: initialModel(config, settings.model ?? null),
+  }));
+  const [pending, setPending] = useState<Pending | null>(() =>
+    JSON.parse(sessionStorage.getItem(storageKey) || "null"),
+  );
+  // Never change the request body associated with an uncertain submission.
+  const model =
+    pending && !pending.resume
+      ? (pending.body.model ?? legacyModel)
+      : defaults.model;
   const [draft, setDraft] = useState<Preferences>(() => {
-    if (!pending || pending.resume) return settings;
-    const { topic: _topic, study: _study, ...saved } = pending.body;
+    if (!pending || pending.resume) return defaults;
+    const {
+      topic: _topic,
+      study: _study,
+      model: _model,
+      ...saved
+    } = pending.body;
     return {
       revision: settings.revision,
       ...saved,
@@ -269,8 +276,7 @@ function Workspace({
   const [jump, setJump] = useState<Jump | null>(null);
   const [view, setView] = useState<StudioView>("chat"),
     [collapsed, setCollapsed] = useState(false),
-    [mobileOpen, setMobileOpen] = useState(false),
-    [settingsSection, setSettingsSection] = useState<Section>("director");
+    [mobileOpen, setMobileOpen] = useState(false);
   const [busy, setBusy] = useState(false),
     [submissionError, setError] = useState(""),
     [bootError, setBootError] = useState("");
@@ -350,13 +356,18 @@ function Workspace({
       setError("");
     }
   }
-  function openSettings(section: Section = "director") {
-    setSettingsSection(section);
-    openView("settings");
-  }
   function saveDefaults(p: Preferences) {
-    setDefaults(p);
-    if (!pending) setDraft(p);
+    const next = { ...p, model: p.model ?? defaults.model };
+    setDefaults(next);
+    if (pending) return;
+    // A model or quality edit should not discard this lesson's quick picks.
+    setDraft((prev) => ({
+      ...next,
+      seconds: defaults.seconds === next.seconds ? prev.seconds : next.seconds,
+      ...(defaults.language === next.language && prev.language !== next.language
+        ? { language: prev.language, voice: prev.voice }
+        : {}),
+    }));
   }
   function update(key: "topic", value: string): void;
   function update<K extends keyof Preferences>(
@@ -371,6 +382,8 @@ function Workspace({
     if (microphone.error || microphone.review) microphone.cancel();
     setError("");
     if (key === "topic") setTopic(String(value));
+    else if (key === "language" && value === defaults.language)
+      setDraft((prev) => ({ ...prev, language: value, voice: defaults.voice }));
     else setDraft((prev) => changePreference(config, prev, key, value));
   }
   useEffect(() => {
@@ -518,14 +531,16 @@ function Workspace({
     topic.trim().normalize("NFC") || (notes ? defaultQuestion : "");
   const size = [...normalized].length;
   const invalid =
-    size < 8 ||
+    size === 0 ||
     size > 2000 ||
-    /[\p{Cc}]/u.test(normalized.replace(/[\t\n\r]/g, ""));
+    /[\p{Cc}\p{Cs}]/u.test(normalized.replace(/[\t\n\r]/g, ""));
   const disabled = !config.generation_enabled;
   const optionError = unavailable(config, draft);
   const issue =
     optionError ||
-    (invalid ? "Enter 8–2,000 characters without special controls." : "");
+    (invalid
+      ? "Enter a topic of up to 2,000 characters without special controls."
+      : "");
   const formError =
     microphone.error ||
     submissionError ||
@@ -553,6 +568,7 @@ function Workspace({
       key: crypto.randomUUID(),
       body: {
         ...prefs,
+        model,
         topic: normalized,
         ...(!resumeId && study ? { study } : {}),
       },
@@ -606,6 +622,10 @@ function Workspace({
   }
   const topicLocked = busy || Boolean(pending) || microphone.active;
   const fieldsLocked = topicLocked;
+  const sharesNotesWithCerebras =
+    notes &&
+    !disabled &&
+    config.models.some((m) => m.id === model && m.provider === "cerebras");
   const canSend =
     !busy &&
     !microphone.active &&
@@ -617,7 +637,7 @@ function Workspace({
       tabIndex={-1}
       onSubmit={generate}
       aria-busy={busy}
-      className="relative scroll-mt-3 rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
+      className="@container relative scroll-mt-3 rounded-3xl border border-border bg-card p-2.5 shadow-lg shadow-black/[0.03]"
     >
       {!notes && selected?.study && (
         <ContinueNotes
@@ -648,9 +668,6 @@ function Workspace({
           />
         </>
       )}
-      <label className="sr-only" htmlFor="az-topic">
-        Topic or question for your explainer video
-      </label>
       {microphone.review && !pending && request.topic && (
         <p role="status" className="px-3 pt-1 text-xs text-muted-foreground">
           Check the transcript and edit any mistakes before generating.
@@ -675,87 +692,50 @@ function Workspace({
               ? "Start a new explanation…"
               : "Ask Chalk AI to explain anything…"
         }
-        aria-describedby="composer-hint az-form-error"
+        aria-label="Lesson question"
+        aria-describedby="az-form-error"
         rows={2}
         className="flex min-h-16 w-full resize-none rounded-md bg-transparent px-3 pt-2 pb-2 text-[15px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
       />
-      <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1">
+      <div className="wb-composer-tools mt-1 mb-1 grid items-center gap-1.5 px-1">
         <AttachButton
           disabled={fieldsLocked}
           onOpen={() => setNotesDialog({ initial: null })}
         />
-        <span className="wb-pill !hidden !cursor-default sm:!inline-flex">
-          Sarvam 105B
-        </span>
-        <label
-          className="wb-pill gap-1.5"
-          title="Language for voice input, narration and diagrams"
-        >
-          <Languages className="size-3.5 shrink-0" aria-hidden="true" />
-          <select
-            aria-label="Lesson language"
-            value={request.language}
-            onChange={(e) => update("language", e.target.value)}
-            disabled={fieldsLocked}
-          >
-            {config.languages.map((item) => (
-              <option key={item.code} value={item.code}>
-                {languageLabel(item)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="wb-pill gap-1.5">
-          <Clock3 className="size-3.5 shrink-0" />
-          <span className="sr-only">Target length</span>
-          <select
-            aria-label="Target length"
-            disabled={fieldsLocked}
-            value={request.seconds}
-            onChange={(e) =>
-              update(
-                "seconds",
-                Number(e.target.value) as Preferences["seconds"],
-              )
-            }
-          >
-            {lengths.map((n) => (
-              <option key={n} value={n}>
-                {lengthLabel(n)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <PickerPopover
+        <SelectMenu
+          label="Lesson language"
+          pill={{
+            icon: Languages,
+            width: 248,
+            title: "Language for voice input, narration and diagrams",
+          }}
+          value={request.language}
+          options={config.languages.map(({ code, name, native_name }) => ({
+            value: code,
+            label: name,
+            description: name === native_name ? undefined : native_name,
+            lang: code,
+          }))}
+          onChange={(code) => update("language", code)}
           disabled={fieldsLocked}
-          title="Video options"
-          label={
-            <>
-              <SlidersHorizontal size={14} />
-              Options
-            </>
-          }
-        >
-          <div className="az-model-picker space-y-3 text-xs">
-            Whiteboard · P-Image-2
-            <Choices
-              section="images"
-              draft={request}
-              config={config}
-              update={update}
-            />
-            <Choices
-              section="narration"
-              draft={request}
-              config={config}
-              update={update}
-            />
-          </div>
-        </PickerPopover>
+        />
+        <SelectMenu
+          label="Target length"
+          pill={{ icon: Clock3, width: 154, title: "Target video length" }}
+          value={String(request.seconds)}
+          options={lengths.map((n) => ({
+            value: String(n),
+            label: lengthLabel(n),
+          }))}
+          onChange={(seconds) => update("seconds", Number(seconds))}
+          disabled={fieldsLocked}
+        />
+
         <div
           className={
-            microphone.active ? "w-full" : "ml-auto flex items-center gap-1.5"
+            microphone.active
+              ? "col-span-full w-full"
+              : "ml-auto flex items-center gap-1.5"
           }
         >
           <Dictation
@@ -768,6 +748,9 @@ function Workspace({
               type="submit"
               disabled={!canSend}
               aria-label={pending ? "Check submission" : "Generate video"}
+              aria-describedby={
+                sharesNotesWithCerebras ? "notes-recipient" : undefined
+              }
               className={
                 "ml-auto flex size-11 shrink-0 items-center justify-center rounded-full transition-colors " +
                 (canSend
@@ -785,28 +768,15 @@ function Workspace({
         </div>
       </div>
 
-      <div
-        id="composer-hint"
-        className="flex flex-wrap items-center gap-3 px-3 pt-2 text-xs text-muted-foreground"
-      >
-        <button
-          type="button"
-          className="flex items-center gap-1"
-          onClick={() => openSettings("images")}
+      {sharesNotesWithCerebras && (
+        <p
+          id="notes-recipient"
+          role="status"
+          className="px-3 pt-1 text-xs text-muted-foreground"
         >
-          <Image size={14} />
-          Pruna · {qualityLabel(request.quality)}
-        </button>
-        <button
-          type="button"
-          className="flex items-center gap-1 truncate"
-          onClick={() => openSettings("narration")}
-        >
-          <Volume2 size={14} />
-          {voices(config, draft.language).find((v) => v.id === request.voice)
-            ?.name || "Voice unavailable"}
-        </button>
-      </div>
+          Generating this lesson sends selected PDF excerpts to Cerebras.
+        </p>
+      )}
       {disabled && !pending && (
         <p role="status" className="px-3 pt-1 text-xs text-muted-foreground">
           Generation is off. You can still play saved lessons.
@@ -850,7 +820,7 @@ function Workspace({
         onOpenPaths={() => openView("paths")}
         onOpenProgress={() => openView("progress")}
         onOpenGallery={() => openView("gallery")}
-        onOpenSettings={() => openSettings()}
+        onOpenSettings={() => openView("settings")}
         userLabel={user.display_name}
         onLogout={() => {
           microphone.cancel();
@@ -932,9 +902,22 @@ function Workspace({
               draftLesson={
                 config.generation_enabled && !pending
                   ? (prompt, language) => {
-                      if ((topic.trim() || notes) && !confirm("Replace the unsent lesson draft with this suggestion?")) return;
+                      if (
+                        (topic.trim() || notes) &&
+                        !confirm(
+                          "Replace the unsent lesson draft with this suggestion?",
+                        )
+                      )
+                        return;
                       newChat();
-                      setDraft(changePreference(config, defaults, "language", language));
+                      setDraft(
+                        changePreference(
+                          config,
+                          defaults,
+                          "language",
+                          language,
+                        ),
+                      );
                       setTopic(prompt);
                       requestAnimationFrame(() => topicRef.current?.focus());
                     }
@@ -952,6 +935,7 @@ function Workspace({
           ) : view === "paths" ? (
             <Paths
               defaults={defaults}
+              model={model}
               config={config}
               locked={busy || !!pending}
               selected={pathId}
@@ -967,8 +951,7 @@ function Workspace({
             />
           ) : view === "settings" ? (
             <SettingsPage
-              key={settingsSection}
-              initialSection={settingsSection}
+              modelLocked={busy || Boolean(pending) || disabled}
               config={config}
               settings={defaults}
               onSaved={saveDefaults}
@@ -989,17 +972,7 @@ function Workspace({
           ) : (
             <ChatView
               tutorEnabled={config.tutor_enabled}
-              voiceName={
-                selected &&
-                voices(config, selected.language).find(
-                  (v) => v.id === selected.voice,
-                )?.name
-              }
-              languageName={
-                config.languages.find(
-                  (item) => item.code === selected?.language,
-                )?.name
-              }
+              onEnterTutor={microphone.cancel}
               job={selected}
               playback={playback}
               composer={composer}

@@ -11,20 +11,21 @@ from pathlib import Path
 
 from .assets import _exclusive
 from .control import Control, ControlError, settings
+from .models import MODELS
 from .run import RunError
-from .sarvam import MODEL
 
 _JOB = re.compile(r"generated-([a-z0-9]{32})")
 _LOCKS = (".assets.lock", ".video.lock")
 # Only files produced by the worker, never operator exports, reviews or arbitrary trees.
 _OPERATION = re.compile(
-    r"assets/(?:script(?:-correction)?|s[0-9]{2}/(?:direction|correction|image|"
+    r"plan-correction|assets/(?:script(?:-correction)?|review|correct-script|s[0-9]{2}/(?:direction|correction|image(?:-original|-edit)?|"
+    r"direction-correction|design(?:-correction)?|select(?:-correction)?|upload|"
     r"(?:bulbul|saaras)/chunk-[0-9]{2}))|vision/s[0-9]{2}"
 )
 _PAYLOAD = re.compile(
     r"(?:brief|directors|plan|render|assignment)\.json|lesson\.mp4|"
-    r"assets/(?:(?:settings|lesson-script|speech-rate|manifest)\.json|lesson\.wav)|"
-    r"assets/s[0-9]{2}/(?:(?:director|prompt|observations|timing|manifest)\.json|narration\.wav)|"
+    r"assets/(?:(?:settings|lesson-script|speech-rate|manifest|review|repairs)\.json|lesson\.wav)|"
+    r"assets/s[0-9]{2}/(?:(?:director|prompt|observations|timing|manifest|direction|design|board|board_prompt|spoken|selectors|edit_prompt|artwork_feedback)\.json|narration\.wav)|"
     r"render-cache/(?:maps/image-scene-[a-f0-9]{64}\.npz|traces/[a-f0-9]{64}\.trace)"
 )
 _WIRE = {"request.json", "response.bin", "usage.json", "input.wav"}
@@ -45,15 +46,15 @@ def _settled(folder: Path, *, plan=False):
         not isinstance(row, dict)
         or row.get("status") != "complete"
         or "pending_reply" in row
-        or (plan and row.get("model") != MODEL)
+        or (plan and row.get("model") not in MODELS)
         or (
-            folder.name == "image"
+            folder.name in ("image", "image-original", "image-edit")
             and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", row.get("prediction_id") or "")
         )
     ):
         raise RunError("Unsettled receipt.")
     bindings = {"request.json": "request_sha256", "response.bin": "response_sha256"}
-    if folder.name == "image":
+    if folder.name in ("image", "image-original", "image-edit"):
         bindings = {
             "request.json": "request_sha256",
             "accepted.json": "response_sha256",
@@ -82,6 +83,8 @@ def _payloads(run: Path, cutoff: float) -> dict[Path, int]:
         _directory(folder)
         prefix = folder.relative_to(run).as_posix()
         operation = folder == run or _OPERATION.fullmatch(prefix)
+        if folder.name == "image" and (folder.parent / "image-original").exists():
+            operation = False
         for path in folder.iterdir():
             info = path.lstat()
             if path.is_junction() or stat.S_ISLNK(info.st_mode):
@@ -101,13 +104,20 @@ def _payloads(run: Path, cutoff: float) -> dict[Path, int]:
                 continue
             if not (
                 _PAYLOAD.fullmatch(path.relative_to(run).as_posix())
+                or (
+                    not operation
+                    and folder.name == "image"
+                    and path.name == "board.png"
+                    and (folder.parent / "image-original" / "receipt.json").is_file()
+                )
                 or operation
-                and path.name in (_IMAGE if folder.name == "image" else _WIRE)
+                and path.name
+                in (_IMAGE if folder.name in ("image", "image-original", "image-edit") else _WIRE)
             ):
                 raise RunError("Unexpected payload.")
             payloads[path] = info.st_size
         if operation:
-            _settled(folder, plan=folder == run)
+            _settled(folder, plan=folder == run or prefix == "plan-correction")
     return payloads
 
 

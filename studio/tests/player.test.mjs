@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import {
   applyDetail,
   nextDetailDelay,
@@ -39,6 +41,75 @@ test("detail polls cannot revive a deleted item or replace newer progress", () =
   assert.equal(complete[0], ready);
   assert.equal(applyDetail(complete, longer), complete);
   assert.equal(applyDetail(updated, { ...ready, revision: 3 })[0].revision, 3);
+});
+test("a provisional prefix grows without changing the stream or rolling back a checkpoint", async (t) => {
+  // The session channel is browser-only and would keep the Node test alive.
+  const channel = new BroadcastChannel("test-session");
+  t.after(() => channel.close());
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return channel;
+  });
+  const { runnerImport } = await import("vite");
+  const {
+    module: { asVideo },
+  } = await runnerImport("./studio/src/studio/api.ts");
+  const row = {
+    id: "lesson",
+    status: "running",
+    details: { seconds: 60 },
+    createdAt: 1,
+    updatedAt: 2,
+    attempt: 1,
+    provisional: true,
+    streamPlayable: false,
+    assetsReady: false,
+    totalSeconds: 60,
+    sceneEnds: [3.04],
+    segments: [3],
+  };
+  const first = asVideo(row);
+  assert.equal(first.preview_scene_count, 0);
+  assert.equal(first.scene_count, 3);
+  assert.ok(first.preview_url);
+  assert.equal(first.preview_ready_to_play, false);
+  assert.equal(waitForOpeningPair({ ...first, assets_ready: true }), false);
+  const approved = asVideo({ ...row, streamPlayable: true });
+  assert.equal(approved.preview_ready_to_play, true);
+  assert.equal(approved.preview_url, first.preview_url);
+  const replacement = applyDetail([first], approved);
+  assert.equal(replacement[0], approved);
+  assert.equal(applyDetail(replacement, first), replacement);
+  const nextAttempt = asVideo({ ...row, attempt: 2 });
+  assert.equal(applyDetail(replacement, nextAttempt)[0], nextAttempt);
+  assert.equal(applyDetail([nextAttempt], approved)[0], nextAttempt);
+  assert.equal(
+    asVideo({ ...row, streamPlayable: true, segments: [] })
+      .preview_ready_to_play,
+    false,
+  );
+  assert.equal(
+    asVideo({ ...row, streamPlayable: undefined }).preview_ready_to_play,
+    true,
+  );
+  assert.equal(
+    asVideo({ ...row, status: "complete" }).preview_ready_to_play,
+    true,
+  );
+  const prefix = asVideo({ ...row, segments: [3, 0.04] });
+  assert.equal(prefix.preview_scene_count, 1);
+  const exact = asVideo({
+    ...row,
+    segments: [3, 0.04],
+    provisional: false,
+    assetsReady: true,
+    totalSeconds: 63.36,
+    sceneEnds: [3.04, 31.36, 63.36],
+  });
+  assert.equal(exact.preview_url, first.preview_url);
+  assert.equal(exact.preview_scene_count, 1);
+  const published = applyDetail([prefix], exact);
+  assert.equal(published[0].total_seconds, 63.36);
+  assert.equal(applyDetail(published, prefix), published);
 });
 const video = {
   readyState: 3,
@@ -178,6 +249,136 @@ test("slow publication reserves more media until encoding catches up", () => {
   const short = { ...job, published_seconds: 8, total_seconds: 8 };
   assert.equal(openingBuffered(buffered(8), short, false, first, 10000), true);
 });
+
+test("preloaded scenes do not pay for the worker's forecast twice", () => {
+  // Recorded publication and worker approval polls from two Chrome runs.
+  // Assume the prefix has been fetched by the time permission arrives.
+  for (const [initial, start, seconds, published, approved] of [
+    [6, 58769, 17.92, 60794, 77547],
+    [12, 38949, 12.8, 39882, 52868],
+  ]) {
+    const prefix = { ...job, published_seconds: seconds };
+    const pending = {
+      ...prefix,
+      incremental: true,
+      preview_ready_to_play: false,
+    };
+    const batch = observePublication(
+      null,
+      { ...pending, published_seconds: initial },
+      start,
+    );
+    const seen = observePublication(batch, pending, published);
+    const media = buffered(seconds);
+    assert.equal(
+      openingBuffered(media, pending, false, seen, published),
+      false,
+    );
+    assert.equal(openingBuffered(media, prefix, false, seen, approved), false);
+    assert.equal(
+      openingBuffered(
+        media,
+        { ...prefix, incremental: true },
+        false,
+        seen,
+        approved,
+      ),
+      true,
+    );
+  }
+});
+
+test("worker approval and a continuous six-second opening are both required", () => {
+  const pending = {
+    ...job,
+    incremental: true,
+    published_seconds: 17.28,
+    preview_ready_to_play: false,
+  };
+  // In the delayed middle-scene case, even the entire first scene ran out.
+  const batch = observePublication(null, pending, 30606);
+  assert.equal(
+    openingBuffered(buffered(17.28), pending, false, batch, 30606),
+    false,
+  );
+  const approved = { ...pending, preview_ready_to_play: true };
+  const canStart = (v, state = approved, native = false) =>
+    openingBuffered(v, state, native, batch, 55016);
+  assert.equal(canStart(buffered(6)), true);
+  assert.equal(canStart(buffered(6), approved, true), true);
+  assert.equal(canStart(buffered(5.8)), false);
+  assert.equal(canStart({ ...video, readyState: 2 }), false);
+  assert.equal(canStart({ ...video, buffered: { length: 0 } }), false);
+  const hole = { length: 2, start: (i) => [0, 4][i], end: (i) => [3, 16][i] };
+  assert.equal(canStart({ ...video, buffered: hole }), false);
+  assert.equal(canStart(video, { ...approved, published_seconds: 3 }), false);
+  assert.equal(canStart(video, { ...pending, attempt: 2 }), false);
+  assert.equal(canStart(video, { ...approved, attempt: 2 }), true);
+  assert.equal(
+    canStart(buffered(4), {
+      ...approved,
+      total_seconds: 4,
+      published_seconds: 4,
+    }),
+    true,
+  );
+});
+
+test("the private watch page preloads, waits for approval and checks actual media", async () => {
+  const source = readFileSync(
+    new URL("../../chalk/player/player.js", import.meta.url),
+    "utf8",
+  );
+  const lesson = Object.assign(new EventTarget(), buffered(3), {
+    canPlayType: () => "probably",
+    play: test.mock.fn(async () => {}),
+  });
+  const elements = new Map([["lesson", lesson]]);
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id))
+        elements.set(id, Object.assign(new EventTarget(), { dataset: {} }));
+      return elements.get(id);
+    },
+  };
+  let poll;
+  let now = 38949;
+  const row = {
+    status: "running",
+    segments: [3, 3, 3, 3],
+    totalSeconds: 30,
+    streamPlayable: false,
+  };
+  await runInNewContext(source, {
+    document,
+    location: { pathname: "/watch/example" },
+    window: {},
+    AbortController,
+    fetch: async () => ({ ok: true, json: async () => ({ ...row }) }),
+    performance: { now: () => now },
+    setTimeout(fn, ms) {
+      if (ms === 1000) poll = fn;
+    },
+    clearTimeout() {},
+  });
+  assert.equal(lesson.src, "/v1/jobs/example/index.m3u8");
+  lesson.buffered = buffered(12).buffered;
+  lesson.dispatchEvent(new Event("progress"));
+  assert.equal(lesson.play.mock.callCount(), 0);
+  row.segments.push(0.8);
+  now = 52868;
+  delete row.streamPlayable;
+  await poll();
+  assert.equal(lesson.play.mock.callCount(), 0);
+  row.streamPlayable = true;
+  lesson.buffered = buffered(3).buffered;
+  await poll();
+  assert.equal(lesson.play.mock.callCount(), 0);
+  lesson.buffered = buffered(6).buffered;
+  lesson.dispatchEvent(new Event("canplay"));
+  assert.equal(lesson.play.mock.callCount(), 1);
+});
+
 test("resume holds a 12-second prefix until the new worker demonstrates progress", () => {
   const queued = { ...job, status: "queued" };
   const queuedAt = observePublication(first, queued, 1000);

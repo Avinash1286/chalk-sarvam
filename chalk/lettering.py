@@ -93,7 +93,12 @@ def _candidates(rgb: np.ndarray) -> tuple[np.ndarray, list[list[int]], np.ndarra
                 break
             tall, short = max(h, b), min(h, b)
             overlap = min(y + h, v + b) - max(y, v)
-            row = overlap >= short * 0.35 and gap <= tall * 0.85 and short >= tall * 0.34
+            # A full word space can exceed one letter height when the glyphs
+            # are narrow. Bridge it only between comparable letters sharing
+            # a baseline. OCR can then split separately cued labels at the gap.
+            aligned = short >= tall * 0.7 and abs(y + h - v - b) <= tall * 0.15
+            spacing = tall * (1.2 if aligned else 0.85)
+            row = overlap >= short * 0.35 and gap <= spacing and short >= tall * 0.34
             if row:
                 parents[root(other)] = root(i)
             elif gap <= 0 and -overlap <= tall * 0.45 and short <= tall * 0.5:

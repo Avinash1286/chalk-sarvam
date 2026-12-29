@@ -1,5 +1,6 @@
 export type Region = {
   id: string;
+  atMs?: number;
   kind: "graphic" | "text";
   label: string;
   box: [number, number, number, number];
@@ -14,6 +15,7 @@ export type Cue = {
   scene: number;
   heading: string;
   phrase: string;
+  previousPhrase?: string;
   history: string[];
   startMs: number;
   endMs: number;

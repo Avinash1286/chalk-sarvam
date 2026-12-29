@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
-from .assets import ARTIFACTS
+from .assets import V15_ARTIFACTS, scene_artifacts
 from .render import _inputs
 from .run import RunError
 
@@ -20,13 +20,17 @@ _INVALID = (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError
 
 
 def _names(manifest: bytes, reviewed: bool) -> list[str]:
-    scenes = json.loads(manifest)["scenes"]
+    doc = json.loads(manifest)
+    scenes = doc["scenes"]
     if not isinstance(scenes, list) or not 1 <= len(scenes) <= _MAX_SCENES:
         raise RunError("Expected a completed lesson with at most 14 scenes.")
     # Never derive a filesystem path from uploaded identifiers.
     names = [_MANIFEST, "assets/lesson.wav"]
-    for i in range(1, len(scenes) + 1):
-        names.extend(f"assets/s{i:02}/{name}" for name in ARTIFACTS)
+    for i, scene in enumerate(scenes, 1):
+        files = scene_artifacts(scene)
+        if (files == V15_ARTIFACTS) != (doc.get("settings", {}).get("pipeline") == "v15"):
+            raise RunError("Scene files and lesson settings do not agree.")
+        names.extend(f"assets/s{i:02}/{name}" for name in files)
     if reviewed:
         names.append(_REVIEW)
     return names
@@ -101,7 +105,7 @@ def _check_directory(raw: bytes) -> None:
         or start
         or comment
         or entries != total
-        or total > 3 + _MAX_SCENES * len(ARTIFACTS)
+        or total > 3 + _MAX_SCENES * len(V15_ARTIFACTS)
         or size > 128 * total
         or offset + size != len(raw) - 22
         or raw[-42:-38] == b"PK\x06\x07"

@@ -7,6 +7,7 @@ import { storageTables } from "./storageSchema";
 export const kind = v.union(v.literal("render"), v.literal("generate"));
 export const failure = v.union(
   v.literal("source_invalid"),
+  v.literal("plan_invalid"),
   v.literal("render_failed"),
   v.literal("generation_failed"),
   v.literal("storage_failed"),
@@ -16,7 +17,7 @@ export const fileRef = v.object({
   sha256: v.string(),
   size: v.number(),
 });
-export const options = {
+const mediaOptions = {
   language: v.optional(languageCode), // English lessons saved before language selection
   seconds: v.union(
     v.literal(30),
@@ -38,7 +39,27 @@ const study = v.object({
   first: v.optional(v.number()),
   last: v.optional(v.number()),
 });
-export const details = v.object({ topic: v.string(), ...options, study: v.optional(study) });
+const lessonModel = v.union(
+  v.literal("sarvam-105b"),
+  v.literal("sarvam-105b-conversations"),
+  v.literal("glm5.3"),
+  v.literal("glm5.3-flash"),
+  v.literal("gemma4"),
+  v.literal("deepseekv4.1-flash-1017"),
+  v.literal("deepseekv4.1-flash-1017-interactive"),
+  v.literal("deepseekv4.1-flash-1214"),
+  v.literal("qwen38-27b"),
+  // Cerebras IDs stay distinct from Sarvam's, including the two Qwen routes.
+  v.literal("inkling-2-small"),
+  v.literal("qwen-3.8-27b"),
+  v.literal("gpt-oss-120b"),
+);
+export const options = { ...mediaOptions, model: v.optional(lessonModel) };
+export const details = v.object({
+  topic: v.string(),
+  ...options,
+  study: v.optional(study),
+});
 export const pathRequest = {
   goal: v.string(),
   level: v.union(v.literal("beginner"), v.literal("intermediate"), v.literal("advanced")),
@@ -77,6 +98,7 @@ export const cueMaps = v.optional(v.array(v.object({
   scene: v.number(),
   language: languageCode,
   startMs: v.number(),
+  endMs: v.optional(v.number()),
   cues: v.array(v.object({
     startMs: v.number(),
     endMs: v.number(),
@@ -237,8 +259,13 @@ export default defineSchema({
     expires: v.optional(v.number()),
     segments: v.array(v.number()),
     totalSeconds: v.optional(v.number()),
+    // Absent on legacy streams encoded against a complete, fixed clock.
+    streamClock: v.optional(v.union(v.literal("provisional"), v.literal("exact"))),
+    streamPlayable: v.optional(v.boolean()),
     details: v.optional(details),
     chapter: v.optional(chapterRef),
+    supersededBy: v.optional(v.id("jobs")),
+    leaseExpired: v.optional(v.literal(true)),
     title: v.optional(v.string()),
     checkpoint: v.optional(v.boolean()),
     hasPoster: v.optional(v.boolean()),

@@ -9,6 +9,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import live_canvas
+from .authoring import auth_headers
 from .brief import (
     SYNAPSE_RELEASE,
     _neural_topics,
@@ -18,7 +20,10 @@ from .brief import (
     teaching_guidance,
 )
 from .languages import LANGUAGES, Language
-from .sarvam import ENDPOINT, MODEL, _inline
+from .models import CEREBRAS_ENDPOINT, CerebrasModel, apply_model
+from .sarvam import _inline
+
+TUTOR_MODEL: CerebrasModel = "inkling-2-small"
 
 MAX_STEPS = 4
 
@@ -125,16 +130,25 @@ class Question(Strict):
     language: Language | None = None
     questionLanguage: Language | None = Field(default=None, exclude_if=lambda x: x is None)
     region: str | None = Field(default=None, min_length=1, max_length=128)
-    level: Literal["beginner", "intermediate", "advanced"] = "intermediate"
+    level: Literal["auto", "beginner", "intermediate", "advanced"] = "intermediate"
     intent: Literal["ask", "simplify", "example", "why", "what_if", "check", "teach_back"] = "ask"
     spoken: bool = Field(default=False, strict=True)
     atMs: int = Field(ge=0, le=2**53 - 1, strict=True)
     question: str = Field(min_length=1, max_length=600)
     previous: list[Exchange] = Field(default_factory=list, max_length=4)
     memory: list[Exchange] = Field(default_factory=list, max_length=4)
+    canvas: bool = Field(default=False, strict=True, exclude_if=lambda x: not x)
+    board: live_canvas.Snapshot | None = Field(default=None, exclude_if=lambda x: x is None)
+    style: Literal["playful", "focused"] = Field(
+        default="playful", exclude_if=lambda x: x == "playful"
+    )
 
     @model_validator(mode="after")
     def lesson_scope(self):
+        if (self.canvas and self.intent != "ask") or (self.board is not None and not self.canvas):
+            raise ValueError("A continuous board belongs to an Ask Chalk question")
+        if self.canvas and "level" not in self.model_fields_set:
+            self.level = "auto"
         if self.intent == "teach_back" and (self.region or self.memory or self.previous):
             raise ValueError("Teach-back assesses only the current explanation")
         return self
@@ -147,6 +161,16 @@ class Turn(Strict):
 
 
 LEVELS = {
+    "auto": (
+        "Infer the depth from the question and what the learner already understands. "
+        "Assume a first encounter unless the learner shows otherwise. A technical term "
+        "on the paused board is not evidence they know it. Anchor unfamiliar terms to "
+        "an action they can see before naming them. "
+        "For a name or a quick check give one clear visual fact. For confusion, show "
+        "one familiar example and define the key term. For a why, derivation or changed "
+        "condition, draw the missing reasoning and show when it holds. Follow requests "
+        "to simplify, give an example or go deeper. Never ask for a level or a language."
+    ),
     "beginner": "Start with something observable. Introduce at most one new term and define it.",
     "intermediate": "Name the key concept and show how the mechanism causes the observed result.",
     "advanced": "Use precise terminology and show a governing condition or limiting case.",
@@ -174,10 +198,28 @@ quiz, explain what they got right or missed. If ambiguous ask one precise questi
 Teach one idea. Begin with the answer. Explain the missing link in the next
 step or two. Use 1 step for a simple fact, 2–3 for most explanations.
 Relate cause to effect. Explain why a change may have no effect. Check signs,
-units and arithmetic before speaking. Say what the student misunderstood.
+units and arithmetic before speaking. Never presume a mistake from a question.
 Answer ALL parts, then stop. No extra quiz. Each heading names the object or
 action. Each say is one natural sentence, usually 8–16 words.
 Speech must make sense without looking. Never read out coordinates or drawing directions."""
+
+PAUSE = """The scene is frozen at paused_lesson.atMs in milliseconds. You have a cue map,
+not a screenshot. Use phrase (which may end mid-sentence), the last line of history,
+and the visible regions together. At a scene cut, previousPhrase belongs to the PRIOR
+scene. Bridge from it only when helpful. Never finish an unheard sentence as a quote,
+guess future content, or mention colors and details absent from the evidence.
+
+Start with the learner's question, not a summary of the paused scene.
+Ground 'here' or 'this' in the relevant visible part. A named object or position wins.
+Region boxes are fractional left, top, right, bottom from the upper left. A graphic's
+label can be a narration fragment. When no object is named use the current phrase
+and latestRegionIds together. Tied marks appear together. Start by naming the
+likely referent in plain language and show its role in the current action. If
+two interpretations change the answer, point out the alternatives and ask which.
+Keep the same orientation on the new sketch.
+For a short follow-up about your last explanation, stay with that explanation unless
+the learner points back to the video. A related question can go beyond the screen.
+Distinguish any new example you draw from what the video actually showed."""
 
 DRAWING = """Start a fresh sketch each answer. Ink stays across steps. Outline the relevant part,
 then add ONLY new marks showing each spoken relationship. Include a meaningful
@@ -198,8 +240,16 @@ in 1–3 words, labels 170 pixels apart. Keep colors consistent. Use ink for out
 blue or purple for the subject, red for a blockage, green for results, gold for emphasis.
 No Markdown, code, external links, images or tools.
 
-Aim for a large legible sketch, usually two to four marks per step.
-Use coordinates hundreds of pixels apart. For example, an upward stroke is
+Make ONE coherent diagram. Plan its main landmarks and keep coordinates and scale
+fixed. Build a recognizable outline or concrete example first, show the action at
+the exact contact point next, then make its effect visible. A step's first spoken
+idea is its first stroke. Put ink in speaking order. Do not draw an outcome before
+you explain it. Reuse the exact coordinate pair at every shared junction. For a
+natural outline trace a contour around its perimeter, adding curves for internal
+details. For a plot, work out the positions from a common origin and scale.
+Keep an open lane between objects for connections. Never bury details under a
+new filled shape. Two to six deliberate marks and at most two short labels per
+step usually suffice. Use coordinates hundreds of pixels apart. For example, an upward stroke is
 {"kind":"arrow","color":"blue","points":[400,480,400,120],"text":""}.
 Draw the actual subject. Text belongs only on text marks. A line of rectangles
 saying things is not a diagram. Stop immediately after the last brace."""
@@ -341,7 +391,13 @@ def _notes_only(question: str) -> bool:
 
 
 def _reference(
-    turn: Turn, words: list[str], *, followup: bool, region: dict | None, allow_background: bool
+    turn: Turn,
+    words: list[str],
+    *,
+    followup: bool,
+    region: dict | None,
+    prior: Exchange | None,
+    allow_background: bool,
 ) -> str:
     req, cue = turn.request, turn.cue
     notes = bool(cue.get("hasNotes"))
@@ -352,15 +408,26 @@ def _reference(
     # The learner may have changed topics without deselecting an old part.
     if hint := _subject_hint(req.question, cue["language"], notes=notes):
         return hint
+    if req.board and not region:
+        # The learner can change subjects without leaving a paused lesson.
+        # Ground drawing hints in the board currently in view, never a stale title.
+        if not (followup or req.board.focus or _PARTS.intersection(words)):
+            return ""
+        board_topic = " ".join(
+            [req.question, req.board.title, *(m.text for m in req.board.marks if m.text)]
+        )
+        if prior:
+            board_topic += f" {prior.question} {prior.answer}"
+        return _subject_hint(board_topic, cue["language"], notes=notes)
     topic = req.question
-    if followup:
+    if followup or (req.canvas and region):
         if region:
             topic += " " + region["label"]
-        elif req.previous:
-            previous = req.previous[-1]
-            topic += f" {previous.question} {previous.answer}"
+        elif prior:
+            topic += f" {prior.question} {prior.answer}"
         else:
-            topic += " " + cue.get("phrase", "")
+            recent = cue.get("history", [])[-1:]
+            topic += " " + " ".join([*recent, cue.get("phrase", "")])
         if hint := _subject_hint(topic, cue["language"], notes=notes):
             return hint
     elif not _PARTS.intersection(words):
@@ -379,6 +446,20 @@ def _teach_back(turn: Turn):
     schema = TeachBack.model_json_schema()
     definitions = schema.pop("$defs")
     definitions["Feedback"]["properties"]["line"]["maximum"] = len(lines)
+    coaching = LEVELS[req.level]
+    if req.level == "auto":
+        coaching = (
+            "Match feedback to the depth of the student's explanation. Start from their "
+            "strongest correct idea. Use everyday words for a beginner and keep technical "
+            "precision when they give a detailed argument. Never ask for a level or language."
+        )
+        if cue.get("scene"):
+            coaching += (
+                " The question asks them to explain the paused scene's idea in their own words. "
+                "Use scene_focus.lines to identify the key connection. Use the full transcript "
+                "to verify claims, but never penalize omitted details from other scenes. "
+                "Choose a supporting line from this scene whenever possible."
+            )
     system = f"""You are Chalk, coaching a learner who is teaching back a finished lesson.
 This is a spoken lesson in {spoken}. Begin the FIRST heading and say in that language.
 The input may be in any language. Translate the meaning, never quote a different language.
@@ -412,7 +493,7 @@ empty. Keep focus to one short sentence, addressed directly to "you". No grades 
 retry asks one focused question to guide the next explanation in their own words.
 line is the number of the lesson line that best supports your correction or example.
 
-{LEVELS[req.level]}
+{coaching}
 {DRAWING}
 
 Output language for ALL steps and feedback: {spoken}.
@@ -421,6 +502,13 @@ Use a short meaningful heading from the drawing in {profile.native_name}. No ste
 Explain technical terms naturally. Preserve conditions, numbers, units and scientific
 meaning. Keep JSON keys and enum values unchanged. Spell out signs and powers in say."""
     material = {"title": cue["title"], "lesson": lines}
+    if req.level == "auto" and cue.get("scene"):
+        material["scene_focus"] = {
+            "atMs": cue.get("atMs", req.atMs),
+            "topic": cue.get("heading") or cue["title"],
+            "scene": cue["scene"],
+            "lines": [i for i, line in enumerate(cue["lines"], 1) if line["scene"] == cue["scene"]],
+        }
     if cue.get("notes"):
         material["pdf_excerpts"] = cue["notes"]
     material["current_attempt"] = req.question
@@ -441,10 +529,10 @@ meaning. Keep JSON keys and enum values unchanged. Spell out signs and powers in
 def request_body(turn: Turn):
     if turn.request.intent == "teach_back":
         return _teach_back(turn)
-    schema = Answer.model_json_schema()
+    req, cue = turn.request, turn.cue
+    schema = (live_canvas.CanvasPlan if req.canvas else Answer).model_json_schema()
     definitions = schema.pop("$defs")
     steps = schema["properties"]["steps"]
-    req, cue = turn.request, turn.cue
     language = req.language or cue["language"]
     profile = LANGUAGES[language]
     words = spoken_words(req.question)
@@ -468,16 +556,23 @@ def request_body(turn: Turn):
     followup = (
         req.intent != "ask" or pointing or "previous" in words or (len(words) <= 3 and (why or how))
     )
-    # The player keeps its selection across turns. A bare "why?" follows
-    # the latest explanation even when an older object is still selected.
-    region = cue.get("selected") if pointing or (followup and not req.previous) else None
+    # Canvas taps target the next question, even if the learner says only
+    # "why?". The older player keeps a selection across unrelated questions.
+    region = (
+        cue.get("selected") if req.canvas or pointing or (followup and not req.previous) else None
+    )
+    # Dialogue persists through a seek, while the board resets. Keep that
+    # dialogue available without letting an old subject override a new frame.
+    prior = req.previous[-1] if req.previous else None
+    if req.canvas and (region or (not req.board and "previous" not in words)):
+        prior = None
     connected = req.intent in ("why", "what_if") or (
         req.intent == "ask" and any((why, how, prediction, region, cue.get("notes")))
     )
     correction = req.intent == "ask" and "wrong" in words
     connected = connected or correction
     source_only = _notes_only(req.question) or (
-        followup and bool(req.previous) and _notes_only(req.previous[-1].question)
+        followup and prior is not None and _notes_only(prior.question)
     )
     outside = bool(
         cue.get("notes")
@@ -491,10 +586,37 @@ def request_body(turn: Turn):
         steps["maxItems"] = 1
     elif req.intent == "simplify":
         steps["maxItems"] = 2
-    elif connected:
+    elif connected and req.level != "auto":
         steps["minItems"] = 2
 
-    system = [INSTRUCTIONS, "", DRAWING]
+    system = (
+        live_canvas.instructions(followup=req.board is not None, style=req.style)
+        if req.canvas
+        else [INSTRUCTIONS, "", DRAWING]
+    )
+    if req.level == "auto" or req.canvas:
+        system.append(PAUSE)
+    if req.canvas and req.previous and not prior:
+        system.append(
+            "The learner is now looking at the paused video. Resolve 'this', 'here' and "
+            "'why' from this frame. Older exchanges may describe another moment. Use them "
+            "only for an explicit reference to an earlier explanation."
+        )
+    if req.canvas and prior:
+        system.append(
+            "Treat a short follow-up, even a fragment, as referring to the most recent "
+            "relevant explanation unless the learner points elsewhere. Earlier highlights "
+            "are background only. Keep the same example, scale and assumptions unless "
+            "asked to change them. If the learner interrupts, answer the new question first."
+        )
+        if prior.answer.endswith("[interrupted]"):
+            system.append(
+                "The last explanation stopped early. Only completed speech before "
+                "[interrupted] and visible marks are shared context. Never assume they "
+                "heard the conclusion. For 'continue', pick up at the first missing link."
+            )
+    if req.canvas and not req.board and not cue.get("hasNotes") and neuron_pair(req.question):
+        system.append(live_canvas.JUNCTION)
     if cue.get("hasNotes"):
         if cue.get("notes"):
             system.append(_NOTES)
@@ -508,15 +630,19 @@ def request_body(turn: Turn):
                 "PDF contains. For a source question, say you cannot verify it and ask for "
                 "a page or key phrase. Clearly identify any general explanation as separate."
             )
-    if reference := _reference(
-        turn, words, followup=followup, region=region, allow_background=outside
-    ):
+    reference = _reference(
+        turn, words, followup=followup, region=region, prior=prior, allow_background=outside
+    )
+    if req.canvas and not cue.get("hasNotes"):
+        if example := live_canvas.path_example(req.question, reference):
+            system.append(example)
+    if reference:
         system.append(
             ("Separate background for a general step ONLY. Not PDF evidence. " if outside else "")
             + "Use these hints only where relevant. Keep the learner's conditions.\n"
             + reference
         )
-    if req.previous:
+    if req.previous and not req.canvas:
         system.append(
             "Use prior conditions for follow-ups only. Interrupted replies may be incomplete. "
             "A language switch preserves the example, assumptions and conclusion."
@@ -536,7 +662,16 @@ def request_body(turn: Turn):
     )
 
     paused = cue if region else {k: v for k, v in cue.items() if k != "selected"}
+    if req.level == "auto" or req.canvas:
+        # Keep tied reveals together. Neither storage order nor screen position
+        # says which of two labels the learner has just seen.
+        timed = [r for r in paused.get("regions", []) if "atMs" in r]
+        if timed:
+            latest = max(r["atMs"] for r in timed)
+            paused = {**paused, "latestRegionIds": [r["id"] for r in timed if r["atMs"] == latest]}
     context = {"paused_lesson": paused}
+    if req.board:
+        context["board"] = req.board.model_dump(exclude_none=True)
     if req.memory:
         context["earlier_highlights"] = [item.model_dump() for item in req.memory]
     messages = [
@@ -551,7 +686,7 @@ def request_body(turn: Turn):
             ]
         )
     focus = []
-    if req.previous and followup:
+    if req.previous and followup and not req.canvas:
         focus.append(
             "Build on the last answer or the quoted step. Keep the original conditions "
             "unless I change one. Earlier question: "
@@ -559,9 +694,14 @@ def request_body(turn: Turn):
             + "\nMy new request:"
         )
     focus.append(req.question)
+    if req.board and req.board.focus and not region:
+        focus.append(
+            "Start with the part at board.focus. Highlight it in the first step, then "
+            "trace the relevant connection on this board. Reuse its existing marks."
+        )
     if region:
         focus.append(
-            "For 'this part', use paused_lesson.selected with label "
+            "I pointed at paused_lesson.selected in the video, with label "
             + json.dumps(region["label"], ensure_ascii=False)
             + ". Its box is a relative location. A graphic label may be a narration fragment. "
             "Check nearby labels and the phrase. If several parts fit, ask which one."
@@ -585,7 +725,7 @@ def request_body(turn: Turn):
                 "Start with the changed outcome or say if it stays the same or depends on a "
                 "condition. Explain which link changes and what still works."
             )
-        elif req.previous and followup and (why or req.intent == "why"):
+        elif prior and followup and (why or req.intent == "why"):
             focus.append(
                 "Explain the specific result in my follow-up. Go one reason deeper than "
                 "the last answer and show that link in the sketch."
@@ -623,11 +763,8 @@ def request_body(turn: Turn):
 
 
 def _structured(messages, schema, definitions):
-    return dict(
-        model=MODEL,
-        reasoning_effort="high",
+    body = dict(
         stream=True,
-        stream_options={"include_usage": True},
         temperature=0.58,
         frequency_penalty=0.025,
         messages=messages,
@@ -640,6 +777,7 @@ def _structured(messages, schema, definitions):
             },
         },
     )
+    return apply_model(body, TUTOR_MODEL)
 
 
 class Steps:
@@ -689,11 +827,20 @@ class Steps:
 
 
 async def answer(client, key, turn: Turn):
-    parser = Steps()
+    parser = (
+        live_canvas.CanvasSteps(turn.request.question, turn.request.board)
+        if turn.request.canvas
+        else Steps()
+    )
     stopped = False
     usage = {}
     async with client.stream(
-        "POST", ENDPOINT, headers={"api-subscription-key": key}, json=request_body(turn)
+        "POST",
+        CEREBRAS_ENDPOINT,
+        headers=auth_headers(CEREBRAS_ENDPOINT, key),
+        json=request_body(turn),
+        follow_redirects=False,
+        auth=None,
     ) as response:
         response.raise_for_status()
         last_content = None
@@ -704,7 +851,12 @@ async def answer(client, key, turn: Turn):
             if payload == "[DONE]":
                 if not stopped:
                     break
-                result = parser.finish(teach_back=turn.request.intent == "teach_back")
+                if isinstance(parser, live_canvas.CanvasSteps):
+                    for step in parser.finish():
+                        yield {"type": "step", "step": step.model_dump()}
+                    result = None
+                else:
+                    result = parser.finish(teach_back=turn.request.intent == "teach_back")
                 completed = {"type": "done", "usage": usage}
                 if isinstance(result, TeachBack):
                     if result.feedback.line > len(turn.cue["lines"]):
@@ -716,6 +868,8 @@ async def answer(client, key, turn: Turn):
                 yield completed
                 return
             row = json.loads(payload)
+            if row.get("model", TUTOR_MODEL) != TUTOR_MODEL:
+                raise ValueError("Unexpected tutor model")
             if row.get("usage"):
                 usage = {
                     k: int(row["usage"].get(k, 0)) for k in ("prompt_tokens", "completion_tokens")

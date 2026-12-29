@@ -139,10 +139,22 @@ def encode_video(
         raise RunError("Could not read the narration or write the MP4.") from None
 
 
-def verify_video(path: Path, *, frame_count: int, duration_samples: int, sample_rate: int) -> dict:
+def verify_video(
+    path: Path,
+    *,
+    frame_count: int,
+    duration_samples: int,
+    sample_rate: int,
+    scene_starts: tuple[int, ...] = (0,),
+) -> dict:
     """Decode both tracks and verify every presentation timestamp from zero."""
     _check_length(frame_count, duration_samples, sample_rate)
     frames = samples = 0
+    keys = {
+        i
+        for start, stop in zip(scene_starts, (*scene_starts[1:], frame_count), strict=True)
+        for i in range(start, stop, GOP)
+    }
     try:
         with av.open(str(path), "r", format="mp4") as container:
             tracks = container.streams
@@ -175,7 +187,7 @@ def verify_video(path: Path, *, frame_count: int, duration_samples: int, sample_
                         timestamp != frames * _FRAME_CLOCK
                         or (frame.width, frame.height) != (WIDTH, HEIGHT)
                         or frame.format.name != "yuv420p"
-                        or frame.key_frame != (frames % GOP == 0)
+                        or frame.key_frame != (frames in keys)
                     ):
                         raise RunError("A decoded picture differs from the video schedule.")
                     frames += 1

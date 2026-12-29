@@ -251,7 +251,10 @@ def test_worker_reports_per_turn_timings(monkeypatch, spoken):
     monkeypatch.setattr(live_worker, "answer", answer)
     secret = "t" * 32
     app = live_worker.worker(
-        secret, "key", transport=httpx.MockTransport(lambda r: pytest.fail("network"))
+        secret,
+        "key",
+        cerebras_key="private-ink",
+        transport=httpx.MockTransport(lambda r: pytest.fail("network")),
     )
     with TestClient(app) as client:
         response = client.post(

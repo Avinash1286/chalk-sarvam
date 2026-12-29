@@ -39,20 +39,62 @@ export function listen(
   }).toString();
   const ws = new WebSocket(url);
   let closed = false;
-  const timer = setTimeout(
+  let ready = false;
+  let starting = false;
+  let settle: ((complete: boolean) => void) | undefined;
+  let timer = setTimeout(
     () => close("Voice connection timed out. Try typing."),
     15000,
   );
   const finished = new Set<string>();
-  function close(reason = "") {
+  const pending = new Set<string>();
+  function close(reason = "", complete = false) {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
-    sound.stopListening();
+    if (!settle) sound.stopListening();
     ws.close(1000);
     onStop(reason);
+    settle?.(complete);
   }
   const unavailable = () => close("Voice input stopped. You can still type.");
+  function send(chunk: ArrayBuffer) {
+    if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64000)
+      return unavailable();
+    ws.send(chunk);
+  }
+  function finish(): Promise<boolean> {
+    if (closed || settle) return Promise.resolve(false);
+    if (!ready) {
+      close();
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      // Only an explicit teach-back finish drains audio. A normal close,
+      // navigation, or interruption must never trigger an assessment.
+      settle = resolve;
+      const tail = sound.stopListening();
+      timer = setTimeout(
+        () =>
+          close(
+            "",
+            finished.size > 0 &&
+              !pending.size &&
+              ws.readyState === WebSocket.OPEN,
+          ),
+        1500,
+      );
+      try {
+        if (tail) send(tail);
+        // The local gateway takes 100 ms frames. Saaras waits for 650 ms
+        // of silence, even when the learner stops halfway through a word.
+        const silence = new ArrayBuffer(3200);
+        for (let i = 0; i < 7 && !closed; i++) send(silence);
+      } catch {
+        unavailable();
+      }
+    });
+  }
   ws.onerror = unavailable;
   ws.onclose = unavailable;
   ws.onmessage = async (e) => {
@@ -60,23 +102,30 @@ export function listen(
     try {
       const event = JSON.parse(e.data);
       if (event.type === "ready") {
-        clearTimeout(timer);
-        await sound.listen((chunk) => {
-          if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64000)
-            return unavailable();
-          ws.send(chunk);
-        }, unavailable);
-        if (!closed) onReady();
-      } else if (
-        (event.type === "partial" || event.type === "final") &&
-        !finished.has(event.id)
-      ) {
-        if (event.type === "final") finished.add(event.id);
-        onTranscript(event.text, event.type === "final", event.id);
+        if (starting || ready || settle) return;
+        starting = true;
+        // Keep the watchdog active while the browser asks for permission.
+        await sound.listen(send, unavailable);
+        if (!closed) {
+          clearTimeout(timer);
+          ready = true;
+          onReady();
+        }
+      } else if (ready && !finished.has(event.id)) {
+        if (event.type === "start" || event.type === "partial")
+          pending.add(event.id);
+        if (event.type === "partial" || event.type === "final") {
+          if (!event.text.trim()) return;
+          if (event.type === "final") {
+            pending.delete(event.id);
+            finished.add(event.id);
+          }
+          onTranscript(event.text, event.type === "final", event.id);
+        }
       }
     } catch {
       unavailable();
     }
   };
-  return close;
+  return Object.assign(() => close(), { finish });
 }

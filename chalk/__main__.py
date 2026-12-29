@@ -14,17 +14,18 @@ from pydantic import ValidationError
 from .assets import build
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import Duration, LessonRequest, Pace
+from .models import DEFAULT_MODEL, MODELS
 from .run import RunError, submit
-from .sarvam import MODEL, request_body
+from .sarvam import request_body
 
 
-def _credentials() -> tuple[str, str]:
+def _credentials() -> tuple[str, str, str]:
     values = dotenv_values(Path(".env"), encoding="utf-8-sig", interpolate=False)
 
     def lookup(name: str) -> str:
         return os.environ.get(name) or values.get(name) or ""
 
-    return lookup("SARVAM_API_KEY"), lookup("PRUNA_API_KEY")
+    return lookup("SARVAM_API_KEY"), lookup("PRUNA_API_KEY"), lookup("CEREBRAS_API_KEY")
 
 
 def _options(args: list[str] | None) -> argparse.Namespace:
@@ -32,7 +33,7 @@ def _options(args: list[str] | None) -> argparse.Namespace:
     commands = cli.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("preview", "Offline word allocation"),
-        ("plan", "Generate a paid plan with Sarvam"),
+        ("plan", "Generate a paid plan using the selected model"),
     ):
         parser = commands.add_parser(name, help=help_text)
         parser.add_argument("--topic", help="Omit to read from standard input.")
@@ -41,6 +42,7 @@ def _options(args: list[str] | None) -> argparse.Namespace:
         )
         parser.add_argument("--pace", choices=get_args(Pace.__value__), default="normal")
         parser.add_argument("--language", choices=LANGUAGES, default=DEFAULT_LANGUAGE)
+        parser.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
         if name == "plan":
             parser.add_argument("--run-id", required=True, help="New private lesson ID.")
     assets = commands.add_parser(
@@ -64,13 +66,14 @@ def _options(args: list[str] | None) -> argparse.Namespace:
 
 
 def _assets(options: argparse.Namespace) -> dict:
-    sarvam, pruna = _credentials()
+    sarvam, pruna, cerebras = _credentials()
     with httpx.Client(trust_env=False, timeout=httpx.Timeout(180.0, connect=15.0)) as client:
         manifest = build(
             root=Path("runs"),
             run_id=options.run_id,
             client=client,
             sarvam_key=sarvam,
+            cerebras_key=cerebras,
             pruna_key=pruna,
             voice=options.voice,
             quality=options.quality,
@@ -124,9 +127,10 @@ def main(args: list[str] | None = None) -> int:
             seconds=options.seconds,
             pace=options.pace,
             language=options.language,
+            model=options.model,
         )
         summary = {
-            "model": MODEL,
+            "model": request.model,
             "seconds": request.seconds,
             "scenes": request.scene_count,
             "target_words": request.target_words,
@@ -134,18 +138,26 @@ def main(args: list[str] | None = None) -> int:
         if options.command == "preview":
             summary.update(status="offline_preview", stream=request_body(request)["stream"])
         else:
-            key, _ = _credentials()
+            key, _, cerebras = _credentials()
             with httpx.Client(
                 trust_env=False, timeout=httpx.Timeout(180.0, connect=15.0)
             ) as client:
                 plan = submit(
-                    request, key=key or "", root=Path("runs"), run_id=options.run_id, client=client
+                    request,
+                    key=key,
+                    cerebras_key=cerebras,
+                    root=Path("runs"),
+                    run_id=options.run_id,
+                    client=client,
                 )
             summary.update(status="complete", scene_words=[s.target_words for s in plan.scenes])
         print(json.dumps(summary))
         return 0
     except ValidationError:
-        print("Provide a topic of 8 to 2,000 characters without control codes.", file=sys.stderr)
+        print(
+            "Provide a nonblank topic of up to 2,000 characters without control codes.",
+            file=sys.stderr,
+        )
     except RunError as exc:
         print(str(exc), file=sys.stderr)
     except (OSError, UnicodeError):

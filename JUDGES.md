@@ -4,7 +4,13 @@
 
 [Try the guided example](https://chalk-sarvam.vercel.app/lesson/neurons#explore) · [Watch the 90-second tour](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Guided-Tour.mp4) · [Browse seven lessons](https://chalk-sarvam.vercel.app/)
 
-## Try it in under two minutes
+## Private Studio walkthrough
+
+Watch the [Hindi demo with multilingual examples](https://chalk-sarvam.vercel.app/demo.mp4). Its generation wait and drawing replay are shortened and labeled. The [gallery](https://chalk-sarvam.vercel.app/) player includes optional English captions.
+
+During the review window, choose the judge sign-in link on the gallery and use the test account provided privately. Open the sample lesson, pause at a drawing and try **Ask Chalk**. Ask what would happen if one step were missing. Try the quiz and resume the lesson. To make a new video, select **New chat**, enter a question and choose a language and length. Shared reviewers see the same library. Please use sample material only.
+
+## Try the public example in under two minutes
 
 | Tour time | Try it | What to notice |
 |---|---|---|
@@ -64,8 +70,11 @@ flowchart LR
     Evidence --> LLM
     Mic["Spoken question or teach-back"] --> STT["Saaras"]
     STT --> LLM
-    LLM --> Lessons["Plan, direction and lesson script"]
-    LLM --> Tutor["Tutor drawings and assessment"]
+    LLM --> Lessons["Optional Sarvam authoring"]
+    Default["Cerebras Inkling 2 Small"] --> LessonsDefault["Default lesson authoring"]
+    Default --> Tutor["Live tutor drawing steps"]
+    STT --> Tutor
+    LessonsDefault --> TTS
     Lessons --> TTS["Bulbul"]
     Tutor --> TTS
     TTS --> Sound["Spoken explanation"]

@@ -93,6 +93,7 @@ test("only ready private inputs create study jobs, with immutable scene sources 
   const study = { document, mode: "teach", concepts: ["c1", "c2"], first: 1, last: 2 };
   const details = {
     topic: "How light bends",
+    model: "glm5.3-flash",
     voice: "shubh",
     quality: "high",
     pace: "normal",
@@ -117,6 +118,8 @@ test("only ready private inputs create study jobs, with immutable scene sources 
 
   const { id } = await create();
   const status = () => db.query(internal.jobs.status, { owner, id });
+  assert.equal((await status()).details.model, details.model);
+  await assert.rejects(create({ details: { ...details, model: "sarvam-105b" } }), /409/);
   const claim = async (lease) => {
     await db.mutation(internal.jobs.wake, { id });
     return db.mutation(internal.jobs.claim, { worker: "worker", lease });
@@ -143,6 +146,7 @@ test("only ready private inputs create study jobs, with immutable scene sources 
   await start({ lease: "second" });
   const library = await db.query(internal.jobs.library, { owner, cursor: null });
   assert.deepEqual(library.items[0].details.study, study);
+  assert.equal(library.items[0].details.model, details.model);
   assert.deepEqual(library.items[0].sourceIds, sourceIds);
   await assert.rejects(db.query(internal.jobs.status, { id, owner: "bob" }), /404/);
 
@@ -155,6 +159,37 @@ test("only ready private inputs create study jobs, with immutable scene sources 
   assert.equal(cancelled.sourceIds, undefined);
   const deleted = await db.query((ctx) => ctx.db.get("jobs", id));
   assert.equal(deleted.sourceIds, undefined);
+});
+
+test("lesson history and retries preserve the exact Sarvam or Cerebras author", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const { db, file } = setup();
+  const owner = "alice";
+  const models = ["qwen38-27b", "qwen-3.8-27b", "inkling-2-small", "gpt-oss-120b"];
+  for (const model of models) {
+    const details = {
+      topic: "A quarter",
+      model,
+      voice: "shubh",
+      language: "hi-IN",
+      quality: "high",
+      pace: "normal",
+      seconds: 60,
+    };
+    const source = await file(JSON.stringify(details));
+    const job = { owner, kind: "generate", key: model, source, details };
+    const { id } = await db.mutation(internal.jobs.create, job);
+    assert.equal((await db.mutation(internal.jobs.create, job)).id, id);
+    if (model === "qwen-3.8-27b") {
+      await assert.rejects(
+        db.mutation(internal.jobs.create, { ...job, details: { ...details, model: "qwen38-27b" } }),
+        /409/,
+      );
+    }
+    assert.equal((await db.query(internal.jobs.status, { owner, id })).details.model, model);
+  }
+  const { items } = await db.query(internal.jobs.library, { owner, cursor: null });
+  assert.deepEqual(items.map((item) => item.details.model).sort(), models.sort());
 });
 
 test("ordinary jobs never gain study citations", async (t) => {

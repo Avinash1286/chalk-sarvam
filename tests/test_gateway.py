@@ -198,10 +198,19 @@ async def test_growing_playlist_and_private_segments(studio):
     assert live.text.startswith("#EXTM3U") and live.text.endswith("segments/0.ts\n")
     assert "no-store" in live.headers["cache-control"] and "files.invalid" not in live.text
     assert "ENDLIST" not in live.text
-    row.update(segments=[3, 1], status="complete")
+    row.update(segments=[3, 0.84, 3], provisional=True, totalSeconds=6, streamPlayable=False)
+    assert (await client.get(JOB, headers=AUTH)).json()["streamPlayable"] is False
+    prefix = await client.get(url, headers=AUTH)
+    assert prefix.text.startswith(live.text)
+    assert "#EXT-X-TARGETDURATION:3" in prefix.text
+    assert "#EXTINF:0.840000,\nsegments/1.ts" in prefix.text
+    row.update(provisional=False, totalSeconds=7.04, streamPlayable=True)
+    assert (await client.get(JOB, headers=AUTH)).json()["streamPlayable"] is True
+    assert (await client.get(url, headers=AUTH)).text == prefix.text
+    row.update(segments=[3, 0.84, 3, 0.20], status="complete")
     final = await client.get(url, headers=AUTH)
-    assert final.text.startswith(live.text)
-    assert final.text.endswith("segments/1.ts\n#EXT-X-ENDLIST\n")
+    assert final.text.startswith(prefix.text)
+    assert final.text.endswith("segments/3.ts\n#EXT-X-ENDLIST\n")
     assert (await client.get(JOB + "/segments/1.ts")).status_code == 401
     assert (await client.get(JOB + "/segments/1.ts", headers=AUTH)).content == MOVIE
     assert (await client.get(JOB + "/segments/-1.ts", headers=AUTH)).status_code == 404
@@ -237,3 +246,30 @@ def test_invalid_media_is_never_released(url, size, hash_value):
     with pytest.raises(ControlError):
         b"".join(client.chunks(dict(url=url, size=size, sha256=hash_value)))
     client.close()
+
+
+def test_worker_retries_missing_playback_ack_only_for_the_same_lease(monkeypatch):
+    calls = []
+    monkeypatch.setattr("chalk.control.time.sleep", lambda _: None)
+
+    def send(request):
+        assert request.url.path == "/internal/playable"
+        assert request.headers["Authorization"] == "Bearer " + "w" * 40
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("acknowledgement lost")
+        if len(calls) == 2:
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(409)
+
+    env = {**ENV, "CHALK_WORKER_SECRET": "w" * 40}
+    worker = Control(env, "worker", transport=httpx.MockTransport(send))
+    lease = {"id": "123", "lease": "current"}
+    try:
+        assert worker.call("playable", **lease) == {"ok": True}
+        with pytest.raises(ControlError) as conflict:
+            worker.call("playable", **lease)
+        assert conflict.value.status == 409
+        assert calls == [lease, lease, lease]
+    finally:
+        worker.close()

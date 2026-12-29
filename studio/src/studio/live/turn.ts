@@ -1,18 +1,21 @@
 import type { LiveStep } from "./types";
 import type { Feedback } from "./teachBack";
-import type { Level, Intent } from "./lesson";
+import type { Intent } from "./lesson";
+import type { BoardContext, Step } from "./draw/Canvas.jsx";
 export type Exchange = { question: string; answer: string };
 export type Ask = {
   language: string;
-  questionLanguage?: string;
   region?: string;
   question: string;
   previous: Exchange[];
   memory: Exchange[];
-  level: Level;
+  level: "auto";
   intent: Intent;
   atMs: number;
   spoken?: boolean;
+  canvas?: true;
+  board?: BoardContext;
+  style?: "playful" | "focused";
 };
 type Completed = {
   type: "done";
@@ -50,16 +53,16 @@ export function answerNotes({ notePages, noteSearch }: Completed): string {
     " of your PDF for this answer."
   );
 }
-export type Part =
-  | { type: "step"; step: LiveStep; pcm?: string; audioPending?: boolean }
+export type Part<T = LiveStep> =
+  | { type: "step"; step: T; pcm?: string; audioPending?: boolean }
   | { type: "audio"; pcm?: string }
   | Completed
   | { type: "error" };
-export async function* stream(
+export async function* stream<T extends LiveStep | Step = LiveStep>(
   jobId: string,
   data: Ask,
   signal: AbortSignal,
-): AsyncGenerator<Part> {
+): AsyncGenerator<Part<T>> {
   const start = performance.now();
   // Local duration samples only, with no lesson identifiers or question text.
   for (const phase of ["headers", "step", "audio", "workerStep", "workerAudio"])
@@ -96,7 +99,7 @@ export async function* stream(
       for (const line of rows) {
         // A final event may already be in memory when the listener interrupts.
         signal.throwIfAborted();
-        const item: Part = JSON.parse(line);
+        const item: Part<T> = JSON.parse(line);
         if (item.type === "error") throw Error("Unavailable");
         if (waiting !== (item.type === "audio"))
           throw Error("Incomplete phrase");
@@ -127,17 +130,42 @@ export async function* stream(
   }
 }
 
+// Let the opening stroke begin while the first phrase is crossing the
+// network. Return the exact progress so audio can take over without a jump.
+export function startOutline(
+  signal: AbortSignal,
+  draw: (fraction: number) => void,
+  rate: () => number = () => 1,
+) {
+  let progress = 0;
+  let last = performance.now();
+  let frame = requestAnimationFrame(tick);
+  function tick(now: number) {
+    if (signal.aborted) return;
+    progress = Math.min(0.08, progress + (Math.max(0, now - last) * rate()) / 5000);
+    last = now;
+    draw(progress);
+    if (progress < 0.08) frame = requestAnimationFrame(tick);
+  }
+  return () => {
+    cancelAnimationFrame(frame);
+    return progress;
+  };
+}
+
 export function illustrate(
-  step: LiveStep,
+  step: Pick<LiveStep, "say">,
   signal: AbortSignal,
   update: (n: number) => void,
+  rate: () => number = () => 1,
 ) {
   const duration = Math.min(
     5400,
     Math.max(1900, Array.from(step.say).length * 40),
   );
   return new Promise<void>((resolve) => {
-    const start = performance.now();
+    let last = performance.now();
+    let elapsed = 0;
     let id = 0;
     function finish() {
       cancelAnimationFrame(id);
@@ -146,7 +174,9 @@ export function illustrate(
     }
     function advance(now: number) {
       if (signal.aborted) return finish();
-      const progress = Math.max(0, Math.min(1, (now - start) / duration));
+      elapsed += Math.max(0, now - last) * rate();
+      last = now;
+      const progress = Math.min(1, elapsed / duration);
       update(progress);
       if (progress === 1) finish();
       else id = requestAnimationFrame(advance);

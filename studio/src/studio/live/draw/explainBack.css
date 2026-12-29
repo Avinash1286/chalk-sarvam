@@ -1,0 +1,62 @@
+.dl-teach {
+  position: relative;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100% - 24px, 44rem);
+  max-height: min(32dvh, 13rem);
+  margin: 0 auto;
+  text-align: center;
+  line-height: 1.42;
+  font-size: clamp(14px, 1.4vw, 17px);
+  color: #18203a;
+}
+.dl-teach-body {
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.dl-teach-body > p:first-child {
+  font-weight: 600;
+}
+.dl-teach-body :is(details, small, .dl-teach-transcript) {
+  margin-top: 4px;
+  color: #555972;
+  font-size: 0.9em;
+}
+.dl-teach-body summary {
+  cursor: pointer;
+  color: #5940bc;
+}
+.dl-teach-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.dl-teach-actions button {
+  color: #583cd0;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 6px 12px;
+  min-height: 40px;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+.dl-teach-actions button:hover,
+.dl-teach-actions button:focus-visible {
+  background: #f0edff;
+}
+.dl-teach-actions button:last-child {
+  color: #525c72;
+}
+@media (max-height: 480px) {
+  .dl-teach-actions button {
+    min-height: 32px;
+    padding-block: 4px;
+  }
+}

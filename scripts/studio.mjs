@@ -6,7 +6,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMedia } from "./media-events.mjs";
+import { installTutorFixture } from "../studio/tests/tutor.mjs";
 import { checkVisualPractice } from "../studio/tests/visual.mjs";
+import {
+  chooseComposerOption,
+  composerPicker,
+} from "../studio/tests/composerPicker.mjs";
 
 const savedOnly = process.env.CHECK_MODE === "saved";
 const fresh = process.env.CHECK_MODE === "fresh";
@@ -72,11 +77,19 @@ page.on("console", (msg) => {
 // Permit exactly one provider-backed action per explicit button click. This also
 // catches accidental auto-submit on transcription and duplicate clicks before spending.
 let expectedPost;
+let expectedModel;
+let restoreModel;
 let analyzeOnce = false;
 await page.route("**/*", (route) => {
   const req = route.request();
   const { origin, pathname } = new URL(req.url());
   if (origin !== base) return route.abort();
+  // Tutor checks install their own offline fixture. Generation and gallery
+  // benchmarks are never authorization for a paid tutor turn.
+  if (pathname.endsWith("/tutor") || pathname.endsWith("/tutor/quiz")) {
+    report.errors.push("Unexpected tutor turn");
+    return route.abort();
+  }
   if (trial && req.method() === "POST" && pathname.endsWith("/analyze")) {
     if (!analyzeOnce) {
       report.errors.push("Unexpected or duplicate analysis");
@@ -94,10 +107,18 @@ await page.route("**/*", (route) => {
       report.errors.push("Unexpected or duplicate submission");
       return route.abort();
     }
+    if (
+      pathname === "/v1/jobs/generate" &&
+      req.postDataJSON().model !== expectedModel
+    ) {
+      report.errors.push("Unexpected explainer model");
+      return route.abort();
+    }
     expectedPost = undefined;
   }
   return route.continue();
 });
+const tutor = live ? null : await installTutorFixture(page);
 await page.addInitScript(observeMedia);
 const write = () =>
   writeFile(dir + "/report.json", JSON.stringify(report, null, 2));
@@ -107,19 +128,60 @@ async function signIn(username) {
   await button("Sign in").click();
   await page.getByRole("heading", { name: /What should/ }).waitFor();
 }
+const languagePicker = composerPicker(page, "Lesson language");
+const durationPicker = composerPicker(page, "Target length");
 async function select(name, label) {
   await page.getByRole("combobox", { name }).click();
   await page.getByRole("option", { name: label, exact: true }).click();
-}
-async function selectLanguage(code) {
-  const language = page.getByLabel("Lesson language", { exact: true });
-  await language.selectOption(code);
-  assert.equal(await language.inputValue(), code);
 }
 async function setup() {
   await page.goto(base);
   step = "login";
   await signIn("Student");
+  // Resolve the requested author by ID. Two providers can share a display name.
+  const { config, settings: original } = await (
+    await page.request.get(base + "/v1/session")
+  ).json();
+  // Preserve the benchmark's provider guard even if the linked account has
+  // saved a different model. Only an explicit override may change that choice.
+  expectedModel = process.env.CHECK_MODEL || config.default_model;
+  const choice = config.models.find((model) => model.id === expectedModel);
+  assert.ok(choice, "Requested explainer model unavailable");
+  const picker = page.getByRole("combobox", { name: "Explainer model" });
+  await page.getByRole("textbox", { name: "Lesson question" }).waitFor();
+  assert.equal(await picker.count(), 0);
+  assert.equal(await button("Video options").count(), 0);
+  if (!savedOnly) {
+    step = "explainer-model";
+    await button("Settings").click();
+    const current = await picker.getAttribute("data-option-value");
+    assert.equal(current, original.model ?? config.default_model);
+    if (process.env.CHECK_MODEL && current !== choice.id) {
+      await picker.click();
+      await page
+        .getByRole("listbox", { name: "Explainer model options" })
+        .locator(`[role="option"][data-option-value="${choice.id}"]`)
+        .click();
+      await button("Save preferences").click();
+      await page.getByText("Preferences saved.").waitFor();
+      if (live) {
+        // The live login shares an owner with the CLI. Restore only our own
+        // revision so a concurrent settings change can never be overwritten.
+        restoreModel = async () => {
+          const restored = await page.request.put(base + "/v1/settings", {
+            headers: { "X-Chalk-Request": "studio-v1", Origin: base },
+            data: { ...original, model: current, revision: original.revision + 1 },
+          });
+          assert.equal(restored.status(), 200, "Could not restore model preference");
+          assert.equal((await restored.json()).model, current);
+        };
+      }
+    }
+    assert.equal(await picker.getAttribute("data-option-value"), choice.id);
+    assert((await picker.innerText()).includes(choice.name));
+    await button("Back to studio").click();
+    await durationPicker.waitFor();
+  }
   if (!live) {
     step = "private-notes";
     await button("Attach PDF").click();
@@ -167,17 +229,13 @@ async function setup() {
     "How neurons communicate",
   );
   await button("New chat").click();
-  step = "options";
-  await selectLanguage("en-IN");
-  await button("Video options").click();
-  await select("Bulbul voice", "Dev · Conversational");
-  await page.keyboard.press("Escape");
-  await button("New chat").click();
+  await chooseComposerOption(languagePicker, "en-IN");
   if (!live) {
     step = "preferences";
     await button("Settings").click();
     await select("Default duration", "30 sec");
     await button("Narration").click();
+    await select("Bulbul voice", "Dev · Conversational");
     await select("Narration pace", "slow");
     await button("Scene images").click();
     await select("Pruna image quality", "Standard");
@@ -186,8 +244,13 @@ async function setup() {
     await page.getByText("Preferences saved.").waitFor();
     await page.reload();
     await page.locator("textarea").waitFor();
-    assert.equal(await page.getByLabel("Target length").inputValue(), "30");
-    await page.getByText("Pruna · Standard").waitFor();
+    assert.equal(await durationPicker.getAttribute("data-option-value"), "30");
+    assert.equal(await page.getByText("Pruna · Standard").count(), 0);
+    const saved = await (await page.request.get(base + "/v1/settings")).json();
+    assert.equal(saved.quality, "medium");
+    assert.equal(saved.voice, "dev_en_conversational");
+    assert.equal(saved.pace, "slow");
+    assert.equal(saved.model ?? config.default_model, expectedModel);
   }
 }
 async function dictate(run, reference) {
@@ -293,13 +356,14 @@ async function lesson(index) {
     language: dictated && !live ? "hi-IN" : process.env.CHECK_LANGUAGE,
   };
   report.lessons.push(run);
+  if (saved) run.model = saved.details?.model ?? "sarvam-105b";
   const existing = saved
     ? page
         .locator('button[title="' + topics[index] + '"][aria-label*="Status:"]')
         .first()
     : null;
-  await page.getByLabel("Target length").selectOption(String(seconds));
-  await selectLanguage(run.language);
+  await chooseComposerOption(durationPicker, seconds);
+  await chooseComposerOption(languagePicker, run.language);
   if ((!live || fromNotes) && index === 0) {
     const attaching = Date.now();
     step = "attach-" + index;
@@ -459,6 +523,8 @@ async function lesson(index) {
         assert.equal(body.seconds, seconds);
         assert.equal(body.topic, topics[index]);
         assert.equal(body.language, run.language);
+        assert.equal(body.model, expectedModel);
+        run.model = body.model;
         run.voice = body.voice;
         assert.equal(body.quality, live ? "high" : "medium");
         assert.equal(body.pace, live ? "normal" : "slow");
@@ -500,6 +566,7 @@ async function lesson(index) {
       }
       assert.equal(row.details.language, run.language);
       assert.equal(row.details.voice, run.voice);
+      assert.equal(row.details.model, run.model);
       assert.equal(row.details.topic, topics[index].normalize());
     }
   } finally {
@@ -634,222 +701,24 @@ async function gallery(items) {
   assert.equal(await video.getAttribute("src"), items[1].url);
   // Offline browser contract. The preceding review used the real owner endpoint.
   const reviewUrl = "**/context?atMs=*";
-  if (!live) {
+  if (tutor) {
     // Never persist fixture outcomes in a live account.
     step = "visual-practice";
     await checkVisualPractice(page, reviewUrl, cue);
     report.visualPractice = true;
-  }
-  step = "pause-and-review";
-  const tutorUrl = "**/tutor";
-  await page.route(reviewUrl, (route) =>
-    route.fulfill({
-      json: {
-        ...cue,
-        tutor: true,
-        tutorLanguages: { "hi-IN": "हिन्दी", "en-IN": "English" },
-        regions: [
-          {
-            id: "s01:g001",
-            kind: "graphic",
-            label: "Blue arrow",
-            box: [0.1, 0.2, 0.8, 0.4],
-          },
-          {
-            id: "s01:t002",
-            kind: "text",
-            label: "Velocity",
-            box: [0.12, 0.22, 0.21, 0.35],
-          },
-        ],
-      },
-    }),
-  );
-  const requests = [];
-  const pendingTurn = Promise.withResolvers();
-  const intercepted = Promise.withResolvers();
-
-  await page.route(tutorUrl, async (route) => {
-    requests.push(route.request().postDataJSON());
-    const { question, intent } = requests.at(-1);
-    if (question === "Unavailable follow-up")
-      return route.fulfill({ status: 503, body: "" });
-    if (question === "Cancel this turn") {
-      intercepted.resolve();
-      await pendingTurn.promise;
-    }
-    const check = intent === "check";
-    const teaching = intent === "teach_back";
-    const events = (check || teaching ? [1] : [1, 2, 3]).map((i) => ({
-      type: "step",
-      step: {
-        heading: "Motion " + i,
-        say: check ? "Which direction will it move?" : "Left to right.",
-        draw: [
-          {
-            kind: "arrow",
-            color: "blue",
-            text: "",
-            points: [100, 100 * i, 800, 100 * i],
-          },
-        ],
-      },
-    }));
-    const done = { type: "done" };
-    if (teaching) {
-      const revised = requests.at(-1).question === "The arrow tip points right.";
-      done.feedback = {
-        strength: "You identified the moving object.",
-        misconception: revised ? "" : "The arrow points to the right.",
-        omission: "",
-        retry: "Which end leads the motion?",
-        source: {
-          scene: 1,
-          atMs: 500,
-          endMs: 1200,
-          text: "The tip points right.",
-        },
-      };
-    }
-    return route.fulfill({
-      contentType: "application/x-ndjson",
-      body: [...events, done].map((v) => JSON.stringify(v) + "\n").join(""),
-    });
-  });
-  await button("Pause & review").click();
-  const ask = page.getByLabel("Ask about this moment");
-  await button("Point to Velocity").click();
-  const chooser = page.getByRole("dialog", {
-    name: "Which part did you mean?",
-  });
-  await chooser.getByRole("button", { name: /Blue arrow/ }).click();
-  await page.getByLabel("Explanation level").selectOption("advanced");
-  await page.getByLabel("Speak to Chalk in").selectOption("en-IN");
-  await page.getByLabel("Answer in").selectOption("hi-IN");
-  await button("Explain this part").click();
-  assert.equal(await ask.inputValue(), "What does this part do?");
-  await ask.fill("");
-  await page.getByText("What if something changes?", { exact: true }).click();
-  await page.getByLabel("Change one thing about the selected part").fill("The arrow reverses.");
-  assert.ok(await button("Ask Chalk to check").isDisabled());
-  await page.getByLabel("What do you predict will happen?").fill("It points left.");
-  assert.equal(requests.length, 0);
-  await button("Ask Chalk to check").click();
-  await page.locator(".chalk-live-board").waitFor();
-  await button("Stop answer").waitFor({ state: "hidden", timeout: 20000 });
-  await button(/1 · Motion/).click();
-  assert.equal(requests[0].language, "hi-IN");
-  assert.equal(requests[0].questionLanguage, "en-IN");
-  assert.equal(requests[0].region, "s01:g001");
-  assert.equal(requests[0].level, "advanced");
-  await button("Replay this step").click();
-  await button("Stop answer").click();
-  assert.equal(requests.length, 1);
-  await button("Ask about step 1").click();
-  assert.match(await ask.inputValue(), /Left to right/);
-  await page.getByLabel("Answer in").selectOption("en-IN");
-  await page.locator(".chalk-point button").click();
-  assert.equal(
-    await page.locator(".chalk-steps [aria-pressed=true]").count(),
-    1,
-  );
-  const lastBoard = page.locator("canvas.chalk-live-board");
-  // Stopping replay immediately must not leave a blank canvas.
-  await page.waitForFunction(() => {
-    const c = document.querySelector("canvas.chalk-live-board");
-    return c
-      ?.getContext("2d")
-      .getImageData(0, 0, c.width, c.height)
-      .data.some((n) => n > 0);
-  });
-  const previousInk = await lastBoard.getAttribute("aria-label");
-  const pauseTime = await video.evaluate((v) => v.currentTime);
-  await ask.fill("Unavailable follow-up");
-  await button("Ask Chalk").click();
-  await page.getByText(/couldn’t reach the tutor/).waitFor();
-  assert.equal(await ask.inputValue(), "Unavailable follow-up");
-  assert.equal(await lastBoard.getAttribute("aria-label"), previousInk);
-  assert.equal(await lastBoard.getAttribute("lang"), "hi-IN");
-  assert.equal(await button(/1 · Motion/).getAttribute("aria-pressed"), "true");
-  const cancelledRequest = page.waitForRequest(
-    (req) =>
-      req.url().endsWith("/tutor") &&
-      req.postDataJSON().question === "Cancel this turn",
-  );
-  await ask.fill("Cancel this turn");
-  await button("Ask Chalk").click();
-  await cancelledRequest;
-  await intercepted.promise;
-  assert.equal(requests.at(-1).question, "Cancel this turn");
-  await button("Stop answer").click();
-  pendingTurn.resolve();
-  assert.equal(await lastBoard.getAttribute("aria-label"), previousInk);
-  assert.equal(await video.evaluate((v) => v.currentTime), pauseTime);
-  assert.equal(requests.length, 3);
-  await button("Close review and stay paused").click();
-  await button("Pause & review").click();
-  await page.getByText("Recent questions", { exact: true }).waitFor();
-  assert.equal(
-    await page.getByLabel("Explanation level").inputValue(),
-    "advanced",
-  );
-  await button("Test me").click();
-  assert.match(await ask.inputValue(), /understanding/);
-  await button("Ask Chalk").click();
-  await page
-    .getByText("Which direction will it move?", { exact: true })
-    .waitFor();
-  assert.equal(await page.locator(".chalk-steps button").count(), 1);
-  await button("Stop answer").click();
-  assert.equal(requests.length, 4);
-  assert.equal(requests.at(-1).language, "en-IN");
-  assert.equal(requests.at(-1).intent, "check");
-  assert.equal(requests.at(-1).region, undefined);
-  assert.equal(requests.at(-1).previous.length, 1);
-  assert.match(requests[0].question, /The arrow reverses[.]\s+My prediction: It points left[.]/);
-  assert.equal(requests.at(-1).previous[0].question, requests[0].question);
-  await button("Close review and stay paused").click();
-  if (!live) {
+    assert.ok(voiceFile, "Tutor checks require the synthetic Chrome microphone");
+    step = "ask-chalk";
+    await tutor.ask(screenshot);
+    report.askChalk = true;
     step = "teach-back";
-    await button("Teach back").click();
-    const draft = page.getByLabel("Your explanation", { exact: true });
-    await draft.fill("The arrow points left.");
-    await button("Check my explanation").click();
-    await page.getByText("Feedback on attempt 1").waitFor();
-    assert.equal(requests.at(-1).intent, "teach_back");
-    assert.deepEqual(requests.at(-1).previous, []);
-    assert.equal(requests.at(-1).spoken, true);
-    await page.getByText("What to correct", { exact: true }).waitFor();
-    await page.getByText("What you got right", { exact: true }).waitFor();
-    const beforeReplay = await video.evaluate((v) => v.currentTime);
-    await button(/^Replay at /).click();
-    await page.waitForFunction(() => {
-      const v = document.querySelector("video");
-      return !v.paused && v.currentTime < 1.2;
-    });
-    await page.waitForFunction((time) => {
-      const v = document.querySelector("video");
-      return v.paused && !v.seeking && Math.abs(v.currentTime - time) < 0.1;
-    }, beforeReplay);
-    await button("Revise my answer").click();
-    assert.equal(await draft.inputValue(), "The arrow points left.");
-    await draft.fill("The arrow tip points right.");
-    await button("Check my explanation").click();
-    await page.getByText("Feedback on attempt 2").waitFor();
-    assert.equal(requests.length, 6);
-    assert.deepEqual(requests.at(-1).previous, []);
-    assert.deepEqual(requests.at(-1).memory, []);
-    assert.equal(requests.at(-1).question, "The arrow tip points right.");
-    assert.equal(
-      await page.getByText("What to correct", { exact: true }).count(),
-      0,
-    );
-    await button("Close review and stay paused").click();
+    await tutor.teach(screenshot);
     report.teachBack = true;
+    step = "whiteboard-quiz";
+    await tutor.quiz(screenshot);
+    assert.ok(await video.evaluate((v) => v.paused && v.controls));
+  } else {
+    await video.evaluate((v) => v.pause());
   }
-  await page.unroute(reviewUrl);
-  await page.unroute(tutorUrl);
-  assert.ok(await video.evaluate((v) => v.paused && v.controls));
   report.review = true;
   if (!live) {
     step = "revision";
@@ -913,12 +782,16 @@ async function gallery(items) {
     const url = base + "/v1/jobs/" + items[0].id + "/" + endpoint;
     assert.equal((await page.request.get(url)).status(), 404);
   }
-  assert.equal(await page.getByLabel("Target length").inputValue(), "60");
+  assert.equal(await durationPicker.getAttribute("data-option-value"), "60");
 }
 try {
-  await setup();
   const items = [];
-  for (let i = 0; i < topics.length; i++) items.push(await lesson(i));
+  try {
+    await setup();
+    for (let i = 0; i < topics.length; i++) items.push(await lesson(i));
+  } finally {
+    await restoreModel?.();
+  }
   if (!fresh) await gallery(items);
   assert.deepEqual(report.errors, []);
   report.passed = true;

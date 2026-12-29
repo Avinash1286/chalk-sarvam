@@ -24,8 +24,21 @@ export function applyDetail(jobs: VideoJob[], job: VideoJob): VideoJob[] {
     if (previous.status === "ready" || previous.status === "failed")
       return jobs;
     if (previous.published_seconds > job.published_seconds) return jobs;
+    if (previous.attempt > job.attempt) return jobs;
+    if (
+      previous.attempt === job.attempt &&
+      previous.status === job.status &&
+      previous.preview_ready_to_play &&
+      !job.preview_ready_to_play
+    )
+      return jobs;
+    // The checkpoint can become durable in the same millisecond as a segment.
+    // A late provisional response may not revoke that clock or its source map.
+    if (previous.assets_ready && !job.assets_ready) return jobs;
     if (
       previous.status === job.status &&
+      previous.attempt === job.attempt &&
+      previous.preview_ready_to_play === job.preview_ready_to_play &&
       previous.assets_ready === job.assets_ready &&
       previous.published_seconds === job.published_seconds
     )
@@ -106,6 +119,7 @@ const tolerance = 0.05;
 // required below. A second segment often arrives before the next HLS refresh.
 export function waitForOpeningPair(job: VideoJob): boolean {
   return Boolean(
+    !job.incremental &&
     job.status === "generating" &&
     job.attempt === 1 &&
     job.preview_url &&
@@ -131,6 +145,13 @@ export function openingBuffered(
     !job.preview_ready_to_play
   )
     return false;
+
+  // Incremental scenes arrive in bursts. The renderer already checked the
+  // next scene's deadline. Reusing the time spent waiting for that check as
+  // an encoding rate would delay an already buffered opening a second time.
+  // Native HLS with no visible ranges keeps the conservative fallback below.
+  if (job.incremental && (!nativeHls || video.buffered.length > 0))
+    return hasOpeningLead(video, job, fastLead, false);
 
   // A growing EVENT's video.duration is only its current prefix. Forecast
   // remaining work from measured narration and observed publication speed.
@@ -164,7 +185,9 @@ export function openingBuffered(
     (latest.time - first.time) / 1000 <= gained * fastSecondsPerSecond
   ) {
     const recent =
-      (latest.time - previous.time) / 1000 / (latest.seconds - previous.seconds);
+      (latest.time - previous.time) /
+      1000 /
+      (latest.seconds - previous.seconds);
     if (recent <= fastSecondsPerSecond) {
       lead = fastLead;
     } else if (job.total_seconds != null) {
@@ -175,7 +198,16 @@ export function openingBuffered(
       lead = fastLead + Math.max(segmentSeconds, shortfall - elapsed);
     }
   }
-  lead = Math.min(lead, job.total_seconds ?? Infinity);
+  return hasOpeningLead(video, job, lead, nativeHls);
+}
+
+function hasOpeningLead(
+  video: HTMLVideoElement,
+  job: VideoJob,
+  reserve: number,
+  allowUnreportedRanges: boolean,
+) {
+  const lead = Math.min(reserve, job.total_seconds ?? Infinity);
   if (job.published_seconds + tolerance < lead) return false;
   for (let i = 0; i < video.buffered.length; i++) {
     if (
@@ -186,7 +218,7 @@ export function openingBuffered(
       return true;
   }
   // Native HLS may signal canplay before reporting its buffered ranges to JavaScript.
-  return nativeHls && video.buffered.length === 0;
+  return allowUnreportedRanges && video.buffered.length === 0;
 }
 
 // MSE can expose an AAC priming interval before the first video frame.

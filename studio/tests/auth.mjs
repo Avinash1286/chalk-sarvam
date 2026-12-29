@@ -3,13 +3,30 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { checkDictation } from "./dictation.mjs";
+import { checkModels } from "./models.mjs";
+import { checkChapterRetry } from "./paths.mjs";
 import { checkStudy } from "./study.mjs";
+import { checkComposerPickers } from "./composerPicker.mjs";
 
 const base = "https://studio.invalid";
 const session = {
   user: { id: "student", display_name: "Student" },
   config: {
     generation_enabled: false,
+    default_model: "inkling-2-small",
+    models: [
+      { id: "sarvam-105b", name: "Sarvam 105B", provider: "sarvam" },
+      { id: "glm5.3-flash", name: "GLM 5.3 Flash", provider: "sarvam" },
+      {
+        id: "deepseekv4.1-flash-1017-interactive",
+        name: "DeepSeek V4.1 Flash 1017 Interactive",
+        provider: "sarvam",
+      },
+      { id: "qwen38-27b", name: "Qwen 3.8 27B", provider: "sarvam" },
+      { id: "inkling-2-small", name: "Inkling 2 Small", provider: "cerebras" },
+      { id: "gpt-oss-120b", name: "GPT-OSS 120B", provider: "cerebras" },
+      { id: "qwen-3.8-27b", name: "Qwen 3.8 27B", provider: "cerebras" },
+    ],
     languages: [
       {
         code: "en-IN",
@@ -29,9 +46,9 @@ const session = {
       { id: "guide", name: "Guide", language: "hi-IN" },
       { id: "artist", name: "Artist", language: "hi-IN" },
     ],
-    qualities: ["high"],
-    paces: ["normal"],
-    durations: [60],
+    qualities: ["high", "medium"],
+    paces: ["slow", "normal", "brisk"],
+    durations: [30, 60, 120],
   },
   settings: {
     revision: 0,
@@ -79,6 +96,13 @@ try {
         return signedIn
           ? route.fulfill({ json: session })
           : route.fulfill({ status: 401 });
+      case "PUT /v1/settings": {
+        assert.ok(signedIn);
+        const draft = req.postDataJSON();
+        assert.equal(draft.revision, session.settings.revision);
+        session.settings = { ...draft, revision: draft.revision + 1 };
+        return route.fulfill({ json: session.settings });
+      }
       case "GET /v1/auth/start":
       case "GET /v1/auth/logout":
         signedIn = pathname.endsWith("/start");
@@ -162,20 +186,48 @@ try {
   await button("Sign in").click();
   await button("Start voice input").waitFor();
   assert(await button("Start voice input").isDisabled());
+  const composer = page.getByRole("form", { name: "Lesson composer" });
+  await composer.getByRole("textbox", { name: "Lesson question" }).waitFor();
+  await composer.getByLabel("Lesson language").waitFor();
+  await composer.getByLabel("Target length").waitFor();
+  assert.equal(await composer.getByRole("combobox").count(), 2);
+  await checkComposerPickers(page);
+  await button("Attach PDF").waitFor();
+  await button("Generate video").waitFor();
+  assert.equal(await composer.getByRole("button").count(), 3);
+  assert.doesNotMatch(await composer.innerText(), /Pruna|Tutor|Options/);
+  assert.doesNotMatch(
+    await page.locator("body").innerText(),
+    /Type or speak a question|Whiteboard scenes|Synced narration|Downloadable MP4|Topic or question for your explainer video/,
+  );
+  await button("Settings").click();
+  await button("Director").click();
+  assert(
+    await page.getByRole("combobox", { name: "Explainer model" }).isDisabled(),
+  );
+  await button("Back to studio").click();
   session.config.generation_enabled = true;
+  const initialSettings = session.settings;
+  await checkChapterRetry(page, session);
+  await checkModels(page, session.config);
+  session.settings = initialSettings;
   await checkStudy(page, session.settings);
+  session.settings = initialSettings;
   await checkDictation(page, session);
   await button("Sign out").click();
   await button("Sign in").waitFor();
   assert.equal(calls.filter((key) => key.endsWith("auth/logout")).length, 1);
-  assert.deepEqual([...attempts.values()], [
-    { kind: "practice", atMs: 0, concept: "c1", result: "again" },
-    { kind: "practice", atMs: 6000, concept: "c2", result: "known" },
-    { kind: "practice", atMs: 0, concept: "c1", result: "known" },
-  ]);
+  assert.deepEqual(
+    [...attempts.values()],
+    [
+      { kind: "practice", atMs: 0, concept: "c1", result: "again" },
+      { kind: "practice", atMs: 6000, concept: "c2", result: "known" },
+      { kind: "practice", atMs: 0, concept: "c1", result: "known" },
+    ],
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Chrome sign-in, callback, cross-tab session, PDF study, practice, dictation, language settings and logout checks passed.",
+    "Chrome sign-in, callback, cross-tab session, model picker, PDF study, practice, dictation, language settings and logout checks passed.",
   );
 } finally {
   await browser.close();

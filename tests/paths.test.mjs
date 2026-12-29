@@ -113,25 +113,48 @@ test("an expired, failed or deleted paid request cannot be published or reissued
   }
 });
 
+const details = {
+  topic: "Two quarters",
+  language: "en-IN",
+  voice: "aparna_en_edtech",
+  pace: "normal",
+  quality: "high",
+  seconds: 30,
+};
+
+function upload(db, text = "chapter-input") {
+  return db.run(async (ctx) => {
+    const blob = new Blob([text]);
+    const storageId = await ctx.storage.store(blob);
+    const { sha256 } = await ctx.db.system.get("_storage", storageId);
+    return { storageId, sha256, size: blob.size };
+  });
+}
+
+test("a short video subject is preserved and a blank topic never queues", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const db = createTest({ transactionLimits: true });
+  const source = await upload(db);
+  const create = (topic) =>
+    db.mutation(internal.jobs.create, {
+      owner,
+      key: "short-topic",
+      source,
+      kind: "generate",
+      details: { ...details, topic },
+    });
+  await assert.rejects(create("  "), /400/);
+  const { id } = await create("雨");
+  const saved = await db.query(internal.jobs.status, { id, owner });
+  assert.equal(saved.details.topic, "雨");
+});
+
 test("chapter mapping and lesson enqueue are atomic and cancellation detaches just that lesson", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { db, id, read, mark, claim, finish, remove } = await setup();
   const chapter = { id, index: 1 };
-  const details = {
-    topic: "Two quarters",
-    language: "en-IN",
-    voice: "aparna_en_edtech",
-    pace: "normal",
-    quality: "high",
-    seconds: 30,
-  };
   async function create(changes = {}) {
-    const source = await db.run(async (ctx) => {
-      const blob = new Blob(["chapter-input"]);
-      const storageId = await ctx.storage.store(blob);
-      const { sha256 } = await ctx.db.system.get("_storage", storageId);
-      return { storageId, sha256, size: blob.size };
-    });
+    const source = await upload(db);
     return db.mutation(internal.jobs.create, {
       owner,
       key: "movie",
@@ -151,7 +174,10 @@ test("chapter mapping and lesson enqueue are atomic and cancellation detaches ju
   await assert.rejects(create({ kind: "render" }), /400/);
   await assert.rejects(create({ details: { ...details, language: "mr-IN" } }), /400/);
   await mark(0, true);
+  await assert.rejects(create({ details: { ...details, model: "unknown" } }));
   const movie = await create();
+  const saved = await db.query(internal.jobs.status, { id: movie.id, owner });
+  assert.equal(saved.details.model, "sarvam-105b");
   assert.deepEqual(await create(), movie);
   await assert.rejects(create({ chapter: { id, index: 0 } }), /409/);
   await assert.rejects(create({ key: "another-tab" }), /409/);
@@ -169,6 +195,198 @@ test("chapter mapping and lesson enqueue are atomic and cancellation detaches ju
   await assert.rejects(create({ key: "late" }), /404/);
   assert.equal((await db.query(internal.jobs.status, { owner, id: next.id })).status, "queued");
   await db.mutation(internal.jobs.cancel, { owner, id: next.id });
+});
+
+const lessons = internal.jobs;
+async function runningChapter() {
+  const path = await setup();
+  const { db } = path;
+  await path.claim();
+  await path.finish();
+  const source = await upload(db);
+  const chapter = { id: path.id, index: 1 };
+  const request = {
+    owner,
+    key: "original",
+    chapter,
+    kind: "generate",
+    source,
+    details: { ...details, model: "inkling-2-small" },
+  };
+  const { id } = await db.mutation(lessons.create, request);
+  const claimJob = async (id, lease) => {
+    await db.mutation(lessons.wake, { id });
+    return db.mutation(lessons.claim, { worker: "worker", lease });
+  };
+  const active = { id, lease: "original-lease" };
+  assert.equal((await claimJob(id, active.lease)).id, id);
+  const fail = (error = "plan_invalid") => db.mutation(lessons.fail, { ...active, error });
+  const retry = (changes = {}) =>
+    db.mutation(lessons.retryChapter, {
+      owner,
+      id,
+      key: "retry",
+      chapter,
+      ...changes,
+    });
+  const status = (job) => db.query(lessons.status, { owner, id: job });
+  return { ...path, request, active, claimJob, fail, retry, status };
+}
+
+test("a rejected chapter can be replaced once without changing its input or progress", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { db, read, list, mark, active, request, fail, retry, status, claimJob } =
+    await runningChapter();
+  const { id } = active;
+  const { chapter, source } = request;
+  assert.equal((await mark(1, true)).chapters[1].jobStatus, "running");
+  await assert.rejects(retry({ verifiedPlanInvalid: true }), /409/);
+  await fail();
+  const part = (await list()).items[0].chapters[1];
+  assert.equal(part.jobStatus, "failed");
+  assert.equal(part.jobError, "plan_invalid");
+  assert.equal(part.jobCanResume, undefined);
+  await assert.rejects(retry({ owner: "bob" }), /404/);
+  await assert.rejects(retry({ chapter: { ...chapter, index: 0 } }), /409/);
+  await assert.rejects(retry({ key: " " }), /400/);
+  await assert.rejects(retry({ key: request.key }), /409/);
+  await assert.rejects(db.mutation(lessons.resume, { owner, id, key: "resume" }), /409/);
+
+  const [next, repeated] = await Promise.all([retry(), retry()]);
+  assert.deepEqual(repeated, next);
+  assert.notEqual(next.id, id);
+  assert.equal(next.status, "queued");
+  assert.deepEqual((await read()).chapters[1], {
+    ...part,
+    jobId: next.id,
+    jobStatus: "queued",
+    jobError: null,
+  });
+  assert.equal((await read()).chapters[1].completed, true);
+  assert.deepEqual((await status(next.id)).details, request.details);
+  const failed = await status(id);
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.error, "plan_invalid");
+  assert.equal(failed.attempt, 1);
+  assert.equal(failed.details, null);
+  assert.equal(failed.supersededBy, undefined);
+  const library = await db.query(lessons.library, { owner, cursor: null });
+  assert.deepEqual(
+    library.items.map((row) => row.id),
+    [next.id],
+  );
+  await assert.rejects(retry({ key: "different" }), /409/);
+  await assert.rejects(retry({ chapter: { ...chapter, index: 0 } }), /409/);
+  await assert.rejects(db.mutation(lessons.create, request), /409/);
+  await assert.rejects(db.mutation(lessons.heartbeat, active), /409/);
+  await assert.rejects(fail(), /409/);
+  await db.mutation(lessons.watch, { id, attempt: 1 });
+
+  // A stale delete must not detach or purge the replacement's source.
+  await db.mutation(lessons.cancel, { owner, id });
+  await db.mutation(internal.storage.purge, { job: id });
+  assert.equal((await read()).chapters[1].jobId, next.id);
+  const task = await claimJob(next.id, "next");
+  assert.equal(task.id, next.id);
+  assert.equal(task.attempt, 1);
+  assert.equal(task.source.sha256, source.sha256);
+  assert.equal(task.source.size, source.size);
+  assert.equal(await db.mutation(lessons.claim, { worker: "other", lease: "race" }), null);
+  await db.mutation(lessons.cancel, { owner, id: next.id });
+  await db.mutation(internal.storage.purge, { job: next.id });
+  assert.equal(await db.run((ctx) => ctx.db.system.get("_storage", source.storageId)), null);
+});
+
+test("legacy planning failure needs proof, and competing keys cannot create two replacements", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { db, read, request, active, fail, retry, claimJob } = await runningChapter();
+  await fail("generation_failed");
+  await assert.rejects(retry(), /409/);
+  const keys = ["first", "second"];
+  const race = await Promise.allSettled(
+    keys.map((key) => retry({ key, verifiedPlanInvalid: true })),
+  );
+  const won = race.findIndex((r) => r.status === "fulfilled");
+  assert.notEqual(won, -1);
+  assert.match(String(race[1 - won].reason), /409/);
+  const next = race[won].value;
+  assert.equal((await read()).chapters[1].jobId, next.id);
+  await claimJob(next.id, "replacement");
+  assert.deepEqual(await retry({ key: keys[won] }), {
+    id: next.id,
+    status: "running",
+  });
+  await assert.rejects(
+    db.mutation(lessons.restore, {
+      id: active.id,
+      sourceSha256: request.source.sha256,
+      title: "Saved",
+      checkpoint: await upload(db, "checkpoint"),
+    }),
+    /409/,
+  );
+  await db.mutation(lessons.cancel, { owner, id: next.id });
+  assert.equal((await read()).chapters[1].jobId, null);
+  await assert.rejects(retry({ key: keys[won] }), /409/);
+  await assert.rejects(retry({ key: "late", verifiedPlanInvalid: true }), /409/);
+});
+
+test("restoring a checkpoint fences paid retries and preserves the original resume", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { db, read, active, request, fail, retry, claimJob } = await runningChapter();
+  const { id } = active;
+  await fail("generation_failed");
+  const checkpoint = await upload(db, "checkpoint");
+  await db.mutation(lessons.restore, {
+    id,
+    sourceSha256: request.source.sha256,
+    title: "Saved",
+    checkpoint,
+  });
+  assert.equal((await read()).chapters[1].jobCanResume, true);
+  await assert.rejects(retry({ verifiedPlanInvalid: true }), /409/);
+  await db.mutation(lessons.resume, { owner, id, key: "resume" });
+  const task = await claimJob(id, "restored");
+  assert.equal(task.id, id);
+  assert.equal(task.attempt, 2);
+  assert.equal(task.checkpoint, true);
+  assert.equal(task.source.sha256, checkpoint.sha256);
+  assert.equal((await read()).chapters[1].jobId, id);
+});
+
+test("expiry, media, missing input, unrelated failures and deletion prevent paid retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const mode of ["expired", "media", "missing", "storage_failed", "removed", "cancelled"]) {
+    const { db, active, request, fail, retry, remove, status } = await runningChapter();
+    const { id } = active;
+    if (mode === "expired") {
+      await db.run((ctx) => ctx.db.patch("jobs", id, { expires: 1 }));
+      await db.mutation(lessons.watch, { id, attempt: 1 });
+      await assert.rejects(fail(), /409/);
+      assert.equal((await status(id)).leaseExpired, true);
+    } else if (mode === "media") {
+      await db.mutation(lessons.start, {
+        ...active,
+        totalSeconds: 1,
+        sceneEnds: [1],
+      });
+      await db.mutation(lessons.segment, {
+        ...active,
+        index: 0,
+        duration: 1,
+        file: await upload(db, "segment"),
+      });
+      await assert.rejects(fail(), /409/);
+      await fail("generation_failed");
+    } else {
+      await fail(mode === "storage_failed" ? mode : "plan_invalid");
+      if (mode === "missing") await db.run((ctx) => ctx.storage.delete(request.source.storageId));
+      if (mode === "removed") await remove();
+      if (mode === "cancelled") await db.mutation(lessons.cancel, { owner, id });
+    }
+    await assert.rejects(retry({ verifiedPlanInvalid: true }), mode === "removed" ? /404/ : /409/);
+    assert.equal((await db.run((ctx) => ctx.db.query("jobs").collect())).length, 1);
+  }
 });
 
 test("only a worker can claim and settle, only the gateway can manage private paths", async (t) => {
@@ -193,7 +411,7 @@ test("only a worker can claim and settle, only the gateway can manage private pa
       body: JSON.stringify(body),
     });
   for (const op of ["claimPath", "finishPath"]) assert.equal((await post(gateway, op)).status, 403);
-  for (const op of ["paths", "createPath", "path", "deletePath", "saveProgress"])
+  for (const op of ["paths", "createPath", "path", "deletePath", "saveProgress", "retryChapter"])
     assert.equal((await post(worker, op)).status, 403);
   assert.equal((await post("bad-token", "path", { id, owner })).status, 401);
   const claim = await (await post(worker, "claimPath", { lease: "forged" })).json();

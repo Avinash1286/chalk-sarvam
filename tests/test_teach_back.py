@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from chalk.live_board import Feedback, Question, Turn, request_body
 from chalk.live_gateway import install_live
 from chalk.live_worker import worker
+from chalk.models import CEREBRAS_ENDPOINT
 
 ENV = {"CHALK_ENABLE_LIVE": "1", "CHALK_LIVE_SECRET": "s" * 48}
 HEADERS = {"X-Chalk-Request": "studio-v1", "Idempotency-Key": "attempt1"}
@@ -66,7 +67,7 @@ def test_retry_isolated_from_live_questions_and_grounded_in_lesson_and_notes():
         },
     )
     body = request_body(turn)
-    assert body["model"] == "sarvam-105b"
+    assert body["model"] == "inkling-2-small"
     assert "max_tokens" not in body
     schema = body["response_format"]["json_schema"]["schema"]["properties"]
     assert list(schema) == ["steps", "feedback"]
@@ -93,6 +94,33 @@ def test_retry_isolated_from_live_questions_and_grounded_in_lesson_and_notes():
         Question(**BODY, memory=[{"question": "private", "answer": "private"}])
 
 
+@pytest.mark.parametrize("heading", ["Refraction", ""])
+def test_auto_teach_back_targets_the_paused_concept_and_keeps_all_citation_numbers(heading):
+    turn = Turn(
+        request={**BODY, "atMs": 2300, "level": "auto"},
+        cue={
+            "title": "Spoon",
+            "language": "en-IN",
+            "lines": LINES,
+            "scene": 2,
+            "heading": heading,
+            "atMs": 2300,
+        },
+    )
+    system, source = request_body(turn)["messages"]
+    assert "never penalize omitted details from other scenes" in system["content"]
+    assert "Match feedback to the depth" in system["content"]
+    material = json.loads(source["content"])
+    assert material["scene_focus"] == {
+        "topic": heading or "Spoon",
+        "scene": 2,
+        "atMs": 2300,
+        "lines": [2],
+    }
+    assert material["lesson"] == {"1": LINES[0]["text"], "2": LINES[1]["text"]}
+    assert material["current_attempt"] == BODY["question"]
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["normal", "feedback_first", "bad_line", "blank", "unfinished"])
 async def test_teach_back_single_spoken_turn(monkeypatch, mode):
@@ -116,7 +144,9 @@ async def test_teach_back_single_spoken_turn(monkeypatch, mode):
 
     async def provider(request):
         calls.append(request)
-        assert request.headers["api-subscription-key"] == "private"
+        assert str(request.url) == CEREBRAS_ENDPOINT
+        assert request.headers["authorization"] == "Bearer private-ink"
+        assert "api-subscription-key" not in request.headers
         feedback = dict(
             verdict="incorrect_claim",
             strength=FEEDBACK["strength"],
@@ -145,7 +175,12 @@ async def test_teach_back_single_spoken_turn(monkeypatch, mode):
 
     app = FastAPI()
     service = Control()
-    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", transport=httpx.MockTransport(provider))
+    inference = worker(
+        ENV["CHALK_LIVE_SECRET"],
+        "private",
+        cerebras_key="private-ink",
+        transport=httpx.MockTransport(provider),
+    )
     install_live(app, service, ENV, lambda: "learner", transport=httpx.ASGITransport(app=inference))
     async with (
         inference.router.lifespan_context(inference),

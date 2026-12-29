@@ -17,10 +17,11 @@ from PIL import Image
 
 from . import speech, vision
 from .animation import ImageSceneError, ImageSceneRenderer
-from .assets import ARTIFACTS, _exclusive, bind_scene
+from .assets import _exclusive, bind_scene, scene_artifacts
 from .cues import frame, scene_map, schedule
 from .encode import FPS, HEIGHT, SAMPLE_RATE, WIDTH, encode_video, verify_video
 from .grounding import align_stacked_labels, apply_review, host_for, local_assignment, word_anchors
+from .languages import DEFAULT_VOICE
 from .paid import digest
 from .pruna import _verify_png
 from .regions import measure
@@ -30,7 +31,7 @@ from .stream_encode import SegmentHandler, encode_stream
 
 def _verify_scene(assets, scene, pcm):
     base = assets / scene["id"]
-    for name in ARTIFACTS:
+    for name in scene_artifacts(scene):
         if digest((base / name).read_bytes()) != scene["sha256"][name]:
             raise RunError(f"{scene['id']} has a changed asset. Restore the original.")
     clip = pcm[2 * scene["start_sample"] : 2 * scene["end_sample"]]
@@ -190,10 +191,18 @@ def _stage(board, folder, count, events, members):
     return {"image": "board.png", "frame_count": count, "regions": regions}, fills
 
 
-def _render_scene(assets, scene, work, cache, review, key, client, *, reveal_version=None):
+def _render_scene(
+    assets, scene, work, cache, review, key, client, *, reveal_version=None, voice=DEFAULT_VOICE
+):
     scene_id = scene["id"]
     directory = assets / scene_id
     director, track = _scene_data(directory, scene)
+    if "board.json" in scene["sha256"]:
+        from .animation.production import prepare
+
+        if client is not None:
+            raise RunError("This board already has frozen image measurements.")
+        return prepare(directory, scene, director, track, work / scene_id, cache, review, voice)
     if reveal_version is not None:
         # For paired offline measurements. Never modify the saved director.
         director["reveal_version"] = reveal_version
@@ -307,7 +316,8 @@ def render(
     client: httpx.Client | None = None,
     key: str = "",
     on_segment: SegmentHandler | None = None,
-    on_scene: Callable[[int, dict], None] | None = None,
+    on_scene: Callable[..., None] | None = None,
+    on_playable: Callable[[], None] | None = None,
     live: tuple[dict, dict[str, Future[dict]]] | None = None,
 ) -> dict:
     run = run_directory(root, run_id)
@@ -328,7 +338,8 @@ def render(
             work = Path(tmp)
             if live:
                 lesson, committed = live
-                pcm = _audio(assets, lesson)
+                if not lesson.get("incremental"):
+                    pcm = _audio(assets, lesson)
             else:
                 lesson = _inputs(assets)
             review = json.loads(review_path.read_bytes()) if review_path else {}
@@ -346,14 +357,23 @@ def render(
             reports = []
             selections = {}
 
-            def prepare(scene):
+            def prepare(scene, local_audio=None):
                 sid = scene["id"]
-                if live:
+                if local_audio is not None:
+                    _verify_scene(assets, scene, local_audio)
+                elif live:
                     scene = bind_scene(scene, committed[sid].result())
                     _verify_scene(assets, scene, pcm)
                 begin = time.perf_counter()
                 renderer, summary, selection, track, size = _render_scene(
-                    assets, scene, work, cache, review.get(sid), key, client
+                    assets,
+                    scene,
+                    work,
+                    cache,
+                    review.get(sid),
+                    key,
+                    client,
+                    voice=lesson.get("settings", {}).get("voice", DEFAULT_VOICE),
                 )
                 summary["prepare_seconds"] = round(time.perf_counter() - begin, 3)
                 return renderer.frames(), summary, selection, track, size
@@ -382,7 +402,27 @@ def render(
 
             out = work / "lesson.mp4"
             audio = assets / "lesson.wav"
-            if on_segment is None:
+            packet_check = None
+            if lesson.get("settings", {}).get("pipeline") == "v15":
+                from .incremental import completed_slots, publish
+
+                slots = committed if live else completed_slots(lesson)
+                reports, selections, samples, audio_sha, packet_check = publish(
+                    work,
+                    assets,
+                    lesson["settings"],
+                    slots,
+                    threads,
+                    prepare,
+                    on_scene,
+                    on_segment,
+                    on_playable,
+                    samples / SAMPLE_RATE,
+                )
+                if "audio_sha256" in lesson and lesson["audio_sha256"] != audio_sha:
+                    raise RunError("Published clips disagree with the verified narration.")
+                count = frame(samples)
+            elif on_segment is None:
                 encode_video(out, frames(), audio, frame_count=count, threads=threads)
             else:
                 with ThreadPoolExecutor(max_workers=1) as ahead:
@@ -396,7 +436,11 @@ def render(
                     )
             encoded = time.perf_counter()
             metrics = verify_video(
-                out, frame_count=count, duration_samples=samples, sample_rate=SAMPLE_RATE
+                out,
+                frame_count=count,
+                duration_samples=samples,
+                sample_rate=SAMPLE_RATE,
+                scene_starts=tuple(s["start_frame"] for s in reports) if packet_check else (0,),
             )
             result = dict(
                 **metrics,
@@ -404,7 +448,8 @@ def render(
                 encode_including_setup_seconds=round(encoded - started, 3),
                 decode_check_seconds=round(time.perf_counter() - encoded, 3),
                 video_sha256=digest(out.read_bytes()),
-                audio_sha256=lesson["audio_sha256"],
+                audio_sha256=audio_sha if packet_check else lesson["audio_sha256"],
+                **({"stream_copy": packet_check} if packet_check else {}),
                 scenes=reports,
             )
             # Publish only after all audio and video timestamps and all frame counts agree.

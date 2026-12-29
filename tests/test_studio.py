@@ -9,6 +9,7 @@ from chalk.accounts import COOKIE, provision
 from chalk.control import Control
 from chalk.gateway import create_app
 from chalk.languages import LANGUAGES
+from chalk.models import DEFAULT_MODEL, MODELS
 from chalk.options import Generation
 
 WRITE = {"Origin": "https://studio.test", "X-Chalk-Request": "studio-v1"}
@@ -33,6 +34,7 @@ async def studio(tmp_path, anyio_backend, session_store):
     provision(tmp_path, **CREDENTIALS)
     provision(tmp_path, "Other", CREDENTIALS["password"])
     calls = []
+    settings = {}
 
     def send(request):
         body = json.loads(request.content)
@@ -42,9 +44,12 @@ async def studio(tmp_path, anyio_backend, session_store):
             case "issueSession" | "session" | "consumeSession" | "revokeSessions":
                 return session_store(op, body)
             case "preferences":
-                return httpx.Response(200, content=b"null")
+                return httpx.Response(200, content=json.dumps(settings.get(body["owner"])))
             case "savePreferences":
-                return httpx.Response(200, json={**body, "revision": 1})
+                prefs = {k: v for k, v in body.items() if k != "owner"}
+                prefs["revision"] += 1
+                settings[body["owner"]] = prefs
+                return httpx.Response(200, json=prefs)
             case "library":
                 return httpx.Response(200, json={"items": [], "cursor": None})
             case "upload":
@@ -106,6 +111,24 @@ async def test_login_scope_and_revocation(studio):
 
 
 @pytest.mark.anyio
+async def test_short_topics_reach_the_private_planner_without_padding(studio):
+    client, calls = studio
+    (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
+    url = "/v1/jobs/generate"
+    for index, topic in enumerate(("DNA", "Pi", "雨", "AI", "ध्वनि")):
+        headers = {**WRITE, "Idempotency-Key": f"short-topic-{index}"}
+        response = await client.post(url, json={"topic": f" {topic} "}, headers=headers)
+        assert response.status_code == 202
+        assert calls[-1][1]["details"]["topic"] == topic
+        assert Generation.model_validate(calls[-2][1]).planner_request().topic == topic
+    prior = len(calls)
+    for topic in ("", " \t\n ", "x\x00y", "x" * 2001):
+        response = await client.post(url, json={"topic": topic}, headers=headers)
+        assert response.status_code == 422
+    assert not any(op in {"create", "upload"} for op, _ in calls[prior:])
+
+
+@pytest.mark.anyio
 async def test_language_catalog_submission_and_rejection(studio):
     client, calls = studio
     (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
@@ -163,11 +186,13 @@ async def test_settings_and_submission_share_contract(studio):
     assert not any(op == "create" for op, _ in calls)
     assert (await client.post(url, json=body, headers=post)).status_code == 202
     op, create = calls[-1]
-    assert op == "create" and create["details"] == body
+    assert op == "create" and create["details"] == {**body, "model": DEFAULT_MODEL}
     assert create["key"] == "test-key"
     assert create["owner"] == state["user"]["id"]
     assert prefs["language"] == "en-IN"
-    assert calls[-2] == ("payload", {k: v for k, v in body.items() if k != "language"})
+    assert calls[-2] == ("payload", {k: v for k, v in create["details"].items() if k != "language"})
+    assert Generation.model_validate(calls[-2][1]).planner_request().model == DEFAULT_MODEL
+    # An untagged worker payload still recreates its original receipt.
     assert Generation.model_validate(body).planner_request().model_dump() == {
         "topic": body["topic"],
         "seconds": 30,
@@ -175,3 +200,58 @@ async def test_settings_and_submission_share_contract(studio):
     }
     assert (await client.post("/v1/jobs/new/resume", headers=post)).status_code == 202
     assert calls[-1] == ("resume", dict(owner=create["owner"], id="new", key="test-key"))
+
+
+@pytest.mark.anyio
+async def test_model_preference_round_trip(studio):
+    client, calls = studio
+    (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
+    url = "/v1/settings"
+    prefs = (await client.get(url)).json()
+    assert "model" not in prefs
+    for model in MODELS:
+        saved = await client.put(url, json={**prefs, "model": model}, headers=WRITE)
+        saved.raise_for_status()
+        prefs = saved.json()
+        assert prefs["model"] == model
+        assert (await client.get(url)).json() == prefs
+        assert (await client.get("/v1/session")).json()["settings"] == prefs
+    prior = len(calls)
+    invalid = await client.put(url, json={**prefs, "model": "unknown"}, headers=WRITE)
+    assert invalid.status_code == 422
+    assert not any(op == "savePreferences" for op, _ in calls[prior:])
+
+
+@pytest.mark.anyio
+async def test_model_catalog_matches_private_request_and_planner(studio):
+    client, calls = studio
+    (await client.post("/v1/session", json=CREDENTIALS, headers=WRITE)).raise_for_status()
+    config = (await client.get("/v1/session")).json()["config"]
+    assert config["default_model"] == DEFAULT_MODEL
+    assert {m["id"]: m["name"] for m in config["models"]} == MODELS
+    assert {m["id"] for m in config["models"] if m["provider"] == "cerebras"} == {
+        "inkling-2-small",
+        "gpt-oss-120b",
+        "qwen-3.8-27b",
+    }
+    assert {m["provider"] for m in config["models"] if m["name"] == "Qwen 3.8 27B"} == {
+        "sarvam",
+        "cerebras",
+    }
+    body = {"topic": "How does the sky look blue?", "language": "hi-IN"}
+    url = "/v1/jobs/generate"
+    for i, model in enumerate(MODELS):
+        headers = {**WRITE, "Idempotency-Key": f"lesson-model-{i}"}
+        response = await client.post(url, json={**body, "model": model}, headers=headers)
+        assert response.status_code == 202
+        op, raw = calls[-2]
+        assert op == "payload" and raw["model"] == model
+        op, queued = calls[-1]
+        assert op == "create" and queued["details"]["model"] == model
+        lesson = Generation.model_validate(raw).planner_request()
+        assert lesson.model == model and lesson.language == "hi-IN"
+    prior = len(calls)
+    for invalid in ("other", "", None, 42, {"model": DEFAULT_MODEL}):
+        response = await client.post(url, json={**body, "model": invalid}, headers=headers)
+        assert response.status_code == 422
+    assert not any(op in {"create", "upload"} for op, _ in calls[prior:])

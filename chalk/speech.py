@@ -85,12 +85,17 @@ def narrate(
     pace: float,
     directory: Path,
     language: Language = DEFAULT_LANGUAGE,
+    units: list[str] | None = None,
 ) -> bytes:
     """Return a single WAV. Each request has a separate replayable receipt."""
     if not script.strip() or not voice.strip() or not 0.5 <= pace <= 2:
         raise RunError("Provide narration, a Bulbul speaker and a supported pace.")
     parts = []
-    for i, text in enumerate(_sections(script.strip()), 1):
+    if units is not None and " ".join(units).split() != script.split():
+        raise RunError("Spoken units must cover the exact scene narration.")
+    lines = units if units is not None else [script.strip()]
+    sections = [text for line in lines for text in _sections(line)]
+    for i, text in enumerate(sections, 1):
         response = exchange(
             directory / f"chunk-{i:02d}",
             client=client,

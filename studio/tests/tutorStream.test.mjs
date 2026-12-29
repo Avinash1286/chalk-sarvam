@@ -1,10 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answerNotes, stream } from "../src/studio/live/turn.ts";
+import { answerNotes, startOutline, stream } from "../src/studio/live/turn.ts";
 import {
   dictation,
   resultFor,
 } from "../src/studio/live/teachBack.ts";
+
+test("the opening stroke waits when paused and hands its progress to speech", (t) => {
+  let tick;
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (run) => { tick = run; return 8; };
+  globalThis.cancelAnimationFrame = () => { tick = undefined; };
+  t.after(() => {
+    if (originalFrame) globalThis.requestAnimationFrame = originalFrame;
+    else delete globalThis.requestAnimationFrame;
+    if (originalCancel) globalThis.cancelAnimationFrame = originalCancel;
+    else delete globalThis.cancelAnimationFrame;
+  });
+  let rate = 0;
+  const progress = [];
+  const finish = startOutline(
+    new AbortController().signal,
+    (f) => progress.push(f),
+    () => rate,
+  );
+  // Use integral frame times so the synthetic 100 ms delta is exact.
+  const now = Math.ceil(performance.now());
+  tick(now + 100);
+  rate = 1;
+  tick(now + 200);
+  tick(now + 900);
+  assert.deepEqual(progress, [0, 0.02, 0.08]);
+  assert.equal(finish(), 0.08);
+  assert.equal(tick, undefined);
+});
 
 function simulate(
   t,

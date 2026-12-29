@@ -114,7 +114,7 @@ function Sources({ videoRef, job, onSeek, locked }: Props) {
       closed = true;
       window.removeEventListener("chalk-document-removed", removed);
     };
-  }, [source, job.id, job.preview_scene_count, job.status, attempt]);
+  }, [source, job.id, job.sceneEnds.length, job.status, attempt]);
 
   useEffect(() => {
     const video = videoRef.current;

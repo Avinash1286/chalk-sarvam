@@ -38,6 +38,26 @@ const lesson = (db, changes = {}) =>
     }),
   );
 
+test("model preferences are private, revisioned and survive saves by older clients", async () => {
+  const db = createTest({ transactionLimits: true });
+  const read = (who = owner) => db.query(internal.jobs.preferences, { owner: who });
+  const base = { language: "en-IN", voice: "aparna_en_edtech", seconds: 60, pace: "normal", quality: "high" };
+  const save = (revision, changes = {}) =>
+    db.mutation(internal.jobs.savePreferences, { owner, ...base, revision, ...changes });
+  assert.equal(await read(), null);
+  assert.deepEqual(await save(0), { ...base, revision: 1 });
+  assert.deepEqual(await read(), { ...base, revision: 1 });
+  await save(1, { model: "qwen-3.8-27b" });
+  await assert.rejects(save(1, { model: "qwen38-27b" }), /409/);
+  const legacy = await save(2, { seconds: 90 });
+  assert.deepEqual(legacy, { ...base, seconds: 90, model: "qwen-3.8-27b", revision: 3 });
+  assert.deepEqual(await read(), legacy);
+  await assert.rejects(save(3, { model: "unknown" }));
+  await save(3, { model: "qwen38-27b" });
+  assert.equal((await read()).model, "qwen38-27b");
+  assert.equal(await read(other), null);
+});
+
 test("goal replacement clears omitted settings, forgetting is idempotent and scoped", async () => {
   const db = createTest({ transactionLimits: true });
   assert.deepEqual(await snapshot(db), empty);

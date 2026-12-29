@@ -1,6 +1,6 @@
 # Learning in eleven languages
 
-Private Studio accepts English, Hindi, Bengali, Marathi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi and Odia. Choose a lesson language before generating. In the private tutor, choose the input and response languages separately. Try asking in English why the diagram changes, then requesting a Hindi explanation. The recorded lesson stays in its original language.
+Private Studio accepts English, Hindi, Bengali, Marathi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi and Odia. Choose a lesson language before generating. [Live tutor](STUDIO.md#ask-chalk-on-the-live-board) and Teach back use the lesson language for voice input, replies, drawing labels and feedback. You can also type a question in another language. Inkling 2 Small on Cerebras generates the replies and feedback. Sarvam transcribes speech and narrates answers.
 
 Practice translation keeps the original answer keys, page citations and quantities. Switch back to the source to check a term. A translation that fails verification leaves the original card available. An incomplete tutor assessment does not count as a successful attempt. The public site's language selector does not authorize a generation request.
 

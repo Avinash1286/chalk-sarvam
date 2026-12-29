@@ -1,0 +1,224 @@
+{
+  "master_prompt": "Create an airy, publication-grade strictly flat 2D hand-drawn whiteboard scientific diagram titled MEMBRANE GATE on pure white (#FFFFFF) with ~80% open white breathing room, uniform crisp continuous rounded black (#080808, ~4-5px) marker outlines, clean flat pastel fills, bold uppercase black (#050505) hand-lettered text, >=50-unit outer margins, and pure white y=858..1000. Center MEMBRANE GATE on one line at the top (x=500, y=52..120) with equal left/right margins and wide open white below. Place six compact, non-overlapping elements across y=225..785 with >=40 units of pure white gutters between zones: (1) Left cutaway (x=85..310, y=275..645): compact vertical phospholipid bilayer cross-section (two facing columns of pale-blue #9ED2FF circular heads with inward wavy tails) with an embedded pastel-teal (#8BE0C8) transmembrane protein channel and open central pore—strictly embedded inside the bilayer, never floating. (2) Upper-center ions (x=390..495, y=280..395): small cluster of coral (#F27474) spherical ions poised cleanly in open white outside the gate. (3) Center arrow (x=395..500, y=455..510): short bold black horizontal arrow pointing strictly LEFT-TO-RIGHT (tail x=402, arrowhead tip RIGHT at x=494). (4) Upper-right graph (x=585..855, y=265..505): compact black L-shaped axes with a crisp amber (#F7C948) flat baseline stepping sharply upward into a voltage spike. (5) Lower-right arrow (x=695..745, y=545..615): short crisp black vertical arrow pointing strictly DOWNWARD (tail y=552, arrowhead tip DOWN at y=608). (6) Bottom-right badge (x=670..770, y=645..740): compact pastel-green (#8CE09C) circle with bold black checkmark inside. Paint four crisp uppercase black labels strictly on pure white: BILAYER GATE (x=95..300, y=680..730), ION FLOW (x=385..510, y=535..585), -55 MV THRESHOLD (x=590..850, y=205..245), and SIGNAL FIRED (x=790..935, y=670..720). Paint ONLY those five text strings verbatim. No 3D, gradients, shading, oversized bloated boxes, backwards arrows, extra text, or watermarks.",
+  "composition": "Centered top title over an airy 6-beat causal flow (~80% pure white): compact phospholipid bilayer + embedded channel on left, coral ions and short flow arrow in center, amber threshold spike feeding downward into a green checkmark payoff badge on right.",
+  "visual_hierarchy": "Bold centered title on top; compact authentic bilayer on left anchors a clean left-to-right causal flow through coral ions and short arrow into the amber spike graph and green activation checkmark on right.",
+  "reading_path": "Top title -> bilayer & embedded channel -> coral extracellular ions -> left-to-right flow arrow -> -55 MV threshold response curve -> downward arrow -> green activation checkmark.",
+  "graphics": [
+    {
+      "id": "bilayer_channel",
+      "beat_id": "b1",
+      "kind": "illustration",
+      "bounds": {
+        "x": 85,
+        "y": 275,
+        "width": 225,
+        "height": 370
+      },
+      "description": "Compact flat 2D biological phospholipid bilayer cross-section (paired circular heads with inward wavy tails) with an embedded pastel-teal transmembrane protein channel and open pore.",
+      "fill_color": "#8BE0C8",
+      "outline_color": "#080808",
+      "stroke_width_px": 5,
+      "internal_details": [
+        "Two facing columns of sky-blue (#9ED2FF) circular phospholipid heads with short inward lipid tails above and below the embedded teal channel"
+      ],
+      "source_id": "",
+      "destination_id": "",
+      "arrow_route": ""
+    },
+    {
+      "id": "ion_cluster",
+      "beat_id": "b2",
+      "kind": "illustration",
+      "bounds": {
+        "x": 390,
+        "y": 280,
+        "width": 105,
+        "height": 115
+      },
+      "description": "Compact cluster of coral (#F27474) spherical ions with crisp black outlines poised in the open white zone.",
+      "fill_color": "#F27474",
+      "outline_color": "#080808",
+      "stroke_width_px": 4,
+      "internal_details": [
+        "Several small evenly spaced coral circles cleanly separated from bilayer_channel"
+      ],
+      "source_id": "",
+      "destination_id": "",
+      "arrow_route": ""
+    },
+    {
+      "id": "response_graph",
+      "beat_id": "b3",
+      "kind": "illustration",
+      "bounds": {
+        "x": 585,
+        "y": 265,
+        "width": 270,
+        "height": 240
+      },
+      "description": "Compact 2D black L-shaped coordinate axes with a crisp amber (#F7C948) step-up intracellular signal spike curve.",
+      "fill_color": "#F7C948",
+      "outline_color": "#080808",
+      "stroke_width_px": 5,
+      "internal_details": [
+        "Flat baseline stepping sharply upward into a crisp spike trace inside clean black coordinate axes"
+      ],
+      "source_id": "",
+      "destination_id": "",
+      "arrow_route": ""
+    },
+    {
+      "id": "flow_arrow",
+      "beat_id": "b4",
+      "kind": "arrow",
+      "bounds": {
+        "x": 395,
+        "y": 455,
+        "width": 105,
+        "height": 55
+      },
+      "description": "Short solid black horizontal arrow pointing strictly LEFT-TO-RIGHT (tail on left, triangular arrowhead pointing right).",
+      "fill_color": "#080808",
+      "outline_color": "#080808",
+      "stroke_width_px": 5,
+      "internal_details": [
+        "Straight shaft from x=402 to x=474 with solid triangular arrowhead tip pointing RIGHT at x=494"
+      ],
+      "source_id": "bilayer_channel",
+      "destination_id": "response_graph",
+      "arrow_route": "Horizontal strictly LEFT-TO-RIGHT at y=482 from tail x=402 to arrowhead tip x=494, >=40 units clear of neighbors."
+    },
+    {
+      "id": "fired_badge",
+      "beat_id": "b5",
+      "kind": "illustration",
+      "bounds": {
+        "x": 670,
+        "y": 645,
+        "width": 100,
+        "height": 95
+      },
+      "description": "Compact flat pastel-green (#8CE09C) circle with crisp black outline and bold black checkmark inside.",
+      "fill_color": "#8CE09C",
+      "outline_color": "#080808",
+      "stroke_width_px": 5,
+      "internal_details": [
+        "Centered bold black checkmark stroke inside the green circle"
+      ],
+      "source_id": "",
+      "destination_id": "",
+      "arrow_route": ""
+    },
+    {
+      "id": "trigger_arrow",
+      "beat_id": "b6",
+      "kind": "arrow",
+      "bounds": {
+        "x": 695,
+        "y": 545,
+        "width": 50,
+        "height": 70
+      },
+      "description": "Short solid black vertical arrow pointing strictly DOWNWARD from the response graph toward the activation badge.",
+      "fill_color": "#080808",
+      "outline_color": "#080808",
+      "stroke_width_px": 5,
+      "internal_details": [
+        "Vertical shaft from y=552 to y=592 with triangular arrowhead tip pointing DOWN at y=608"
+      ],
+      "source_id": "response_graph",
+      "destination_id": "fired_badge",
+      "arrow_route": "Vertical strictly DOWNWARD at x=720 from tail y=552 to arrowhead tip y=608, >=30 units clear of neighbors."
+    }
+  ],
+  "texts": [
+    {
+      "id": "title_text",
+      "text": "MEMBRANE GATE",
+      "beat_id": "title",
+      "bounds": {
+        "x": 280,
+        "y": 52,
+        "width": 440,
+        "height": 68
+      },
+      "alignment": "center",
+      "relative_size": "title",
+      "embedded_in": ""
+    },
+    {
+      "id": "gate_label",
+      "text": "BILAYER GATE",
+      "beat_id": "b1",
+      "bounds": {
+        "x": 95,
+        "y": 680,
+        "width": 205,
+        "height": 50
+      },
+      "alignment": "center",
+      "relative_size": "label",
+      "embedded_in": ""
+    },
+    {
+      "id": "threshold_label",
+      "text": "-55 MV THRESHOLD",
+      "beat_id": "b3",
+      "bounds": {
+        "x": 590,
+        "y": 205,
+        "width": 260,
+        "height": 40
+      },
+      "alignment": "center",
+      "relative_size": "label",
+      "embedded_in": ""
+    },
+    {
+      "id": "flow_label",
+      "text": "ION FLOW",
+      "beat_id": "b4",
+      "bounds": {
+        "x": 385,
+        "y": 535,
+        "width": 125,
+        "height": 50
+      },
+      "alignment": "center",
+      "relative_size": "label",
+      "embedded_in": ""
+    },
+    {
+      "id": "fired_label",
+      "text": "SIGNAL FIRED",
+      "beat_id": "b5",
+      "bounds": {
+        "x": 790,
+        "y": 670,
+        "width": 145,
+        "height": 50
+      },
+      "alignment": "left",
+      "relative_size": "label",
+      "embedded_in": ""
+    }
+  ],
+  "layout_constraints": [
+    "Center MEMBRANE GATE horizontally around x=500 with equal left and right margins.",
+    "Maintain ~80% airy pure white canvas with compact icons and >=40 units of pure white gutters between neighbors.",
+    "Place all four body labels on pure white with embedded_in='' and leave y=858..1000 pure white."
+  ],
+  "acceptance_checks": [
+    "Title reads MEMBRANE GATE centered at top and labels read BILAYER GATE, ION FLOW, -55 MV THRESHOLD, and SIGNAL FIRED cleanly on pure white.",
+    "Transmembrane channel sits embedded inside the phospholipid bilayer cross-section (not floating), with a compact cluster of coral ions cleanly separated.",
+    "Horizontal arrow points left-to-right into the amber signal graph, and downward arrow points to the green checkmark badge."
+  ],
+  "scene_exclusions": [
+    "3D shading or glow",
+    "oversized bloated boxes",
+    "floating disembodied channel outside membrane",
+    "backwards arrows",
+    "labels painted inside colored fills",
+    "extra unlabeled text"
+  ]
+}

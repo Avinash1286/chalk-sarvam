@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
+from .models import Model
 
 type Duration = Literal[30, 60, 90, 120, 180, 240, 300]
 type Pace = Literal["slow", "normal", "brisk"]
@@ -63,12 +64,14 @@ class StudyMaterial(Contract):
 
 
 class LessonRequest(Contract):
-    topic: str = Field(min_length=8, max_length=2000)
+    topic: str = Field(min_length=1, max_length=2000)
     seconds: Duration = 180
     pace: Pace = "normal"
     # Preserve the exact request bytes of previously saved English runs.
     language: Language = Field(default=DEFAULT_LANGUAGE, exclude_if=lambda v: v == DEFAULT_LANGUAGE)
 
+    # Older paid plans were authored by Sarvam 105B without this field.
+    model: Model | None = Field(default=None, exclude_if=lambda v: v is None)
     notes: StudyMaterial | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("topic", mode="before")
@@ -96,10 +99,12 @@ class LessonRequest(Contract):
 
 class Arc(Contract):
     learner_level: str = Field(min_length=1, max_length=100)
-    aha_sentence: str = Field(min_length=1, max_length=600)
-    core_misconception: str = Field(max_length=600)
-    running_example: str = Field(min_length=1, max_length=600)
-    analogy_map: str = Field(max_length=600)
+    # Bound the response at the transport. A worked example may need a complete
+    # trace, and character counts do not measure the spoken length across scripts.
+    aha_sentence: str = Field(min_length=1)
+    core_misconception: str
+    running_example: str = Field(min_length=1)
+    analogy_map: str
 
 
 class Heading(Contract):
@@ -110,14 +115,18 @@ class Heading(Contract):
 class Scene(Contract):
     id: str = Field(pattern=r"^s[0-9]{2}$")
     title: str = Field(min_length=1, max_length=75)
-    micro_idea: str = Field(min_length=3, max_length=600)
-    opens_on: str = Field(max_length=600)
-    handoff_question: str = Field(max_length=600)
-    # Connected diagrams can require several sentences. Keep the complete layout.
-    visual_topology: str = Field(min_length=3, max_length=1200)
+    micro_idea: str = Field(min_length=3)
+    opens_on: str
+    handoff_question: str
+    visual_topology: str = Field(min_length=3)
     story_role: Role
     target_words: int = Field(ge=10, le=600)
     claims_risk: Literal["low", "high"]
+    # One continuous script authored across the whole lesson. Historical
+    # plans have no spoken steps and remain byte-identical when saved.
+    spoken_steps: list[Annotated[str, StringConstraints(min_length=1)]] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
+    )
     source_ids: list[ConceptId] = Field(
         default_factory=list, min_length=1, max_length=28, exclude_if=lambda v: not v
     )
@@ -126,10 +135,8 @@ class Scene(Contract):
 class LessonPlan(Contract):
     title: str = Field(min_length=1, max_length=100)
     lesson_arc: Arc
-    hook_object: str = Field(min_length=3, max_length=600)
-    visual_conventions: list[Annotated[str, StringConstraints(min_length=5, max_length=800)]] = (
-        Field(min_length=1, max_length=10)
-    )
+    hook_object: str = Field(min_length=3)
+    visual_conventions: list[Annotated[str, StringConstraints(min_length=1)]] = Field(min_length=1)
     heading_placement: Heading
     scenes: list[Scene] = Field(min_length=2, max_length=14)
 

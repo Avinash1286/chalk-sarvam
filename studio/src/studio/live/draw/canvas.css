@@ -1,0 +1,183 @@
+/* The containing stage owns the height and any space for step controls. */
+.chalk-draw .surface {
+  position: absolute;
+  inset: 0 0 var(--step-space, 0px) 0;
+  isolation: isolate;
+  overflow: hidden;
+}
+.chalk-draw
+  .surface:not(.editing)
+  :is(
+    .layer-ui__wrapper,
+    .App-menu,
+    .App-bottom-bar,
+    .HelpDialog__btn,
+    .excalidraw__canvas.interactive
+  ) {
+  display: none !important;
+}
+.chalk-draw .surface:not(.editing) {
+  pointer-events: none;
+}
+.chalk-draw .surface > .chalk-live-board {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.chalk-draw .surface.editing > .chalk-live-board {
+  background: white;
+}
+.chalk-draw .surface:not(.editing) .excalidraw {
+  background: transparent;
+}
+.chalk-draw .diagramLabels button,
+.chalk-draw .boardNav button {
+  background: transparent;
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 650;
+}
+.chalk-draw .boardNav button:hover:not(:disabled) {
+  background: #eeecfc;
+  color: #5540cf;
+}
+.chalk-draw .diagramLabels {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: var(--diagram-view);
+  transform-origin: top left;
+  pointer-events: none;
+  z-index: 3;
+}
+.chalk-draw .diagramLabels button {
+  pointer-events: auto;
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 6px;
+  cursor: help;
+}
+.chalk-draw .diagramLabels button:is(:hover, :focus-visible) {
+  background: #7059f21a;
+  outline: 2px dashed #8466ef;
+}
+.chalk-draw .boardGlass {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: clip;
+  touch-action: none;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+}
+.chalk-draw .boardGlass:active {
+  cursor: grabbing;
+}
+.chalk-draw .boardGlass:focus-visible {
+  outline: 2px solid #b7a9fb;
+  outline-offset: -2px;
+}
+.chalk-draw .emphasis {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.chalk-draw .boardTrace {
+  fill: none;
+  stroke: #ff9800;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 3px #ffca3a99);
+}
+.chalk-draw .boardTrace > * {
+  vector-effect: non-scaling-stroke;
+}
+.chalk-draw .boardTrace rect[fill] {
+  stroke: none;
+}
+.chalk-draw .boardTrace path {
+  stroke-width: 3;
+}
+.chalk-draw .boardNav {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  border: 1px solid #e7e3f4;
+  border-radius: 10px;
+  background: #fffffff5;
+  box-shadow: 0 1px 4px #382a6310;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.chalk-draw .boardNav[data-active],
+.chalk-draw .boardGlass:focus-visible + .boardNav,
+.chalk-draw .boardNav:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.chalk-draw .boardNav button {
+  height: 32px;
+  border-radius: 8px;
+  font-size: 12px;
+  padding: 0 6px;
+  color: #615878;
+  min-width: 32px;
+  cursor: pointer;
+}
+.chalk-draw .boardNav button:focus-visible {
+  outline: 2px solid #6453db;
+  outline-offset: -2px;
+}
+.chalk-draw .boardNav button:nth-child(2) {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.chalk-draw .boardNav button:last-child {
+  border-left: 1px solid #ebe9f4;
+  border-radius: 0 8px 8px 0;
+}
+.chalk-draw .boardNav button svg {
+  width: 15px;
+}
+@media (pointer: coarse) {
+  .chalk-draw .boardNav button {
+    height: 44px;
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chalk-draw .boardNav {
+    transition: none;
+  }
+}
+.chalk-draw .surface .excalidraw footer {
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+.chalk-draw .surface .excalidraw button {
+  padding: 0;
+}
+.chalk-draw .surface .excalidraw .App-menu_bottom {
+  background: transparent;
+}

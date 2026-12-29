@@ -1,3 +1,4 @@
+import { legacyModel, type Model } from "./models";
 import type { Study } from "./study";
 import type { Notes } from "./Notes";
 import type { Cue } from "./live/moment";
@@ -14,18 +15,22 @@ export function readCue(id: string, atMs: number, signal: AbortSignal) {
 
 export type Preferences = {
   revision: number;
+  model?: string;
   seconds: number;
   language: string;
   voice: string;
   quality: "high" | "medium";
   pace: "slow" | "normal" | "brisk";
 };
-export type Create = Omit<Preferences, "revision"> & {
+export type Create = Omit<Preferences, "revision" | "model"> & {
   topic: string;
+  model: string;
   study?: Study;
 };
 export type Config = {
   generation_enabled: boolean;
+  models: Model[];
+  default_model: string;
   tutor_enabled: boolean;
   languages: {
     code: string;
@@ -43,7 +48,7 @@ type Session = {
   settings: Preferences;
   user: { id: string; display_name: string };
 };
-type JobRecord = {
+export type JobRecord = {
   id: string;
   title: string | null;
   kind: "render" | "generate";
@@ -53,15 +58,23 @@ type JobRecord = {
     | "source_invalid"
     | "render_failed"
     | "storage_failed"
+    | "plan_invalid"
     | "generation_failed"
     | null;
   segments: number[];
   sceneEnds: number[];
+  provisional?: boolean;
+  streamPlayable?: boolean;
   sourceIds?: string[][];
   hasPoster: boolean;
   canResume: boolean;
   assetsReady: boolean;
-  details: (Omit<Create, "language"> & { language?: string }) | null;
+  details:
+    | (Omit<Create, "language" | "model"> & {
+        language?: string;
+        model?: string;
+      })
+    | null;
   totalSeconds: number | null;
   createdAt: number;
   updatedAt: number;
@@ -70,6 +83,8 @@ const reasons = {
   source_invalid: "The lesson files are incomplete or damaged.",
   render_failed: "The animation could not be completed.",
   storage_failed: "The lesson could not be saved.",
+  plan_invalid:
+    "The lesson plan failed validation before any scenes were created. For a chapter, open Learning paths and choose Retry chapter if available. For a standalone lesson, send a new request.",
   generation_failed:
     "Generation stopped. Check the provider receipts before submitting again.",
 };
@@ -98,6 +113,11 @@ export function asVideo(row: JobRecord) {
         ? "generating"
         : row.status;
   const ends = row.sceneEnds;
+  // A live cut is known as soon as its first fragment is committed. It is
+  // neither a promise that the scene is buffered nor the whole lesson count.
+  const planned = row.details
+    ? Math.min(14, Math.ceil(row.details.seconds / 20))
+    : 0;
   return {
     id: row.id,
     title: row.title || "",
@@ -106,18 +126,24 @@ export function asVideo(row: JobRecord) {
     attempt: row.attempt,
     language: row.details?.language ?? "en-IN",
     voice: row.details?.voice,
+    model: row.details ? (row.details.model ?? legacyModel) : undefined,
     study: row.details?.study,
     sourceIds: row.sourceIds,
     sceneEnds: ends,
     revision: row.updatedAt,
     created_at: new Date(row.createdAt).toISOString(),
     preview_url: published ? mediaPath(row.id, true) : null,
-    preview_ready_to_play: published > 0,
+    // Start fetching the EVENT immediately, but let the renderer decide
+    // when its remaining boards can keep up with the viewer.
+    incremental: row.streamPlayable !== undefined,
+    preview_ready_to_play:
+      status === "ready" || (published > 0 && row.streamPlayable !== false),
     assets_ready: row.assetsReady,
     download_url: status === "ready" ? mediaPath(row.id, false) : null,
-    scene_count:
-      ends.length || (row.details ? Math.ceil(row.details.seconds / 20) : 0),
-    preview_scene_count: ends.filter((end) => end <= published + 0.05).length,
+    scene_count: row.provisional
+      ? Math.max(planned, ends.length)
+      : ends.length || planned,
+    preview_scene_count: ends.filter((end) => end <= published + 1e-6).length,
     poster: row.hasPoster
       ? "/v1/jobs/" + encodeURIComponent(row.id) + "/poster.jpg"
       : undefined,

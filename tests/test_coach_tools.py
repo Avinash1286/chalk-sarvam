@@ -66,11 +66,13 @@ def test_inspect_and_revisit_the_same_moment():
 
 
 def test_a_lesson_draft_never_submits_work_or_selects_an_unsupported_language():
-    args = {"topic": "Why is the shadow larger near a lamp?", "language": "hi-IN"}
+    args = {"topic": "ध्वनि", "language": "hi-IN"}
     assert "error" in Tools({}).run("draft_lesson", args)
     tools = Tools({}, drafts=True)
     for value in ([], "unknown"):
         assert "error" in tools.run("draft_lesson", {**args, "language": value})
+    for value in ("  ", "x\x00y", "a" * 2001):
+        assert "error" in tools.run("draft_lesson", {**args, "topic": value})
     for _ in range(2):
         assert tools.run("draft_lesson", args) == {"offered": True, "generated": False}
     assert tools.actions == [{"kind": "draft", **args}]

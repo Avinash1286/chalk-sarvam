@@ -15,6 +15,7 @@ import {
   request,
   detail,
   type Config,
+  type JobRecord,
   type Preferences,
   type VideoJob,
 } from "./api";
@@ -47,6 +48,9 @@ export type LearningPath = {
     title: string;
     objective: string;
     jobId: string | null;
+    jobStatus?: JobRecord["status"];
+    jobError?: JobRecord["error"];
+    canRetry?: boolean;
     completed: boolean;
     diagnostic?: KnowledgeCheck;
     practice?: KnowledgeCheck;
@@ -55,6 +59,7 @@ export type LearningPath = {
 type Props = {
   config: Config;
   defaults: Preferences;
+  model: string;
   selected: string | null;
   select: (id: string | null) => void;
   open: (job: VideoJob, intent: SubmittedPlayback | null) => void;
@@ -71,9 +76,78 @@ const planning = (p: LearningPath) =>
   p.status === "queued" || p.status === "running";
 type List = { items: LearningPath[]; cursor: string | null };
 
+function ChapterFailure({
+  chapter,
+  disabled,
+  retry,
+  refresh,
+}: {
+  chapter: LearningPath["chapters"][number];
+  disabled: boolean;
+  retry: (jobId: string, onError: (message: string) => void) => void;
+  refresh: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState("");
+  const { jobId, jobStatus, jobError, canRetry } = chapter;
+  if (!jobId || jobStatus !== "failed") return null;
+  return (
+    <div className="mt-4 space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+      <p role="alert" className="font-medium text-destructive">
+        {jobError === "plan_invalid"
+          ? "The chapter plan failed validation before any scenes were created."
+          : canRetry
+            ? "Generation stopped before any scenes were created."
+            : "Generation stopped. Open the lesson for details."}
+      </p>
+      {canRetry &&
+        (error ? (
+          <>
+            <p role="alert">{error}</p>
+            <button className={button} onClick={refresh}>
+              Check chapter status
+            </button>
+          </>
+        ) : confirm ? (
+          <>
+            <p>
+              Retrying uses the original model and settings. This is a new paid
+              request and may incur additional charges.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className={button}
+                disabled={disabled}
+                onClick={() => setConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className={primary}
+                disabled={disabled}
+                onClick={() => retry(jobId, setError)}
+              >
+                Confirm paid retry
+              </button>
+            </div>
+          </>
+        ) : (
+          <button
+            className={button}
+            disabled={disabled}
+            onClick={() => setConfirm(true)}
+          >
+            Retry chapter
+          </button>
+        ))}
+    </div>
+  );
+}
+
 export function Paths({
   config,
   defaults,
+  model,
   selected,
   select,
   open,
@@ -183,12 +257,46 @@ export function Paths({
           await request<{ id: string }>(
             url(path.id) + "/chapters/" + i + "/generate",
             "POST",
-            options,
+            { ...options, model },
             key,
           )
         ).id;
       const job = await detail(id);
       if (active.current) open(job, playback);
+    });
+  }
+  function retryChapter(
+    path: LearningPath,
+    i: number,
+    jobId: string,
+    onError: (message: string) => void,
+  ) {
+    if (!canGenerate) return;
+    action(async () => {
+      // One replacement per failed job, even across tabs or a lost response.
+      const key = "chapter-retry:" + jobId;
+      const playback = preparePlayback(key);
+      let accepted = false;
+      try {
+        const { id } = await request<{ id: string }>(
+          url(path.id) + "/chapters/" + i + "/retry",
+          "POST",
+          { jobId },
+          key,
+        );
+        accepted = true;
+        const job = await detail(id);
+        if (active.current) open(job, playback);
+      } catch (err) {
+        if (active.current)
+          onError(
+            accepted
+              ? "The retry was accepted, but the lesson couldn’t be opened."
+              : err instanceof ApiError && err.status < 500
+                ? err.message
+                : "We couldn’t confirm the retry. Check the chapter status before trying again.",
+          );
+      }
     });
   }
   function update(path: LearningPath, i: number) {
@@ -510,6 +618,15 @@ export function Paths({
                       locked={busy}
                       answer={answer}
                       index={i}
+                    />
+                    <ChapterFailure
+                      key={c.jobId}
+                      chapter={c}
+                      disabled={!canGenerate || busy}
+                      retry={(jobId, onError) =>
+                        retryChapter(path, i, jobId, onError)
+                      }
+                      refresh={() => refresh((n) => n + 1)}
                     />
                     <div className="mt-4 flex flex-wrap gap-2">
                       <button

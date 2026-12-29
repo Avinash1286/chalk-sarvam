@@ -14,6 +14,7 @@ from chalk import retention
 from chalk.assets import _exclusive
 from chalk.control import ControlError
 from chalk.lesson import LessonRequest
+from chalk.models import MODELS
 from chalk.paid import digest
 from chalk.run import RunError, submit
 from tests.plan_stream import plan_response
@@ -192,3 +193,26 @@ def test_recent_private_files_are_held(lesson, monkeypatch):
     assert retention.sweep(worker, apply=True)["retained"] == 1
     worker.call.assert_not_called()
     assert (lesson / "brief.json").exists()
+
+
+def test_model_bound_plan_correction_receipts_survive_expiry(lesson):
+    model = next(m for m in MODELS if m != "sarvam-105b")
+    correction = lesson / "plan-correction"
+    correction.mkdir()
+    receipt = json.loads((lesson / "receipt.json").read_bytes())
+    payload = json.loads((lesson / "request.json").read_bytes())
+    for folder in (lesson, correction):
+        req = json.dumps({**payload, "model": model}).encode()
+        (folder / "request.json").write_bytes(req)
+        (folder / "response.bin").write_bytes((lesson / "response.bin").read_bytes())
+        saved = {**receipt, "model": model, "request_sha256": digest(req)}
+        if folder == lesson:
+            saved["accepted_operation"] = "plan-correction"
+        (folder / "receipt.json").write_text(json.dumps(saved))
+    marker = correction / "receipt.json"
+    marker.write_text(json.dumps({**saved, "model": "unknown"}))
+    assert retention.sweep(confirmed(), apply=True)["protected"] == 1
+    marker.write_text(json.dumps(saved))
+    assert retention.sweep(confirmed(), apply=True)["eligible"] == 1
+    assert json.loads(marker.read_bytes()) == saved
+    assert not (correction / "request.json").exists()

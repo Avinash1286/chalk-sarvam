@@ -95,6 +95,15 @@ def test_two_planned_labels_in_one_row_have_independent_native_masks():
     np.testing.assert_array_equal(both, source_content(board))
 
 
+@pytest.mark.parametrize(("gap", "drop", "groups"), [(28, 0, 1), (28, 6, 2), (35, 0, 2)])
+def test_wide_word_space_requires_a_shared_baseline(gap, drop, groups):
+    # Fixed pixel measurements keep this independent of the font rasterizer.
+    board = _white()
+    board[80:104, 100:108] = 0
+    board[86 + drop : 104 + drop, 108 + gap : 116 + gap] = 0
+    assert len(lettering._candidates(board)[1]) == groups
+
+
 def test_separate_objects_are_not_joined_into_a_missing_label():
     first = _letters("scattered", (120, 210), 1.2, 3)
     second = _letters("blue light", (540, 248), 1.2, 3)

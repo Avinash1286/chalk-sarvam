@@ -11,6 +11,7 @@ from chalk.brief import lesson_brief, quality_contract
 from chalk.lesson import LessonRequest
 from chalk.planning import director_inputs, normalize_plan
 from chalk.run import RunError, _encode, submit
+from tests.plan_stream import plan_response
 
 
 def test_independent_comparisons_keep_their_own_controls(orbit):
@@ -43,13 +44,22 @@ def test_specialized_rules_do_not_replace_another_subject(topic):
     assert not quality_contract(LessonRequest(topic=topic))["teaching"]["geometry"]
 
 
-def test_classic_saved_plan_is_still_readable_without_inserting_new_prompts(tmp_path, orbit):
-    req = LessonRequest(topic="How do artificial neural networks learn?", seconds=60)
-    plan = normalize_plan(orbit, req)
+@pytest.mark.parametrize("language", ["en-IN", "ta-IN", "te-IN"])
+def test_classic_saved_plan_is_still_readable_without_inserting_new_prompts(
+    tmp_path, orbit, language
+):
+    req = LessonRequest(
+        topic="How do artificial neural networks learn?", seconds=60, language=language
+    )
+    # The first multilingual worker still used 132 words/minute for all three.
+    english = req.model_copy(update={"language": "en-IN"})
+    plan = normalize_plan(orbit, english)
     body = sarvam.request_body(req)
     body.update(stream=False)
     body.pop("stream_options")
-    body["messages"][1]["content"] = json.dumps(lesson_brief(req, classic=True))
+    saved = lesson_brief(req, classic=True)
+    saved.update(target_word_count=132, per_scene_word_guide=[44, 44, 44])
+    body["messages"][1]["content"] = json.dumps(saved)
     raw = _encode(
         {"choices": [{"message": {"content": json.dumps(orbit)}, "finish_reason": "stop"}]}
     )
@@ -71,6 +81,7 @@ def test_classic_saved_plan_is_still_readable_without_inserting_new_prompts(tmp_
     restored, jobs = assets._load(tmp_path)
     assert req == restored and jobs == original
     assert "teaching" not in jobs[0]["quality_contract"]
+    assert sum(job["target_words"] for job in jobs) == 132
     assert "Change ONLY" not in str(voiceover._request(jobs, None))
 
 
@@ -79,43 +90,58 @@ def packet(answer):
     return ("data: " + json.dumps(event, ensure_ascii=False) + "\r\n\r\n").encode()
 
 
-def test_known_impossible_plan_stops_before_more_paid_output_or_scene_work(tmp_path):
-    class Stream(httpx.SyncByteStream):
-        def __iter__(self):
-            yield packet('{"title":"A title","lesson_arc":{"learner_level":"')
-            yield packet("bad" * 300)
-            pytest.fail("Continued reading an unusable paid answer")
-
+def test_invalid_plan_records_each_stream_and_never_repeats_a_correction(tmp_path, orbit):
     calls = []
 
     def respond(request):
         calls.append(1)
-        return httpx.Response(200, stream=Stream())
+        orbit["scenes"][0].pop("micro_idea", None)
+        return plan_response(orbit)
 
-    request = LessonRequest(topic="How does a seesaw work?", seconds=30)
+    request = LessonRequest(topic="How do orbits work?", seconds=60)
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         for _ in range(2):
             with pytest.raises(RunError):
                 submit(request, key="redacted-test-value", root=tmp_path, run_id="a", client=client)
     folder = tmp_path / "a"
     receipt = json.loads((folder / "receipt.json").read_bytes())
-    assert receipt["status"] == "invalid_plan" and receipt["incomplete"]
+    assert receipt["status"] == "invalid_plan" and not receipt.get("incomplete")
     assert (
         hashlib.sha256((folder / "response.bin").read_bytes()).hexdigest()
         == receipt["response_sha256"]
     )
-    assert calls == [1]
+    assert calls == [1, 1]
+    second = folder / "plan-correction"
+    assert json.loads((second / "receipt.json").read_bytes())["status"] == "invalid_plan"
+    assert "scenes.0.micro_idea" in (second / "request.json").read_text()
     assert not (folder / "directors.json").exists()
     assert not (folder / "plan.json").exists()
 
 
-def test_split_unicode_and_valid_long_fields_are_never_clipped():
-    progress = sarvam.PlanProgress()
-    data = packet('{"title":"पानी","scenes":[{"visual_topology":"')
-    data += packet("नीला " * 215) + packet('"}]}')
-    for i in range(0, len(data), 7):
-        progress.feed(data[i : i + 7])
-    assert "नीला " * 215 in "".join(progress.answer)
+def test_split_unicode_and_valid_long_fields_are_never_clipped(tmp_path, orbit):
+    req = LessonRequest(topic="How do satellites orbit?", seconds=60)
+    orbit["scenes"][0]["visual_topology"] = "नीला " * 215
+    orbit["lesson_arc"]["learner_level"] = "For an intermediate student. " + "detail " * 100
+    raw = packet(json.dumps(orbit, ensure_ascii=False)) + (
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    )
+    calls = []
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self):
+            for i in range(0, len(raw), 7):
+                yield raw[i : i + 7]
+
+    def send(request):
+        calls.append(1)
+        return httpx.Response(200, stream=Stream())
+
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        plan = submit(req, key="redacted-test-value", root=tmp_path, run_id="u", client=client)
+    assert calls == [1]
+    assert plan.scenes[0].visual_topology == orbit["scenes"][0]["visual_topology"].strip()
+    assert plan.lesson_arc.learner_level == "intermediate"
+    assert (tmp_path / "u" / "response.bin").read_bytes() == raw
 
 
 def test_lease_loss_stops_planning_without_a_second_request(tmp_path, monkeypatch):

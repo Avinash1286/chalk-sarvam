@@ -1,5 +1,128 @@
 import assert from "node:assert/strict";
 
+// Intercept every chapter and lesson request. Simulate a dropped reply, then
+// require a read-only status check and fresh consent before another POST.
+export async function checkChapterRetry(studio, session) {
+  const page = await studio.context().newPage();
+  const button = (name) =>
+    page.getByRole("button", { name, exact: typeof name === "string" });
+  const old = {
+    id: "old-job",
+    title: "Halves",
+    status: "failed",
+    error: "plan_invalid",
+    createdAt: 1,
+    updatedAt: 1,
+    sceneEnds: [],
+    segments: [],
+  };
+  const next = { ...old, id: "new-job", status: "queued", error: null };
+  const chapter = {
+    title: "Halves",
+    objective: "Share a square",
+    completed: false,
+    jobId: old.id,
+    jobStatus: old.status,
+    jobError: old.error,
+    canRetry: true,
+  };
+  const path = {
+    id: "parts",
+    status: "ready",
+    title: "Learn fractions",
+    level: "beginner",
+    language: "en-IN",
+    chapters: [{ ...chapter, jobId: "blocked", canRetry: false }, chapter],
+  };
+  const submissions = [];
+  let enabled = false;
+  try {
+    await page.route("**/v1/session", (route) =>
+      route.fulfill({
+        json: {
+          ...session,
+          config: { ...session.config, generation_enabled: enabled },
+        },
+      }),
+    );
+    await page.route(/\/v1\/(paths|jobs)(\/.*)?$/, (route) => {
+      const req = route.request();
+      const endpoint = new URL(req.url()).pathname;
+      if (req.method() === "POST") {
+        submissions.push({
+          endpoint,
+          key: req.headers()["idempotency-key"],
+          body: req.postDataJSON(),
+        });
+        if (submissions.length === 1) return route.abort();
+        Object.assign(chapter, {
+          jobId: next.id,
+          jobStatus: next.status,
+          jobError: null,
+          canRetry: false,
+        });
+        return route.fulfill({
+          status: 202,
+          json: { id: next.id, status: next.status },
+        });
+      }
+      switch (endpoint) {
+        case "/v1/paths":
+          return route.fulfill({ json: { items: [path], cursor: null } });
+        case "/v1/paths/parts":
+          return route.fulfill({ json: path });
+        case "/v1/jobs":
+          return route.fulfill({ json: { items: [old], cursor: null } });
+        case "/v1/jobs/old-job":
+          return route.fulfill({ json: old });
+        case "/v1/jobs/new-job":
+          return route.fulfill({ json: next });
+        default:
+          return route.abort();
+      }
+    });
+    async function visit() {
+      await page.goto(studio.url());
+      await button("Learning paths").click();
+      await button(/Learn fractions/).click();
+      await button("Retry chapter").waitFor();
+    }
+    await visit();
+    assert(await button("Retry chapter").isDisabled());
+    enabled = true;
+    await visit();
+    await button("Open lesson").last().click();
+    await page.getByText(/lesson plan failed validation/).waitFor();
+    await button("Learning paths").click();
+    await button("Retry chapter").click();
+    await page.getByText(/additional charges/).waitFor();
+    await button("Cancel").click();
+    assert.equal(submissions.length, 0);
+    await button("Retry chapter").click();
+    await button("Confirm paid retry").click();
+    await button("Check chapter status").click();
+    await button("Retry chapter").waitFor();
+    assert.equal(submissions.length, 1);
+    await visit();
+    await button("Retry chapter").click();
+    await button("Confirm paid retry").evaluate((button) => {
+      button.click();
+      button.click();
+    });
+    await page.getByLabel("Video progress").waitFor();
+    assert.equal(submissions.length, 2);
+    assert.deepEqual(submissions[0], submissions[1]);
+    assert.equal(submissions[0].endpoint, "/v1/paths/parts/chapters/1/retry");
+    assert.ok(submissions[0].key);
+    assert.deepEqual(submissions[0].body, { jobId: old.id });
+    await button("Learning paths").click();
+    await button("Open lesson").last().waitFor();
+    assert.equal(await button("Retry chapter").count(), 0);
+  } finally {
+    await page.close();
+  }
+}
+
 export async function pathFlow(page, button, screenshot) {
   const base = new URL(page.url()).origin;
   const posts = [];

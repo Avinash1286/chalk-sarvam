@@ -42,7 +42,7 @@ export function resultFor(
 }
 
 // Learners often pause between sentences. Replace partial utterances in place
-// and let them check the transcript before requesting an assessment.
+// and assemble the answer only when they finish speaking.
 export function dictation(initial: string) {
   const utterances = new Map<number, string>();
   return (id: string, text: string) => {

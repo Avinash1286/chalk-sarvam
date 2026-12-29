@@ -40,7 +40,8 @@ export async function progressFlow(page, button, screenshot, items) {
       kind,
     );
   }
-  assert.equal(second.find((card) => card.kind === "teachback").attempts, 2);
+  // Two explanations in the lesson and one on the live tutor canvas share a card.
+  assert.equal(second.find((card) => card.kind === "teachback").attempts, 3);
   assert.equal(second.find((card) => card.kind === "predict").attempts, 2);
   assert.ok(!JSON.stringify(cards).includes("The arrow"));
   await button(/^Saved doubts\s*1$/).click();

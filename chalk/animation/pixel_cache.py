@@ -10,8 +10,11 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, UnidentifiedImageError
+
+from ..storyboard.core import PlanError
 
 _LIMIT = 128 * 1024 * 1024
 _ENTRIES = 128
@@ -21,6 +24,7 @@ class _Cache:
     def __init__(self):
         self.entries = OrderedDict()
         self.bytes = 0
+        self.ocr = {}
 
 
 _current: ContextVar[_Cache | None] = ContextVar("pixel_analysis", default=None)
@@ -35,6 +39,12 @@ def analysis_scope():
     finally:
         _current.reset(token)
         cache.entries.clear()
+        cache.ocr.clear()
+
+
+def ocr_cache():
+    cache = _current.get()
+    return cache.ocr if cache is not None else None
 
 
 def _remember(key, build):
@@ -45,7 +55,7 @@ def _remember(key, build):
         cache.entries.move_to_end(key)
         return cache.entries[key][0]
     value = build()
-    size = value.nbytes
+    size = sum(item.nbytes for item in value[1:]) if isinstance(value, tuple) else value.nbytes
     if size <= _LIMIT:
         while cache.entries and (cache.bytes + size > _LIMIT or len(cache.entries) >= _ENTRIES):
             _, (_, evicted) = cache.entries.popitem(last=False)
@@ -111,7 +121,7 @@ def _read(path, mode, expected_size=None):
             if image.format != "PNG":
                 raise UnidentifiedImageError("Expected a PNG source")
             if image.size != expected_size or frames != 1:
-                raise ValueError("Wrong source size or animation")
+                raise PlanError("Wrong source size or animation")
 
     def decode():
         with Image.open(
@@ -139,3 +149,27 @@ def board(path, *, expected_size=None):
 
 def mask_image(path):
     return _read(path, "L")
+
+
+def rgb(path, size=None):
+    return board(path).rgb(size)
+
+
+def mask(path, size=None):
+    return mask_image(path).gray(size)
+
+
+def content(path, size=None):
+    return board(path).content(size)
+
+
+def components(binary):
+    pixels = np.ascontiguousarray(binary, dtype=np.uint8)
+
+    def compute():
+        count, *arrays = cv2.connectedComponentsWithStats(pixels, connectivity=8)
+        return (count, *map(_readonly, arrays))
+
+    if _current.get() is None:
+        return compute()
+    return _remember(("components", pixels.shape, hashlib.sha256(pixels).digest()), compute)

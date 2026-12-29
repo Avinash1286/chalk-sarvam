@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { canResume } from "./jobState";
 import { chapterContent, pathReceipt, pathRequest } from "./schema";
 
 const ownerArgs = { owner: v.string(), id: v.string() };
@@ -21,7 +22,7 @@ function visible(check: Part["diagnostic"]) {
     : { question, choices, choice, answer, explanation, correct: answer === choice };
 }
 
-function summary(row: Doc<"paths">) {
+async function summary(ctx: QueryCtx, row: Doc<"paths">) {
   const { _id, goal, level, language, status, title, chapters, createdAt, updatedAt } = row;
   return {
     id: _id,
@@ -30,11 +31,30 @@ function summary(row: Doc<"paths">) {
     language,
     status,
     title: title ?? null,
-    chapters: chapters.map(({ diagnostic, practice, ...part }) => ({
-      ...part,
-      ...(diagnostic && { diagnostic: visible(diagnostic) }),
-      ...(practice && { practice: visible(practice) }),
-    })),
+    chapters: await Promise.all(
+      chapters.map(async ({ diagnostic, practice, jobId, ...part }, index) => {
+        const job = jobId && (await ctx.db.get("jobs", jobId));
+        const linked =
+          job &&
+          job.owner === row.owner &&
+          job.status !== "cancelled" &&
+          job.chapter?.id === _id &&
+          job.chapter.index === index;
+        return {
+          ...part,
+          ...(linked
+            ? {
+                jobId,
+                jobStatus: job.status,
+                jobError: job.error ?? null,
+                ...(canResume(job) && { jobCanResume: true }),
+              }
+            : { jobId: null }),
+          ...(diagnostic && { diagnostic: visible(diagnostic) }),
+          ...(practice && { practice: visible(practice) }),
+        };
+      }),
+    ),
     createdAt,
     updatedAt,
   };
@@ -86,7 +106,7 @@ export const paths = internalQuery({
       .order("desc")
       .paginate({ numItems: 24, cursor });
     return {
-      items: result.page.map(summary),
+      items: await Promise.all(result.page.map((row) => summary(ctx, row))),
       cursor: result.isDone ? null : result.continueCursor,
     };
   },
@@ -94,7 +114,7 @@ export const paths = internalQuery({
 
 export const path = internalQuery({
   args: ownerArgs,
-  handler: async (ctx, args) => summary(await ownedPath(ctx, args)),
+  handler: async (ctx, args) => summary(ctx, await ownedPath(ctx, args)),
 });
 
 export const saveProgress = internalMutation({
@@ -102,11 +122,11 @@ export const saveProgress = internalMutation({
   handler: async (ctx, args) => {
     const row = await ownedPath(ctx, args);
     const chapter = requireChapter(row, args.index);
-    if (chapter.completed === args.completed) return summary(row);
+    if (chapter.completed === args.completed) return summary(ctx, row);
     chapter.completed = args.completed;
     const update = { chapters: row.chapters, updatedAt: Date.now() };
     await ctx.db.patch("paths", row._id, update);
-    return summary({ ...row, ...update });
+    return summary(ctx, { ...row, ...update });
   },
 });
 
@@ -125,7 +145,7 @@ export const answerCheck = internalMutation({
     if (!check) throw new ConvexError(404);
     if (!Number.isInteger(args.choice) || args.choice < -1 || args.choice >= check.choices.length)
       throw new ConvexError(400);
-    if (check.choice === args.choice) return summary(row);
+    if (check.choice === args.choice) return summary(ctx, row);
     if (
       check.choice !== undefined ||
       (args.kind === "diagnostic" && chapter.practice?.choice !== undefined)
@@ -134,7 +154,7 @@ export const answerCheck = internalMutation({
     check.choice = args.choice;
     const update = { chapters: row.chapters, updatedAt: Date.now() };
     await ctx.db.patch("paths", row._id, update);
-    return summary({ ...row, ...update });
+    return summary(ctx, { ...row, ...update });
   },
 });
 

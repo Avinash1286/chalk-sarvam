@@ -9,11 +9,21 @@ from fastapi import FastAPI
 from chalk.live_board import Question, Steps, Turn, request_body
 from chalk.live_gateway import install_live
 from chalk.live_worker import worker
+from chalk.models import CEREBRAS_ENDPOINT
 
 ENV = {"CHALK_ENABLE_LIVE": "1", "CHALK_LIVE_SECRET": "s" * 48}
 HEADERS = {"X-Chalk-Request": "studio-v1", "Idempotency-Key": "attempt1"}
 BODY = {"question": "What changed?", "atMs": 2000}
 ENDPOINT = "/v1/jobs/abc/tutor"
+
+
+def test_tutor_requires_cerebras_credentials():
+    with pytest.raises(ValueError, match="CEREBRAS_API_KEY"):
+        worker(ENV["CHALK_LIVE_SECRET"], "private", cerebras_key="")
+
+
+def step_hint(body):
+    return body["response_format"]["json_schema"]["schema"]["properties"]["steps"]["description"]
 
 
 def step(i):
@@ -51,11 +61,53 @@ def test_adaptive_defaults_and_provider_schema():
     assert (request.level, request.intent, request.memory) == ("intermediate", "ask", [])
     wire = request_body(Turn(request=request, cue={"language": "ta-IN"}))
     steps = wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]
-    assert (steps["minItems"], steps["maxItems"]) == (1, 4)
+    assert "At least 1 items. At most 4 items." in steps["description"]
     assert wire["reasoning_effort"] == "high"
     system = wire["messages"][0]["content"]
     assert "Tamil" in system and "misconception" in system
     assert "earlier_highlights" not in json.loads(wire["messages"][1]["content"])
+
+
+def test_first_learner_question_uses_latest_visible_objects_and_starts_from_first_principles():
+    cue = {
+        "language": "hi-IN",
+        "atMs": 2000,
+        "scene": 2,
+        "previousPhrase": "रोशनी पानी में जाती है।",
+        "phrase": "किरण मुड़ती",
+        "regions": [
+            {"id": "label", "atMs": 2000, "label": "किरण", "kind": "text"},
+            {"id": "heading", "atMs": 1950, "label": "अपवर्तन", "kind": "text"},
+            {"id": "ray", "atMs": 2000, "label": "किरण", "kind": "graphic"},
+        ],
+    }
+    question = "Why does that line change direction?"
+    turn = Turn(request={**BODY, "question": question, "level": "auto"}, cue=cue)
+    body = request_body(turn)
+    system, evidence, prompt = body["messages"]
+    assert "Hindi" in system["content"] and "mid-sentence" in system["content"]
+    assert "first encounter" in system["content"] and "speaking order" in system["content"]
+    assert "किरण" not in system["content"]
+    assert json.loads(evidence["content"]) == {
+        "paused_lesson": {**cue, "latestRegionIds": ["label", "ray"]}
+    }
+    assert question in prompt["content"]
+
+
+def test_auto_followup_retains_the_answer_and_keeps_a_short_reply_possible():
+    previous = {"question": "What happened to the light?", "answer": "Light bends."}
+    body = request_body(
+        Turn(
+            request={**BODY, "level": "auto", "question": "Why?", "previous": [previous]},
+            cue={"language": "en-IN", "phrase": "A light ray"},
+        )
+    )
+    messages = body["messages"]
+    assert "Infer the depth" in messages[0]["content"]
+    assert "one reason deeper" in messages[-1]["content"]
+    assert messages[-2]["content"] == previous["answer"]
+    steps = body["response_format"]["json_schema"]["schema"]["properties"]["steps"]
+    assert "At least 1 items. At most 4 items." in steps["description"]
 
 
 @pytest.mark.parametrize(
@@ -94,14 +146,10 @@ def test_targeted_followup_keeps_lesson_memory_separate(intent, instruction, lev
     assert depth in system and instruction in system and "Telugu" in system
     if intent == "check":
         assert "steps[0].say" in messages[-1]["content"]
-        assert (
-            wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["maxItems"] == 1
-        )
+        assert "Exactly 1 items." in step_hint(wire)
     if intent == "simplify":
         assert "everyday words" in messages[-1]["content"]
-        assert (
-            wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["maxItems"] == 2
-        )
+        assert "At most 2 items." in step_hint(wire)
     assert memory[0]["question"] not in system
     assert json.loads(messages[1]["content"]) == {
         "paused_lesson": turn.cue,
@@ -132,16 +180,37 @@ def anyio_backend():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("question", [{"intent": "moment"}, {"question": "   "}])
+async def test_stale_automatic_turns_and_empty_questions_never_admit_paid_work(question):
+    app = FastAPI()
+    service = Control()
+    install_live(app, service, ENV, lambda: "me")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://studio"
+    ) as client:
+        reply = await client.post(ENDPOINT, json={**BODY, **question}, headers=HEADERS)
+    assert reply.status_code in (400, 422)
+    assert not service.calls
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
-    "ending,count", [("stop", 1), ("stop", 4), ("length", 2), ("disconnect", 3), ("quota", 0)]
+    "ending,count",
+    [("stop", 1), ("stop", 4), ("length", 2), ("disconnect", 3), ("quota", 0), ("mismatch", 1)],
 )
 async def test_proxy_and_stream(ending, count):
     attempts = []
 
     async def provider(request):
         attempts.append(request)
-        assert request.headers["api-subscription-key"] == "private"
+        assert str(request.url) == CEREBRAS_ENDPOINT
+        assert request.headers["authorization"] == "Bearer private-ink"
+        assert "api-subscription-key" not in request.headers
         wire = json.loads(request.content)
+        assert wire["model"] == "inkling-2-small" and wire["reasoning_effort"] == "high"
+        assert "stream_options" not in wire and "maxItems" not in json.dumps(
+            wire["response_format"]
+        )
         assert "A trusted scene" in wire["messages"][1]["content"]
         assert wire["messages"][-1]["content"] == BODY["question"]
         assert "max_tokens" not in wire and wire["stream"]
@@ -150,7 +219,10 @@ async def test_proxy_and_stream(ending, count):
             return httpx.Response(429, text="private")
         data = json.dumps({"steps": [step(i) for i in range(count)]})
         rows = [
-            {"choices": [{"delta": {"content": data}}]},
+            {
+                "model": "wrong" if ending == "mismatch" else "inkling-2-small",
+                "choices": [{"delta": {"content": data, "reasoning": "private"}}],
+            },
             {
                 "choices": [{"finish_reason": ending}],
                 "usage": {"prompt_tokens": 230, "completion_tokens": 200},
@@ -163,7 +235,12 @@ async def test_proxy_and_stream(ending, count):
 
     app = FastAPI()
     service = Control()
-    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", transport=httpx.MockTransport(provider))
+    inference = worker(
+        ENV["CHALK_LIVE_SECRET"],
+        "private",
+        cerebras_key="private-ink",
+        transport=httpx.MockTransport(provider),
+    )
     transport = httpx.ASGITransport(app=inference)
     install_live(app, service, ENV, lambda: "me", transport=transport)
     async with (
@@ -187,6 +264,8 @@ async def test_proxy_and_stream(ending, count):
         events = list(map(json.loads, response.text.splitlines()))
         assert events[-1]["type"] == ("done" if ending == "stop" else "error")
         assert "usage" not in events[-1]
+        if ending == "mismatch":
+            assert len(events) == 1
         if ending == "stop":
             assert events[:-1] == [{"type": "step", "step": step(i)} for i in range(count)]
             assert service.calls[-1][1]["inputTokens"] == 230
@@ -210,7 +289,7 @@ def test_question_points_only_at_trusted_parts_and_retains_the_original_language
     )
     wire = request_body(turn)
     last = wire["messages"][-1]["content"]
-    assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
+    assert "At least 2 items." in step_hint(wire)
     assert "Calcium" in last and "What if entry is blocked?" in last
     assert "Hindi" in last and "Devanagari" in last
     assert turn.cue["language"] == "bn-IN"
@@ -287,7 +366,7 @@ def test_spoken_predictions_require_a_causal_explanation(question):
     wire = request_body(
         Turn(request={**BODY, "spoken": True, "question": question}, cue={"language": "en-IN"})
     )
-    assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
+    assert "At least 2 items." in step_hint(wire)
     assert "changed outcome" in wire["messages"][-1]["content"]
 
 
@@ -333,10 +412,14 @@ async def test_linked_document_scope_and_attribution(mode):
         body = json.loads(request.content)
         calls.append(request.url.path)
         if request.url.path.endswith("embeddings"):
+            assert request.headers["api-subscription-key"] == "private"
             if mode == "fallback":
                 return httpx.Response(429)
             values = [{"index": i, "embedding": [1] + [0] * 767} for i in range(len(body["input"]))]
             return httpx.Response(200, json={"model": "embeddinggemma-2", "data": values})
+        assert str(request.url) == CEREBRAS_ENDPOINT
+        assert request.headers["authorization"] == "Bearer private-ink"
+        assert "api-subscription-key" not in request.headers
         source = body["messages"][1]["content"]
         assert "Excluded excerpt" not in source
         assert ("Selected evidence" in source) == (mode != "unavailable")
@@ -347,7 +430,12 @@ async def test_linked_document_scope_and_attribution(mode):
 
     app = FastAPI()
     service = Notes()
-    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", transport=httpx.MockTransport(provider))
+    inference = worker(
+        ENV["CHALK_LIVE_SECRET"],
+        "private",
+        cerebras_key="private-ink",
+        transport=httpx.MockTransport(provider),
+    )
     install_live(app, service, ENV, lambda: "me", transport=httpx.ASGITransport(app=inference))
     async with (
         inference.router.lifespan_context(inference),
@@ -376,7 +464,7 @@ def test_explain_the_evidence_behind_a_notes_answer():
         },
     )
     body = request_body(turn)
-    assert body["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 2
+    assert "At least 2 items." in step_hint(body)
     assert "name the page" in body["messages"][-1]["content"]
     assert "do not explain its cause" in body["messages"][-1]["content"]
     assert "notes alone" in body["messages"][-1]["content"]
@@ -413,7 +501,7 @@ def test_spoken_why_retains_the_condition_across_languages(language, question, s
     )
     wire = request_body(turn)
     steps = wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]
-    assert (steps["minItems"], steps["maxItems"]) == (2, 4)
+    assert "At least 2 items. At most 4 items." in steps["description"]
     messages = wire["messages"]
     assert messages[-2] == {"role": "assistant", "content": prior["answer"]}
     focus = messages[-1]["content"]
@@ -479,7 +567,11 @@ def test_pointing_to_a_blocked_channel_does_not_draw_flow_through_it(intent):
     system = wire["messages"][0]["content"]
     steps = wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]
     if intent == "check":
-        assert steps["maxItems"] == 1 and "fusion" not in system and "vesicle" not in system
+        assert (
+            "Exactly 1 items." in steps["description"]
+            and "fusion" not in system
+            and "vesicle" not in system
+        )
     else:
         assert "no arrow through it" in system and "impulse can still arrive" in system
         assert "calcium moves UP" in system and "DOWN to surface receptors" in system
@@ -527,14 +619,14 @@ def test_short_followup_prefers_the_last_problem_over_the_paused_title():
 
 
 def test_spoken_drawing_question_distinguishes_a_mechanism_from_a_count():
-    def minimum(question):
+    def guidance(question):
         wire = request_body(
             Turn(request={**BODY, "spoken": True, "question": question}, cue={"language": "en-IN"})
         )
-        return wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"]
+        return step_hint(wire)
 
-    assert minimum("How many sides has a triangle?") == 1
-    assert minimum("How does the height affect the area of a triangle?") == 2
+    assert "At least 1 items." in guidance("How many sides has a triangle?")
+    assert "At least 2 items." in guidance("How does the height affect the area of a triangle?")
 
 
 def test_source_only_question_keeps_quotes_private_to_the_context_and_omits_outside_cause():
@@ -569,7 +661,7 @@ def test_missing_notes_allow_clarification_without_a_fabricated_second_step():
             cue={"language": "en-IN", "title": "Pendulums", "hasNotes": True, "notes": []},
         )
     )
-    assert wire["response_format"]["json_schema"]["schema"]["properties"]["steps"]["minItems"] == 1
+    assert "Exactly 1 items." in step_hint(wire)
     system = wire["messages"][0]["content"]
     assert "Do not cite a page" in system and "inertia" not in system
     assert "name the page" not in wire["messages"][-1]["content"]

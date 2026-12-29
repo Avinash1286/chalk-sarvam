@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openModelSettings, saveAndReturn } from "./models.mjs";
 
 // The auth harness intercepts every request. Print our own tiny PDF in memory
 // so the actual local PDF.js worker and its page navigation run in Chrome.
@@ -195,9 +196,23 @@ export async function checkStudy(studio, settings) {
     await button("All pages").click();
     assert.equal(await options.count(), 6);
     assert.equal(submissions.length, 0);
+    const notice = page.getByText(/sends selected PDF excerpts to Cerebras/);
+    // The default author receives selected excerpts even before a preference save.
+    await notice.waitFor();
+    assert.equal(
+      await button("Generate video").getAttribute("aria-describedby"),
+      await notice.getAttribute("id"),
+    );
+    assert.equal(submissions.length, 0);
+    const picker = await openModelSettings(page);
+    await picker.click();
+    await page.getByRole("option", { name: /DeepSeek/ }).click();
+    await saveAndReturn(page);
+    assert.equal(await notice.count(), 0);
     await page.locator("textarea").press("Enter");
     await page.getByText("Captured test submission").waitFor();
     assert.equal(submissions.length, 1);
+    assert.equal(submissions[0].model, "deepseekv4.1-flash-1017-interactive");
     assert.deepEqual(submissions[0].study, {
       document: note.id,
       mode: "overview",
@@ -207,6 +222,9 @@ export async function checkStudy(studio, settings) {
     await button("Open navigation").click();
     await button(/^Patterns\. Status/).click();
     await button("Retry playback").waitFor();
+    // Older saved lessons also omit the generation details in chat.
+    const response = page.getByRole("group", { name: "Lesson response" });
+    assert.doesNotMatch(await response.innerText(), /Sarvam 105B|P-Image-2/);
     await button("Practice").click();
     await button(/Three/).click();
     const feedback = page

@@ -13,15 +13,18 @@ from fastapi import FastAPI, HTTPException, Request
 from .control import settings
 from .live_board import Turn, answer
 from .live_gateway import TurnResponse
+from .live_quiz import QuizContext, make_quiz
 from .live_voice import speak, worker_listen
 from .practice_translation import TranslationRequest, translate
 from .sarvam import ReplyError
 from .semantic_notes import SemanticUnavailable, retrieve
 
 
-def worker(secret: str, key: str, *, transport=None):
-    if not key or len(secret) < 32:
+def worker(secret: str, sarvam_key: str, *, cerebras_key: str, transport=None):
+    if not sarvam_key or len(secret) < 32:
         raise ValueError("Missing tutor worker configuration.")
+    if not cerebras_key.strip():
+        raise ValueError("CEREBRAS_API_KEY is required for live tutoring.")
 
     @asynccontextmanager
     async def life(app):
@@ -32,7 +35,7 @@ def worker(secret: str, key: str, *, transport=None):
             yield
 
     app = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-    worker_listen(app, secret, key)
+    worker_listen(app, secret, sarvam_key)
 
     def verify(request: Request):
         if not secrets.compare_digest(
@@ -45,9 +48,18 @@ def worker(secret: str, key: str, *, transport=None):
         verify(request)
         try:
             async with asyncio.timeout(24):
-                return await translate(app.state.client, key, task)
+                return await translate(app.state.client, sarvam_key, task)
         except (httpx.HTTPError, ReplyError, TimeoutError, ValueError, TypeError, AttributeError):
             raise HTTPException(502, "Translation unavailable.") from None
+
+    @app.post("/quiz")
+    async def quiz(request: Request, task: QuizContext):
+        verify(request)
+        try:
+            async with asyncio.timeout(45):
+                return await make_quiz(app.state.client, cerebras_key, task)
+        except (httpx.HTTPError, ReplyError, TimeoutError, ValueError, TypeError, AttributeError):
+            raise HTTPException(502, "Quiz unavailable.") from None
 
     @app.post("/turn")
     async def teach(request: Request, turn: Turn):
@@ -65,7 +77,7 @@ def worker(secret: str, key: str, *, transport=None):
                         if turn.search is not None:
                             try:
                                 excerpts = await retrieve(
-                                    turn.search, turn.request.question, app.state.client, key
+                                    turn.search, turn.request.question, app.state.client, sarvam_key
                                 )
                                 mode = "semantic" if turn.search["large"] else "local"
                             except SemanticUnavailable as exc:
@@ -75,9 +87,11 @@ def worker(secret: str, key: str, *, transport=None):
                             "noteSearch": mode,
                             "notePages": [e["page"] for e in excerpts],
                         }
-                    source = answer(app.state.client, key, turn)
+                    source = answer(app.state.client, cerebras_key, turn)
                     if turn.request.spoken:
-                        source = speak(source, key, turn.request.language or turn.cue["language"])
+                        source = speak(
+                            source, sarvam_key, turn.request.language or turn.cue["language"]
+                        )
                     async with aclosing(source):
                         async for event in source:
                             elapsed = round((clock() - start) * 1000)
@@ -100,11 +114,16 @@ def main():
     env = settings()
     if env.get("CHALK_ENABLE_LIVE") != "1":
         raise SystemExit("Enable CHALK_ENABLE_LIVE in the private worker first.")
-    key = env.get("SARVAM_API_KEY") or dotenv_values(
-        ".env", encoding="utf-8-sig", interpolate=False
-    ).get("SARVAM_API_KEY")
+    keys = dotenv_values(".env", encoding="utf-8-sig", interpolate=False)
     uvicorn.run(
-        worker(env.get("CHALK_LIVE_SECRET", ""), key), host="127.0.0.1", port=8794, access_log=False
+        worker(
+            env.get("CHALK_LIVE_SECRET", ""),
+            env.get("SARVAM_API_KEY") or keys.get("SARVAM_API_KEY") or "",
+            cerebras_key=env.get("CEREBRAS_API_KEY") or keys.get("CEREBRAS_API_KEY") or "",
+        ),
+        host="127.0.0.1",
+        port=8794,
+        access_log=False,
     )
 
 

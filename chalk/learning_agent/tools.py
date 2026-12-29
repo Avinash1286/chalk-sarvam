@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from ..control import ControlError
 from ..languages import LANGUAGES
+from ..lesson import LessonRequest
 from .client import AgentError
 from .plan import plan
 
@@ -108,16 +109,14 @@ class Tools:
         if name == "draft_lesson":
             if not self.drafts:
                 return {"error": "Drafts are off. Explain the idea here instead."}
-            topic, language = args.get("topic"), args.get("language")
-            if (
-                not isinstance(topic, str)
-                or not 8 <= len(topic.strip()) <= 2000
-                or not isinstance(language, str)
-                or language not in LANGUAGES
-            ):
+            try:
+                draft = LessonRequest(topic=args.get("topic"), language=args.get("language"))
+            except ValueError:
                 return {"error": "Use a clear topic and a supported lesson language."}
             if not any(a["kind"] == "draft" for a in self.actions):
-                self.actions.append({"kind": "draft", "topic": topic.strip(), "language": language})
+                self.actions.append(
+                    {"kind": "draft", "topic": draft.topic, "language": draft.language}
+                )
             return {"offered": True, "generated": False}
         if name == "plan_study":
             return plan(self, args)

@@ -13,8 +13,12 @@ flowchart LR
     Gateway -->|Code exchange and ID check| Cognito
     Gateway -->|Gateway role| Control[Convex jobs, sessions and files]
     Worker[Python worker] -->|Worker role| Control
-    Worker -->|Plan, narrate, align| Sarvam
+    Worker -->|Default video author| Cerebras
+    Worker -->|Speech, alignment, optional video author| Sarvam
     Worker -->|Illustrate| Pruna
+    Gateway -->|Loopback| Tutor[Optional private tutor worker]
+    Tutor -->|Answers, quizzes, Teach back| Cerebras
+    Tutor -->|Voice, note ranking, practice translation| Sarvam
 ```
 
 Use a dedicated Convex deployment with the functions in `convex/`. Deploy the schema, functions, HTTP actions and cron jobs together before starting the new gateway. A local `scripts/local.py` configuration only targets the anonymous development backend. Never run it against a hosted project.
@@ -22,9 +26,13 @@ Use a dedicated Convex deployment with the functions in `convex/`. Deploy the sc
 | Scope | Environment |
 | --- | --- |
 | Convex only | Two distinct, random secrets of at least 32 characters, `CHALK_GATEWAY_SECRET` and `CHALK_WORKER_SECRET`. Leave `CHALK_DEDICATED_STORAGE` unset until the [retention review](RETENTION.md#unattached-files-in-convex). |
-| Both services | `CHALK_CONVEX_URL` for the deployment, `CHALK_CONVEX_SITE` for HTTP actions, and `CHALK_ENABLE_PAID=0` initially. |
+| Gateway and video worker | `CHALK_CONVEX_URL` for the deployment, `CHALK_CONVEX_SITE` for HTTP actions, and `CHALK_ENABLE_PAID=0` initially. |
 | Gateway only | The gateway secret, its own independent random `CHALK_API_TOKEN` for CLI access, and the managed sign-in settings below. |
-| Worker only | The worker secret and, for approved generation, `SARVAM_API_KEY` and `PRUNA_API_KEY`. Give the worker persistent private storage for `runs/`. |
+| Video worker | The worker secret and, for approved generation, `SARVAM_API_KEY` and `PRUNA_API_KEY`. The default Inkling 2 Small and other Cerebras models also require `CEREBRAS_API_KEY`. Give the worker persistent private storage for `runs/`. |
+| Gateway and optional tutor worker | Keep `CHALK_ENABLE_LIVE=0` until tutoring spend is approved. To enable it, set `CHALK_ENABLE_LIVE=1` and share a distinct random `CHALK_LIVE_SECRET` of at least 32 characters. |
+| Tutor worker | Both `CEREBRAS_API_KEY` for Inkling 2 Small and `SARVAM_API_KEY` for speech and other study tools, regardless of the video model. |
+
+[Live tutoring](STUDIO.md#ask-chalk-on-the-live-board) can incur charges even with `CHALK_ENABLE_PAID=0`. Run `uv run --frozen python -m chalk.live_worker` in each gateway network namespace and keep port 8794 on loopback. Forward same-origin WebSocket upgrades for `/v1/jobs/{id}/listen` to the gateway and allow tutor replies to stream without proxy buffering.
 
 ## Invite-only sign-in
 
@@ -46,9 +54,11 @@ The gateway derives the domain and JWKS location from the prefix and pool. Custo
 1. Studio loads the sign-in mode from `/v1/auth/config`. Starting sign-in creates a five-minute Secure, HttpOnly, SameSite=Lax cookie with a random verifier, state and nonce. Convex stores only its digest.
 2. The gateway checks the returned state, consumes the transaction once, exchanges the code at the [token endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html) and [checks the ID token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html). It verifies the RS256 signature with the pool keys, issuer, audience, validity times, token use, nonce and group membership. A failed exchange requires starting sign-in again.
 3. The owner is derived from the pool issuer and stable subject. A matching display name, email or local account does not link a library. Provider tokens are discarded. Studio receives a private 12-hour cookie. Convex checks its digest on each request, across all gateway replicas.
-4. Sign-out first revokes the browser's Studio and viewing credentials in Convex. Then the browser navigates to Cognito sign-out. Other devices have independent sessions. Changes to group membership take effect at the next sign-in. Existing sessions can last until expiry, so disable paid generation on both services and revoke active sessions if access must stop immediately.
+4. Sign-out first revokes the browser's Studio and viewing credentials in Convex. Then the browser navigates to Cognito sign-out. Other devices have independent sessions. Changes to group membership take effect at the next sign-in. Existing sessions can last until expiry, so disable paid generation and live tutoring and revoke active sessions if access must stop immediately.
 
 ## Release checks
+
+When the gateway and workers share a host, set `CHALK_WAKE_FILE` to the same absolute path in each service. Create an empty file before startup with gateway write access and worker stat access. The gateway updates its timestamp when it queues work. Idle workers check the timestamp locally and back off remote claims, then poll Convex periodically even if a hint is missed. Convex remains authoritative. Leave this variable unset on separate hosts.
 
 Use Python 3.12, uv and Node 24. Run `uv sync --locked`, `npm ci` and `npm run check` from the repository root. Serve only the built Studio and explicit player assets through the gateway. The CLI viewer also needs the installed HLS.js distribution. Keep `.env*`, run directories, screenshots, private receipts and local Convex state out of the deployment bundle.
 

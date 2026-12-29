@@ -7,12 +7,14 @@ from pathlib import Path
 
 import httpx
 
+from .authoring import cerebras_reply
+from .models import CEREBRAS_ENDPOINT
 from .paid import digest
 from .pruna import SIZE, _verify_png
 from .run import RunError, _encode, _save
-from .sarvam import _object
+from .sarvam import ReplyError, _object
 
-ENDPOINT = "https://api.cerebras.ai/v1/chat/completions"
+ENDPOINT = CEREBRAS_ENDPOINT
 MODEL = "inkling-2-small"
 
 SYSTEM = """Assign each graphic region to the spoken beat that should first reveal it.
@@ -134,15 +136,10 @@ def _receive(client: httpx.Client, key: str, payload: bytes, receipt: dict) -> b
             data.extend(chunk)
     if not data or key.encode() in data:
         raise RunError("Cannot safely store this Cerebras response.")
-    # Preserve wire bytes unless the provider returned private reasoning fields.
-    reply = _object(data.decode())
-    changed = False
-    for obj in [reply, *reply["choices"], *(c["message"] for c in reply["choices"])]:
-        for field in ("reasoning", "reasoning_content", "reasoning_details"):
-            if field in obj:
-                del obj[field]
-                changed = True
-    return _encode(reply) if changed else bytes(data)
+    try:
+        return cerebras_reply(bytes(data), MODEL, streaming=False)
+    except ReplyError as exc:
+        raise RunError(f"Unexpected Cerebras vision response ({exc}).") from None
 
 
 def assign(

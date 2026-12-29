@@ -127,7 +127,7 @@ async function checkNotes(page, width) {
 }
 
 async function checkTour(page, width) {
-  await page.locator(".welcome button").click();
+  await page.locator(".welcome [data-short-tour]").click();
   const clip = page.locator("dialog video");
   await page.waitForFunction(
     () => document.querySelector("dialog video")?.currentTime > 0.05,
@@ -171,6 +171,83 @@ async function checkTour(page, width) {
   await page.goBack();
   await page.locator(".welcome").waitFor();
   console.log(width + "px preview, bilingual follow-ups and resume passed");
+}
+async function checkJudgeExpiry(browser) {
+  if (!process.env.VITE_JUDGE_URL || !process.env.VITE_JUDGE_END) return;
+  const end = Date.parse(process.env.VITE_JUDGE_END);
+  const page = await browser.newPage({ baseURL, serviceWorkers: "block" });
+  try {
+    await page.route("**/*", (route) =>
+      new URL(route.request().url()).origin === baseURL
+        ? route.continue()
+        : route.abort(),
+    );
+    await page.clock.install({ time: new Date(end - 60_000) });
+    await page.goto("/");
+    const link = page.locator(".judge-link");
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), process.env.VITE_JUDGE_URL);
+    await page.clock.fastForward(61_000);
+    await link.waitFor({ state: "detached" });
+    await page.reload();
+    await page.locator(".welcome").waitFor();
+    assert.equal(await link.count(), 0);
+    console.log(
+      "Judge sign-in expires on open pages and stays hidden after reload",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkLanding(page, width) {
+  const judge = page.locator(".judge-link");
+  if (Date.now() >= Date.parse(process.env.VITE_JUDGE_END)) {
+    assert.equal(await judge.count(), 0);
+  } else if (process.env.VITE_JUDGE_URL) {
+    assert.equal(await judge.getAttribute("href"), process.env.VITE_JUDGE_URL);
+  }
+  if (await judge.count()) {
+    const address = new URL(await judge.getAttribute("href"));
+    assert.equal(address.protocol, "https:");
+    assert.equal(
+      address.username + address.password + address.search + address.hash,
+      "",
+    );
+    assert.equal(await judge.getAttribute("target"), "_blank");
+  }
+  const demo = page.locator(".demo-cover");
+  if (process.env.VITE_SHOWCASE_DEMO === "1")
+    assert.equal(await demo.count(), 1);
+  if (!(await demo.count())) return;
+  assert.equal(await page.locator("video").count(), 0);
+  await demo.locator("img").evaluate((img) => img.decode());
+  await demo.press("Enter");
+  const player = await page.locator(".feature-film video").elementHandle();
+  await page.waitForFunction(
+    (v) =>
+      v.currentTime > 0.3 &&
+      v.webkitAudioDecodedByteCount > 0 &&
+      v.textTracks[0]?.mode === "showing" &&
+      v.textTracks[0].cues?.length > 0,
+    player,
+  );
+  assert(
+    await player.evaluate(
+      (v) =>
+        v.videoWidth === 1920 &&
+        v.videoHeight === 1080 &&
+        Math.abs(v.duration - 163.5) < 0.3,
+    ),
+  );
+  await checkLayout(page, "showcase-demo", width);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction((v) => !v.isConnected && v.paused, player);
+  await player.dispose();
+  assert.equal(await page.locator("video").count(), 0);
+  console.log(
+    width + "px demo plays with English subtitles and stops on close",
+  );
 }
 function card(page, lesson) {
   return page.locator('a[data-lesson][href="/lesson/' + lesson.slug + '"]');
@@ -874,10 +951,12 @@ try {
     Math.floor(lessons.length / 2)
   ];
   console.log("Chrome", browser.version(), baseURL, lessons.length, "lessons");
+  await checkJudgeExpiry(browser);
   for (const width of [1440, 375, 320]) {
     await page.setViewportSize({ width, height: width < 500 ? 740 : 900 });
     await page.goto("/");
     await gallery(page, lessons, width);
+    await checkLanding(page, width);
     await checkExplore(page, width);
     await checkTour(page, width);
     await checkNotes(page, width);

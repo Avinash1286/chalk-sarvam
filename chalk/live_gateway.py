@@ -15,6 +15,7 @@ from .control import ControlError
 from .documents import snapshot
 from .live_board import Feedback, Question, Turn
 from .live_context import context_at
+from .live_quiz import Quiz, QuizContext, QuizSelection
 from .practice_translation import ExerciseText, Selection, Translation, TranslationRequest
 from .semantic_notes import prepare_search
 from .sources import practice
@@ -129,6 +130,37 @@ def install_live(app, service, env, auth, *, transport=None):
             raise HTTPException(
                 502, "Could not verify the translation. Keep the original."
             ) from None
+        finally:
+            await finish(service, receipt, usage)
+
+    @app.post("/v1/jobs/{job}/tutor/quiz")
+    async def quiz(
+        request: Request, job: str, selection: QuizSelection, key: Key, owner: str = Depends(auth)
+    ):
+        browser_write(request)
+        if not enabled(env):
+            raise HTTPException(403, "Live tutoring is disabled.")
+        cue = await run_in_threadpool(context_at, service, owner, job, selection.atMs)
+        task = QuizContext.from_cue(cue)
+        usage = None
+        receipt = await admit(service, owner, job, key)
+        try:
+            async with httpx.AsyncClient(
+                transport=transport, trust_env=False, timeout=50
+            ) as client:
+                response = await client.post(
+                    WORKER + "/quiz",
+                    headers={"Authorization": "Bearer " + env["CHALK_LIVE_SECRET"]},
+                    json=task.model_dump(),
+                )
+                response.raise_for_status()
+                payload = response.json()
+                usage = {
+                    k: int(payload["usage"][k]) for k in ("prompt_tokens", "completion_tokens")
+                }
+                return Quiz.model_validate(payload["quiz"])
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise HTTPException(502, "Could not prepare the quiz.") from None
         finally:
             await finish(service, receipt, usage)
 

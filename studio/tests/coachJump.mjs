@@ -64,7 +64,11 @@ export async function coachJumpFlow(page, button, item) {
           atMs,
         ),
       );
-      await button(/^Close (?:review )?and stay paused$/).click();
+      await button(
+        mode === "ask"
+          ? "Return to paused video"
+          : /^Close (?:review )?and stay paused$/,
+      ).click();
       assert.ok(await video.evaluate((v) => v.paused && v.controls));
       await button("My learning").click();
     }

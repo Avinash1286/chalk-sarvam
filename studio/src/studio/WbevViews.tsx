@@ -67,19 +67,13 @@ function GenerationCaption() {
 }
 
 function JobResponse({
-  tutorEnabled,
-  voiceName,
-  languageName,
   job,
-  playback,
+  player,
   onResume,
   onDelete,
 }: {
-  tutorEnabled: boolean;
-  voiceName?: string;
-  languageName?: string;
   job: VideoJob;
-  playback: SubmittedPlayback | null;
+  player?: ReactNode;
   onResume: (job: VideoJob) => Promise<void>;
   onDelete: (job: VideoJob) => void;
 }) {
@@ -103,7 +97,11 @@ function JobResponse({
     }
   }
   return (
-    <div className="flex gap-2 sm:gap-3">
+    <div
+      role="group"
+      aria-label="Lesson response"
+      className="flex gap-2 sm:gap-3"
+    >
       <span className="mt-0.5 hidden shrink-0 sm:block">
         <BrandMark size={30} />
       </span>
@@ -127,14 +125,7 @@ function JobResponse({
           />
           {statusLabel(job)}
         </span>
-        {(done || job.preview_url) && (
-          <ScenePlayer
-            tutorEnabled={tutorEnabled}
-            key={job.id + ":" + (playback?.key ?? "library")}
-            job={job}
-            playback={playback}
-          />
-        )}
+        {player}
         {!done &&
           (failed ? (
             <div
@@ -184,32 +175,6 @@ function JobResponse({
             </section>
           ))}
 
-        <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
-          {[
-            ...(job.voice
-              ? [
-                  "Sarvam 105B",
-                  "P-Image-2",
-                  languageName || job.language,
-                  voiceName || job.voice,
-                ]
-              : []),
-            ...(job.total_seconds || job.target_duration_seconds
-              ? [
-                  durationLabel(
-                    (job.total_seconds ?? job.target_duration_seconds)!,
-                  ),
-                ]
-              : []),
-          ].map((value, i) => (
-            <span
-              key={i}
-              className="max-w-full truncate rounded-full bg-secondary px-2 py-1"
-            >
-              {value}
-            </span>
-          ))}
-        </div>
         <div className="flex flex-wrap gap-2 [&>*]:min-h-11">
           {canResume && (
             <button
@@ -263,8 +228,7 @@ function JobResponse({
 
 export function ChatView({
   tutorEnabled,
-  voiceName,
-  languageName,
+  onEnterTutor,
   job,
   playback,
   composer,
@@ -275,8 +239,7 @@ export function ChatView({
   locked,
 }: {
   tutorEnabled: boolean;
-  voiceName?: string;
-  languageName?: string;
+  onEnterTutor: () => void;
   job?: VideoJob;
   playback: SubmittedPlayback | null;
   composer: ReactNode;
@@ -292,25 +255,14 @@ export function ChatView({
         <div className="my-auto w-full max-w-2xl shrink-0">
           <div className="mb-5 flex flex-col items-center text-center sm:mb-8">
             <BrandMark
-              size={92}
-              className="mb-4 size-16 sm:mb-6 sm:size-[92px]"
+              size={76}
+              className="mb-4 size-16 sm:mb-5 sm:size-[76px]"
             />
-            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
-              What should <span className="text-primary">Chalk AI</span> make
-              clear?
+            <h1 className="text-[clamp(1.7rem,8vw,1.875rem)] leading-[1.12] font-bold tracking-tight text-balance text-foreground sm:text-[40px]">
+              What should{" "}
+              <span className="whitespace-nowrap text-primary">Chalk AI</span>{" "}
+              make clear?
             </h1>
-            <p className="mt-3 max-w-md text-muted-foreground">
-              Type or speak a question. Chalk AI explains it step by step with
-              whiteboard drawings and narration in your chosen language.
-            </p>
-            <ul
-              aria-label="What to expect"
-              className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs font-medium text-muted-foreground"
-            >
-              <li>Whiteboard scenes</li>
-              <li>Synced narration</li>
-              <li>Downloadable MP4</li>
-            </ul>
           </div>
           {composer}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -337,7 +289,7 @@ export function ChatView({
   // Reading a source or answering a quiz needs the full viewport. Keep the
   // follow-up form in the same scrolling area as a lesson from notes.
   const study = hasNotes || Boolean(job.study);
-  return (
+  const thread = (player?: ReactNode) => (
     <div
       key={job.id}
       className={
@@ -352,19 +304,16 @@ export function ChatView({
             : "scrollbar-thin min-h-0 flex-1 overflow-y-auto"
         }
       >
-        <div className="mx-auto w-full max-w-2xl space-y-6 px-3 py-5 sm:px-4 sm:py-8">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-3 py-4 sm:px-4 sm:py-5">
           <div className="flex justify-end">
             <div className="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-primary-foreground">
               {job.topic}
             </div>
           </div>
           <JobResponse
-            tutorEnabled={tutorEnabled}
-            voiceName={voiceName}
-            languageName={languageName}
             key={job.id}
             job={job}
-            playback={playback}
+            player={player}
             onResume={onResume}
             onDelete={onDelete}
           />
@@ -379,6 +328,18 @@ export function ChatView({
         <div className="mx-auto w-full max-w-2xl">{composer}</div>
       </div>
     </div>
+  );
+  if (job.status !== "ready" && !job.preview_url) return thread();
+  return (
+    <ScenePlayer
+      key={job.id + ":" + (playback?.key ?? "library")}
+      job={job}
+      playback={playback}
+      tutorEnabled={tutorEnabled}
+      onEnterTutor={onEnterTutor}
+    >
+      {thread}
+    </ScenePlayer>
   );
 }
 

@@ -1,0 +1,17 @@
+.live-ink {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.live-ink .ink-viewport {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.live-ink .layer-ui__wrapper,
+.live-ink .App-menu,
+.live-ink .App-bottom-bar,
+.live-ink .HelpDialog__btn,
+.live-ink .excalidraw__canvas.interactive {
+  display: none !important;
+}

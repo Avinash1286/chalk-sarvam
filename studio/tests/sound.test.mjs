@@ -213,6 +213,22 @@ test("mic frames form distinct 100 ms PCM packets while playback is interrupted"
   assert.equal(chunks.length, 2);
 });
 
+test("ending dictation recovers the last packet once with silence after the final sample", async (t) => {
+  const { sound, worklets, track } = audio(t);
+  const chunks = [];
+  await sound.listen((chunk) => chunks.push(chunk), assert.fail);
+  const samples = new Float32Array(1602);
+  samples.set([0.5, -0.5], 1600);
+  worklets[0].port.onmessage({ data: samples });
+  const tail = sound.stopListening();
+  assert.equal(track.readyState, "ended");
+  assert.equal(chunks.length, 1);
+  assert.equal(tail.byteLength, 3200);
+  assert.deepEqual([...new Uint8Array(tail, 0, 4)], [0, 64, 0, 192]);
+  assert.ok(new Uint8Array(tail, 4).every((byte) => byte === 0));
+  assert.equal(sound.stopListening(), undefined);
+});
+
 test("a canceled permission prompt cannot reopen the mic", async (t) => {
   const { sound, devices, stream, track, contexts } = audio(t);
   const deferred = Promise.withResolvers();

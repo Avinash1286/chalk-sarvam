@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from .languages import DEFAULT_LANGUAGE, LANGUAGES, Language
 from .lesson import ConceptId, Contract, Duration, LessonRequest, Pace, StudyMode
+from .models import DEFAULT_MODEL, MODELS, Model, provider
 
 type Quality = Literal["high", "medium"]
 
@@ -31,8 +32,13 @@ class StudySelection(Contract):
 
 
 class Generation(LessonRequest, ArtworkAndSpeech):
+    model: Model = DEFAULT_MODEL
     study: StudySelection | None = Field(default=None, exclude_if=lambda v: v is None)
     language: Language = DEFAULT_LANGUAGE
+
+    def worker_payload(self) -> dict:
+        """Keep English implicit in the immutable source, even when explicit in history."""
+        return self.model_dump(exclude={"language"} if self.language == DEFAULT_LANGUAGE else set())
 
     def planner_request(self):
         return LessonRequest(
@@ -40,11 +46,15 @@ class Generation(LessonRequest, ArtworkAndSpeech):
             seconds=self.seconds,
             pace=self.pace,
             language=self.language,
+            # The gateway writes the model even when picked by default. Preserve
+            # old untagged jobs and their receipts if the catalog default changes.
+            model=self.model if "model" in self.model_fields_set else None,
             notes=self.notes,
         )
 
 
 class Preferences(ArtworkAndSpeech):
+    model: Model | None = Field(default=None, exclude_if=lambda v: v is None)
     seconds: Duration = 60
     pace: Pace = "normal"
     revision: int = Field(default=0, ge=0)
@@ -53,6 +63,10 @@ class Preferences(ArtworkAndSpeech):
 def catalog(enabled: bool):
     return {
         "generation_enabled": enabled,
+        "models": [
+            {"id": key, "name": name, "provider": provider(key)} for key, name in MODELS.items()
+        ],
+        "default_model": DEFAULT_MODEL,
         "languages": [
             {
                 "code": code,

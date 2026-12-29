@@ -1,90 +1,247 @@
+.moment-actions .moment-ask {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding-inline: 1rem;
+}
+.moment-ask svg,
+.tutor-bar > svg {
+  color: #ffc248;
+}
+.moment-actions .moment-review {
+  color: var(--muted-foreground);
+  border-color: transparent;
+  font-size: 0.81rem;
+}
+dialog.chalk-dialog {
+  width: min(66rem, 96vw);
+  max-width: 100vw;
+  max-height: 94dvh;
+  margin: auto;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  grid-template-rows: auto minmax(0, 1fr);
+  box-shadow: 0 24px 100px #0d172f38;
+}
+.chalk-dialog:not([open]) {
+  display: none;
+}
+.chalk-dialog::backdrop {
+  background: #0c152aba;
+}
+.chalk-dialog.teach-dialog {
+  width: min(39rem, 96vw);
+}
+.chalk-dialog > p {
+  padding: 2rem;
+}
+.tutor-bar {
+  padding: 0.75rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+}
+.tutor-bar > svg {
+  background: var(--primary);
+  border-radius: 0.55rem;
+  width: 2rem;
+  height: 2rem;
+  padding: 0.42rem;
+}
+.tutor-bar h2 {
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+.moment .tutor-bar .moment-close {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.tutor-bar .moment-primary {
+  font-size: 0.82rem;
+  min-height: 2.2rem;
+}
+.tutor-body,
+.tutor-session,
 .chalk-tutor {
+  min-width: 0;
+  min-height: 0;
+}
+.tutor-body,
+.tutor-session:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-  padding-block: 0.9rem;
-  border-block: 1px solid var(--border);
 }
-.chalk-tutor form {
-  display: flex;
-  align-items: center;
-  padding: 0.32rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--background);
+.tutor-body,
+.chalk-tutor.teach {
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-.chalk-tutor form:focus-within {
-  box-shadow: 0 0 0 2px #dda73166;
+.drawing,
+.tutor-replay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 1.15rem;
+  gap: 0.7rem;
 }
-.chalk-tutor form input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.4rem 0.65rem;
-  outline: none;
+.drawing .chalk-live-board {
+  width: min(100%, 78dvh);
+  margin-inline: auto;
+}
+.drawing .drawing-wait {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.8rem;
+  text-align: center;
+  color: #495872;
+  padding: 0.8rem;
+}
+.drawing .drawing-wait p {
+  max-width: 24ch;
+  text-wrap: balance;
   font-size: 1rem;
+}
+.drawing .drawing-wait button {
+  background: white;
 }
 .chalk-steps {
   display: flex;
+  align-items: center;
   gap: 0.4rem;
-  flex-wrap: wrap;
 }
-.chalk-steps button {
-  font-size: 0.77rem;
-  text-align: left;
-  opacity: 1 !important;
+.chalk-steps strong {
+  min-width: 0;
+  flex: 1;
+  font-weight: 600;
+}
+.chalk-steps button,
+.moment .tutor-stop {
+  flex: none;
+  font-size: 0.8rem;
+  min-height: 2rem;
+  min-width: 2rem;
+  border-radius: 1rem;
+  padding: 0.3rem 0.5rem;
+}
+.chalk-steps button:disabled {
+  opacity: 1;
 }
 .chalk-steps [aria-pressed="true"] {
-  background: #ffefc0;
-  color: #593600;
-  border-color: #dfb450;
-}
-.chalk-question {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  padding: 0.55rem 0.9rem;
-  justify-self: end;
-  max-width: 90%;
-  border-radius: 0.9rem 0.9rem 0.2rem 0.9rem;
+  background: #fff0c4;
+  color: #573a00;
+  border-color: #e5bb48;
 }
 .chalk-answer {
+  font-size: 0.96rem;
+}
+.teach-form textarea:focus {
+  box-shadow: 0 0 0 2px #dda73166;
+}
+.chalk-tutor small {
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+}
+.chalk-tutor.teach {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.teach > h3 {
+  text-align: center;
+  font-size: clamp(1.2rem, 2vw, 1.5rem);
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 1rem auto 0.45rem;
+  text-wrap: balance;
+}
+.teach > small,
+.teach > p {
+  text-align: center;
+}
+.teach .drawing {
+  padding: 0;
+}
+.teach-voice,
+.teach-start,
+.teach-form {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: center;
+}
+.teach-voice p {
+  max-height: 25dvh;
+  overflow: auto;
   font-size: 1rem;
 }
-.chalk-tutor details {
-  margin-left: auto;
+.teach .voice-primary {
+  gap: 0.65rem;
+  font-size: 1rem;
+  min-height: 3.1rem;
+  border-radius: 2rem;
+  padding-inline: 1.4rem;
+  color: var(--primary-foreground);
+  background: var(--primary);
 }
-.chalk-tutor details[open] {
+.teach .voice-primary svg {
+  color: #ffc248;
+}
+.teach .typing-link {
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+.teach-form textarea {
   width: 100%;
-}
-.chalk-tutor details div {
-  padding: 0.7rem;
-  border-left: 2px solid #dfb450;
-  margin: 0.5rem;
-}
-
-.chalk-tutor .prediction {
-  margin-left: 0;
-}
-.prediction input {
-  display: block;
+  font-size: 1rem;
+  resize: vertical;
+  outline: none;
   border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  margin-top: 0.35rem;
-  padding: 0.55rem;
+  padding: 0.9rem;
+  border-radius: 0.85rem;
+}
+.teach-form .moment-row {
   width: 100%;
-  background: var(--background);
-  font-size: 1rem;
 }
-.tutor-options {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem 1.25rem;
-  flex-wrap: wrap;
+@media (max-width: 730px) {
+  .tutor-bar {
+    padding: 0.6rem;
+    gap: 0.35rem;
+  }
+  .tutor-bar h2 {
+    font-size: 0.95rem;
+  }
+  .tutor-bar .moment-primary {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.76rem;
+  }
+  .moment .tutor-bar .moment-close {
+    padding: 0.25rem;
+  }
+  .drawing {
+    padding: 0.8rem;
+  }
+  .chalk-steps {
+    flex-wrap: wrap;
+  }
+  .chalk-steps strong {
+    flex-basis: 100%;
+    order: 2;
+  }
+  .chalk-steps button:last-child {
+    margin-left: auto;
+  }
+  .moment-actions {
+    gap: 0.3rem;
+  }
+  .moment-actions .moment-launch {
+    padding-inline: 0.58rem;
+  }
 }
-.tutor-options label {
-  flex: 1 1 13rem;
-  min-width: 0;
-  justify-content: space-between;
-}
-.tutor-options select {
-  max-width: 100%;
+@media (max-width: 480px) {
+  dialog.chalk-dialog {
+    width: 100vw;
+    max-height: 100dvh;
+    border-radius: 1rem;
+  }
+  .tutor-bar > svg {
+    display: none;
+  }
 }

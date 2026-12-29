@@ -9,6 +9,7 @@ import pytest
 
 from chalk.control import ControlError
 from chalk.gateway import create_app
+from chalk.models import DEFAULT_MODEL, MODELS, chat_endpoint
 from chalk.options import Generation
 from chalk.path_worker import process_path
 from chalk.sarvam import ENDPOINT, MODEL, read_reply, request_body
@@ -93,8 +94,9 @@ async def test_path_worker_hands_off_one_explicit_chapter_to_the_existing_planne
         assert row["chapters"][1]["title"] in generation.topic
         assert REQUEST["goal"] not in generation.topic
         request = generation.planner_request()
+        assert request.model == DEFAULT_MODEL
         with httpx.Client(transport=httpx.MockTransport(fixture)) as client:
-            data = client.post(ENDPOINT, json=request_body(request))
+            data = client.post(chat_endpoint(request.model), json=request_body(request))
             plan, _ = read_reply(data.content, request, streaming=True)
             assert plan.title == "What is one quarter" and len(plan.scenes) == 2
 
@@ -223,3 +225,28 @@ def test_unusable_optional_pairs_do_not_hide_the_other_chapters():
     check = result[2]["practice"]
     assert len(check["choices"]) == 2
     assert check["choices"][check["answer"]] == q["correct_answer_text"]
+
+
+@pytest.mark.anyio
+async def test_chapter_model_is_bound_to_the_private_explainer():
+    service = Mock()
+    path = {
+        **REQUEST,
+        "status": "ready",
+        "title": "Fractions",
+        "chapters": [{"title": "Halves", "objective": "Share a pie equally."}],
+    }
+    service.call.side_effect = [path, {"id": "lesson"}]
+    chosen = next(m for m in MODELS if m != MODEL)
+    async with studio({**ENV, "CHALK_ENABLE_PAID": "1"}, service) as app:
+        response = await app.post(ROUTE, json={**OPTIONS, "model": "unknown"}, headers=HEADERS)
+        assert response.status_code == 422
+        service.call.assert_not_called()
+        response = await app.post(ROUTE, json={**OPTIONS, "model": chosen}, headers=HEADERS)
+        assert response.status_code == 202
+    source = Generation.model_validate_json(service.upload.call_args.args[0])
+    assert (
+        source.planner_request().model
+        == chosen
+        == service.call.call_args.kwargs["details"]["model"]
+    )

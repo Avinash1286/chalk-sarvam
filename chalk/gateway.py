@@ -16,16 +16,18 @@ from .control import MAX_FILE, Control, ControlError, settings
 from .delivery import Movies
 from .dictation import install_dictation
 from .documents import install_documents, material
-from .languages import DEFAULT_LANGUAGE, LANGUAGES
+from .languages import LANGUAGES
 from .learning_agent.gateway import install_coach
 from .live_context import context_at
 from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
+from .models import MODELS
 from .options import Generation, Preferences, catalog
 from .paths import install_paths
 from .revision import install_revision
 from .run import _encode
 from .sources import practice, sources
+from .wake import notify_workers
 
 STUDIO = Path(__file__).resolve().parents[1] / "studio" / "dist"
 PLAYER = Path(__file__).parent / "player"
@@ -71,6 +73,7 @@ def create_app(env=None, *, control=None):
     @asynccontextmanager
     async def life(_):
         try:
+            notify_workers(env)
             yield
         finally:
             service.close()
@@ -95,6 +98,8 @@ def create_app(env=None, *, control=None):
         if hosted and str(request.base_url).rstrip("/") != hosted.origin:
             return Response(status_code=400, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
+        if request.method == "POST" and response.status_code == 202:
+            notify_workers(env)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -196,13 +201,14 @@ def create_app(env=None, *, control=None):
     def queue_generation(brief, key, owner, **metadata):
         if env.get("CHALK_ENABLE_PAID") != "1":
             raise HTTPException(403, "New provider requests are disabled.")
+        if brief.model not in MODELS:
+            raise HTTPException(422, "Choose an available lesson model.")
         if brief.notes is not None:
             raise HTTPException(422, "Select evidence from your own library.")
         data = brief.model_dump()
-        # Keep the content hash for a delayed retry of a pre-language English request.
-        payload = (
-            brief.model_dump(exclude={"language"}) if brief.language == DEFAULT_LANGUAGE else data
-        )
+        # Bind the model to both private history and the immutable worker input.
+        # English remains implicit in the worker payload for legacy readers.
+        payload = brief.worker_payload()
         if brief.study:
             payload = {**payload, "notes": material(service, owner, brief).model_dump()}
         return submit(

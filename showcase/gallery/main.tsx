@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpRight,
   Captions,
   Check,
   ChevronDown,
@@ -508,6 +509,118 @@ function Popup({
 }
 
 const guidedPath = "/lesson/neurons#guided";
+const judgeUrl = import.meta.env.VITE_JUDGE_URL;
+const judgeEnd = import.meta.env.VITE_JUDGE_END
+  ? Date.parse(import.meta.env.VITE_JUDGE_END)
+  : Infinity;
+const showDemo = import.meta.env.VITE_SHOWCASE_DEMO === "1";
+
+function JudgeLink() {
+  const [expired, setExpired] = useState(() => Date.now() >= judgeEnd);
+  useEffect(() => {
+    if (expired || !Number.isFinite(judgeEnd)) return;
+    let timer: number;
+    function checkTime() {
+      window.clearTimeout(timer);
+      const remaining = judgeEnd - Date.now();
+      if (remaining <= 0) setExpired(true);
+      else
+        timer = window.setTimeout(checkTime, Math.min(remaining, 86_400_000));
+    }
+    checkTime();
+    window.addEventListener("pageshow", checkTime);
+    document.addEventListener("visibilitychange", checkTime);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", checkTime);
+      document.removeEventListener("visibilitychange", checkTime);
+    };
+  }, [expired]);
+  if (expired) return null;
+  // A background tab can defer its timer until after this click arrives.
+  function guard(event: MouseEvent) {
+    if (Date.now() >= judgeEnd) {
+      event.preventDefault();
+      setExpired(true);
+    }
+  }
+  return (
+    <a
+      className="judge-link"
+      href={judgeUrl}
+      rel="noopener noreferrer"
+      target="_blank"
+      onClick={guard}
+      onAuxClick={guard}
+    >
+      Judge sign in <ArrowUpRight />
+    </a>
+  );
+}
+
+function Welcome({
+  onPreview,
+  onDemo,
+}: {
+  onPreview: () => void;
+  onDemo: () => void;
+}) {
+  return (
+    <section
+      className={showDemo ? "welcome showcase" : "welcome"}
+      aria-label="Explore Chalk AI"
+    >
+      <div className="welcome-copy">
+        <h2>
+          {showDemo ? (
+            <>
+              Learn anything <em>visually.</em>
+            </>
+          ) : (
+            "See an idea take shape"
+          )}
+        </h2>
+        <p>
+          {showDemo
+            ? "Watch a question turn into a whiteboard lesson. Pause at the tricky part and see Live tutor draw the answer."
+            : "Follow a signal between neurons, then explain it back in English or Hindi."}
+        </p>
+        <div className="welcome-actions">
+          <a href={explorePath} className="explore-link">
+            <Route /> Explore Chalk
+          </a>
+          {judgeUrl && <JudgeLink />}
+        </div>
+      </div>
+      {showDemo && (
+        <button
+          type="button"
+          className="demo-cover"
+          aria-label="Watch Chalk AI demo in Hindi with English subtitles"
+          aria-haspopup="dialog"
+          onClick={onDemo}
+        >
+          <img src="/demo-cover.jpg" width="1280" height="720" alt="" />
+          <span>
+            <Play fill="currentColor" /> Watch demo <time>2:44</time>
+          </span>
+        </button>
+      )}
+      <div className="welcome-links">
+        <button type="button" data-short-tour onClick={onPreview}>
+          <Play fill="currentColor" /> Lesson preview <span>15s</span>
+        </button>
+        <a href={notesPath}>
+          <FileText /> Study notes
+        </a>
+        <a href={guidedPath}>
+          Try the guided board <ArrowRight />
+        </a>
+      </div>
+    </section>
+  );
+}
+
 function readPath() {
   return (
     location.pathname +
@@ -528,7 +641,9 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   const [promptLanguage, setPromptLanguage] =
     useState<PromptLanguage>("English");
   const [collapsed, setCollapsed] = useState(false);
-  const [popup, setPopup] = useState<"menu" | "about" | "preview" | null>(null);
+  const [popup, setPopup] = useState<
+    "menu" | "about" | "preview" | "demo" | null
+  >(null);
   const [toast, setToast] = useState(0);
   const main = useRef<HTMLElement>(null);
   const guided = path === guidedPath;
@@ -759,6 +874,10 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
           </div>
         ) : (
           <section className="library">
+            <Welcome
+              onPreview={() => setPopup("preview")}
+              onDemo={() => setPopup("demo")}
+            />
             <header className="library-head">
               <div>
                 <h1>Gallery</h1>
@@ -798,32 +917,6 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
               <p role="alert">
                 That lesson isn’t available. Explore the gallery below.
               </p>
-            )}
-            {!query && !language && (
-              <section className="welcome" aria-label="Explore Chalk AI">
-                <div>
-                  <h2>See an idea take shape</h2>
-                  <p>
-                    Follow a signal between neurons, then explain it back in
-                    English or Hindi.
-                  </p>
-                </div>
-                <div className="welcome-links">
-                  <a href={explorePath} className="explore-link">
-                    <Route /> Explore Chalk
-                  </a>
-                  <button type="button" onClick={() => setPopup("preview")}>
-                    <Play fill="currentColor" /> See how it works{" "}
-                    <span>15s</span>
-                  </button>
-                  <a href={notesPath}>
-                    <FileText /> Study notes
-                  </a>
-                  <a href={guidedPath}>
-                    Try the guided board <ArrowRight />
-                  </a>
-                </div>
-              </section>
             )}
             <div className="cards">
               {filtered.map((l) => (
@@ -880,10 +973,38 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
               ? "About Chalk AI"
               : popup === "preview"
                 ? "Lesson preview"
-                : "Navigation"
+                : popup === "demo"
+                  ? "Chalk AI demo"
+                  : "Navigation"
           }
         >
-          {popup === "preview" ? (
+          {popup === "demo" ? (
+            <div className="tour feature-film">
+              <h2>Chalk AI in action</h2>
+              <video
+                aria-label="Chalk AI demo"
+                controls
+                autoPlay
+                playsInline
+                poster="/demo-cover.jpg"
+                src="/demo.mp4"
+              >
+                <track
+                  default
+                  kind="subtitles"
+                  label="English"
+                  srcLang="en"
+                  src="/demo.vtt"
+                />
+              </video>
+              <div className="demo-info">
+                <p>Hindi narration · English subtitles</p>
+                <a href="/demo.mp4" target="_blank" rel="noopener noreferrer">
+                  Open video <ArrowUpRight />
+                </a>
+              </div>
+            </div>
+          ) : popup === "preview" ? (
             <div className="tour">
               <h2>Why is the sky blue?</h2>
               <video
@@ -934,8 +1055,8 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
                 you missed. Progress clears when you refresh or leave the site.
               </p>
               <p>
-                Sarvam 105B plans each lesson. Bulbul voices it, and Saaras
-                times each drawing to the words you hear.
+                Sarvam Bulbul narrates each lesson. Chalk uses word timings from
+                Sarvam Saaras to reveal drawings as you hear them.
               </p>
               <p>
                 These AI-generated examples can contain mistakes. Creating new

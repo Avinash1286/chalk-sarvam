@@ -1,5 +1,50 @@
 # Implementation status
 
+## Judge preview and public film
+
+- [x] Published the Hindi launch film and English captions on the public gallery. The optional Studio link expires automatically. The public deployment has no generation gateway.
+- [x] Signed in through Cognito in Chrome, replayed saved media on the two-worker AWS deployment and verified 1080p playback and Live tutor at the paused lesson timestamp.
+- [x] Ten simultaneous clients sharing the test session fetched the library, HLS playlists and separate MP4 ranges. Unauthenticated requests returned 401. This exercise did not measure ten parallel paid generations.
+
+## Private Studio · Composer dropdowns
+
+- [x] Replaced the transparent native language and duration selectors with the shared Studio menu. Language names appear alongside their native scripts. The menus show checked selections, fit whole rows, follow the visible viewport and use larger touch targets. Keyboard navigation, type-to-select and Escape are available without submitting a lesson.
+- [x] Checked the full catalog of 11 languages and seven durations in Chrome at six viewport sizes from 320 to 1365 pixels wide, including touch emulation. The production build, 149 Studio tests and 65 control tests passed. No provider requests or changes to the public gallery.
+
+## Private Studio · Single-canvas Live tutor
+
+- [x] Replaced the two-column classroom with one board, a timestamped video return, fullscreen and a shared voice and text field. Tap a visible part of the held frame or a drawn label to give a follow-up a specific focus. The header opens optional board controls. Leaving stops audio and capture. Changing the playhead restores the relevant frame.
+- [x] Added local point, match and edge exercises when the visible cue supports them. The edge exercise samples the held video pixels. The generated three-question quiz accepts taps, text and speech, checks locally and preserves a checked answer during a drawing clarification. The same canvas also hosts Teach back for completed lessons. The static public gallery is unchanged.
+- [x] Chrome 159 exercised wide and narrow screens, the real player and drawing surface, touch, drag and keyboard exercises, label follow-ups, speech interruption, error recovery, local replay, fullscreen and fallback, editing, quiz continuation and return to playback. Used an isolated tutor fixture and a separate generated test frame for the edge, label and point exercises. The final build passed 149 Studio and 65 control tests. All 177 selected Python tests passed. Ruff lint and formatting passed for the five changed Python files. Starlette emitted a test client deprecation warning and Excalidraw triggered a nonfatal unload permission warning in Chrome edit mode.
+- [x] On a saved English lesson paused at 9.150 seconds, Chrome received the first drawing step in 5.053 seconds and the first audio packet in 6.216 seconds. The spoken follow-up, supplied by synthetic microphone input, sent 15 prior marks and one previous exchange. Its first drawing and audio packets arrived after 7.512 and 9.133 seconds from the submitted turn. Both answers finished with three steps and audio. The three-question quiz took 2.460 seconds and all three answers received feedback. Playback resumed within 0.022 seconds of the bookmark. Zero browser exceptions in this live run.
+- [x] The live check used 7,576 input and 12,242 output tokens, 1,223 speech units and 7.8 seconds of microphone data. Estimated charges are USD 0.0198 and INR 2.51 at the test rates, before any discounts or taxes. One paid conversation and one quiz. No new video or user microphone capture.
+- [ ] The live replies ran longer than the learner's short-answer request. Subsequently refined brevity instructions and drawing margins, and added quiz restoration after Explain. These refinements passed offline checks. No second paid run was made.
+
+## Private Studio · Video and Live tutor views
+
+- [x] Added a centered Video / Live tutor switch to playable private lessons. Ask Chalk opens the board at the held frame. The same player keeps its bookmark, speed and prior playback state. Switching views stops speech and capture, preserves the drawing and unsent text, and keeps the lesson sidebar available. Rewinding before the drawing’s creation clears its ink from the next question’s context.
+- [x] Normal mode places the lesson frame, quiz and controls beside the board. Fullscreen keeps the board, text and voice input, playback and return controls. Embedded browsers can use a viewport fallback. Added Escape, arrow-key navigation and reduced-motion support.
+- [x] Inkling 2 Small on Cerebras with high reasoning now handles the private tutor, quiz and Teach back. It is the new video default. Existing explicit video preferences, receipts, queued models and older untagged jobs retain their semantics. Sarvam provides speech. No change to the static gallery.
+- [x] Chrome exercised normal, native fullscreen and the embedded fallback, plus return to the same video, local replay, quiz, label follow-ups, simulated voice and Teach back. The local Studio also passed keyboard, draft and layout checks at widths from 320 to 1365 pixels. The production build, 1,541 Python tests, 130 Studio tests, 58 Convex tests and focused Ruff checks passed. The Python suite emitted one Starlette test client deprecation warning.
+- [x] A typed question about a saved English lesson at 8.5 seconds received two drawing steps, 12 drawing commands and 620,160 bytes of speech. Chrome received its first step at 3.879 seconds and first audio data at 4.559 seconds. Playback ended at 17.933 seconds. This turn used 2,521 prompt tokens, 3,523 completion tokens and 162 speech characters. No live microphone was used.
+- [ ] The first separate tutor request ended with an interrupted receipt before speech. Its precise cause and bill are unknown. A live chained follow-up remains unverified. Chrome submitted Inkling as the default to an isolated planning test without queuing a video. Two bounded planning requests ended at the verification harness limits of 11,500 and 22,500 completion tokens. These limits are absent from the application. Replaying a prior real Inkling response matched the current request and both saved scenes exactly. No new image or complete video was generated.
+
+## Private Studio · Ask Chalk live classroom
+
+- [x] Added the Drawlive Excalidraw canvas, board camera, geometry, Pip and interactive labels. The classroom keeps the paused lesson visible. The user decides when to type a question or start voice.
+- [x] Connected the board to Sarvam 105B, Bulbul v4 Flash and Saaras v4. Follow-ups can highlight or extend existing marks. Speech, narration and microphone capture stop on exit. The lesson resumes at the held position and speed.
+- [x] Added a private three-question quiz, local step replay, zoom, editing, voice commands, interruption and duplicate-final handling. The static gallery has no tutor or generation endpoint.
+- [x] Local checks passed for 178 Python cases, 130 Studio tests and 58 Convex tests. Chrome exercised the classroom at desktop and mobile sizes, simulated two Hindi microphone turns over one connection, followed a label across turns, tested local replay and editing, and checked quiz scoring, fullscreen exit, Teach back and return to the lesson.
+- [x] A saved English lesson was paused at 8.5 s in Chrome for two approved runs of the same typed question and follow-up with live Sarvam responses. The first run received drawing instructions at 1.747 s and 1.585 s, and first speech packets at 2.893 s and 2.278 s. The second run received drawing instructions at 1.912 s and 1.702 s, and first speech packets at 2.604 s and 2.352 s. All four receipts completed. These are browser receipt times, not speaker latency. The local receipts reported 8,625 input and 1,447 output tokens in total. The four replies contained 1,164 characters before speech normalization.
+- [ ] The second run improved labels and bent paths, but retraced the physical ray instead of drawing the apparent extension. Added separate dashed guide strokes and a worked projection example. These final changes have offline coverage only. A fresh provider test of that geometry and a live microphone test remain unverified.
+
+## Private Studio · Cerebras lesson authors
+
+- [x] Added all three models returned by the authenticated Cerebras catalog on December 29. [Studio](STUDIO.md#explainer-model) labels both Qwen providers separately and preserves the existing Sarvam default.
+- [x] Verified the local signed-in catalog of 12 choices, worker credential separation, plan and direction routing, replay, review and correction handling. Chrome passed provider switching, narrow-screen keyboard selection and the PDF disclosure checks.
+- [x] Live text-only check on the same 30-second flashlight shadow question. Time for the plan and first scene direction respectively was 7.75 s and 32.84 s for Inkling, 3.99 s and 22.10 s for Qwen, and 1.46 s and 2.76 s for GPT-OSS. Inkling and Qwen each used one layout correction. All three produced valid first-scene designs.
+- [x] Estimated total text cost was $0.14421 at listed token prices. The end-to-end media test used offline provider fixtures with real HLS and MP4 encoding. No live image, speech or playback measurements are implied by the text timings.
+
 ## Stage 26 · Personal learning coach
 
 - [x] 26A · Private Sarvam Managed Agent and per-learner streamed conversations.
@@ -437,3 +482,72 @@ Production verification for Stage 13: all 35 public assets matched the release b
 - The [judge guide](JUDGES.md) walks through the public neuron activity, explains what private Studio adds and maps the lesson pipeline and Sarvam services. A worked teach-back example uses scripted answers. The playback table covers two fresh six-lesson batches and links to the four failed PDF follow-ups.
 - The [project description](SUBMISSION.md) and the README link to the interactive preview, public gallery and 90-second recording. The public example uses prepared tutor drawings and self-assessment.
 - [Tour production and verification](scripts/tour/README.md) cover the 1080p recording and both 15-second cuts. The checks compare audio with the existing lesson and verify complete playback, resolution, duration, waits and resets in Chrome. Only the three reviewed recordings are packaged for public viewing.
+
+## Private Studio tutor · 28 December 2026
+
+- Ask Chalk opens a quiet board at the saved time. The learner can submit a question by text or speak after pressing Start voice. The tutor uses the current phrase, earlier speech and the most recently revealed parts. At a scene cut it can use the previous scene's last line. The lesson frame stays in the browser. Follow-up questions guide the level of detail. Pointing is optional.
+- Teach back opens with a question in the lesson language. The learner can speak, finish and receive feedback, or type. Feedback centers on the selected scene and cites the completed transcript. Pause & review remains available for local practice without a tutor call.
+- The private tutor loads Excalidraw on demand. The Studio build serves the sketch fonts locally and removes the editor's external font fallback. The integrated Chrome test checks progressive ink against the audio signal, waiting for actual questions, interruptions, teach-back revision and returning to the saved time at 1.25×.
+- The planner introduces a familiar problem before technical vocabulary. The shared script carries prerequisites, transitions and example constraints into each spoken phrase. The director keeps each board focused on the current spoken example and reserves later discoveries for later cues. Repeated plan ideas trigger a new demonstration in the same script and illustration calls. Prior paid requests retain their existing inputs.
+- Verification passed with 953 Python tests, 88 Studio tests and 38 Convex tests. The offline Chrome suite exercised English and Hindi lessons and the question-first tutor with synthetic speech and simulated provider replies. A separate Chrome check held the saved classifier video at 0:02 without submitting the draft or opening a voice socket. An archived response rendered as a still on mount. Both previous lessons loaded, including the repeated fourth board in the six-board lesson. No new paid provider calls, public deployment or changes to saved videos. The quality of new model responses still needs live evaluation.
+
+
+## Private explainer pipeline and model comparison · 29 December 2026
+
+- [x] Private Studio requests and learning-path chapters retain the chosen author across Convex, worker dispatch, receipts and history. Legacy untagged jobs keep their original author. Nine Token Factory authors are available. See [model measurements and caveats](MODEL_BENCHMARK.md).
+- [x] Ported shared planning rules, scene direction, factual review, compiler, cue projection, annotation recovery, masking, timing, timeline review and packet publication. The speech and board now originate from the same approved scene. The public showcase stays static. The private worker continues using Bulbul, Saaras, Sarvam chat and vision, and Pruna.
+- [x] Verified the compiler against 36 source cases, and the reveal kernel against ten 1080p pixel-map samples. Offline checks rejected the six saved off-topic speech examples. These samples do not establish identical model outputs or pixel ownership on every new board.
+- [x] Independently encode ready scenes, attach actual scene clocks to the first segment, gate autoplay by supply forecast and measured browser buffer, and verify the final MP4 against approved HLS packets. FFmpeg and ffprobe are required on PATH. Frozen legacy bundles retain their old playback path.
+- [x] Full Python run passed 1,192 tests with one dependency deprecation warning. A subsequent 83-test subset covers timeout recovery and an additional late-scene regression. Studio passed 91 tests and Convex passed 44. Type checks, lint, formatter and whitespace checks passed. Fresh local Chrome tests are recorded separately from offline provider fixtures.
+- [ ] Consistent live playback under 30 seconds remains unverified. The latest fresh run encountered a slow optional vision call. Verify the new timeout against live provider latency, improve recovery of nested pixels, and review terminology and timing across languages before making broad quality claims.
+
+## General visual direction and cue ownership · 29 December 2026
+
+- [x] Reviewed narration and sampled frames from all ten local references, including closer checks at scene transitions. [Visual direction and verification notes](VISUAL_DIRECTION.md) links each technique to its implementation.
+- [x] Keep the shared worked example about layout and cue relationships. Preserve the reference board privately for copy detection. Isolate synapse-specific direction from unrelated, comparative, advanced and source-grounded lessons. Handle structured subject rules and short prose guidance.
+- [x] Project the focal relationship through the detailed board and compact artist request. Support eleven visual approaches and a free-form fallback. Preserve exact lettering case. Reproduced 16 previously submitted image prompts byte for byte across versions 0–3 with quality and prompt enhancement unchanged.
+- [x] Repair early reveal of moving and captured marks, and keep a host outline visible before shading. Recheck disjoint ownership and final image identity. Added checks for ambiguous evidence and nonbiological shapes.
+- [x] Ran two live authoring passes across five topics, including Hindi, with ten scene designs per pass. The second pass removed empty accuracy-list corrections. Overall direction corrections remained eight out of ten. These were text authoring checks with real compact request generation.
+- [x] Tested the quantitative mismatch path on a private copy of a failed visual example. A single edit can leave residual errors. The worker records the remaining measured discrepancy, preserves the original and does not buy another attempt. Final private MP4s are separate from the immutable Studio jobs.
+- [x] Completed Chrome playback of corrected neuron and fraction exports. No stalls occurred after playback began. The math video required manual inspection and one targeted image correction on the second board. Details and limitations are recorded in the verification notes.
+- [x] Final private build passed 1,310 Python tests. The only warning is the Starlette TestClient dependency deprecation. Ruff lint, formatting and Git whitespace checks passed. Both corrected MP4s preserve their original decoded narration. The private worker has been restarted. No public deployment or push was made.
+- [ ] Future evaluation should cover shape and scale differences across scenes, natural language in historical and technical explanations, source-specific accuracy, and the remaining high layout and duration correction rate. The 30-second fresh streaming target was not met in these live runs.
+
+## Private streaming performance · 29 December 2026
+
+- [x] Measure historical first playback and provider receipts separately. Added `scripts.compare_authoring` for reproducible, read-only comparisons.
+- [x] Shorten planning instructions without removing the language, notes, factual and subject rules. Preserve the frozen user brief and original model.
+- [x] Compile per-scene teaching moments, speech, illustration geometry and typed labels locally into the existing validated full director and artist contracts. Keep legacy paid requests replayable.
+- [x] Use one narration-only edit for duration issues after the board and subject pass validation. Preserve mixed-case notation, immutable pixels and high-risk review.
+- [x] Check ambiguous point ownership against whole components and OCR before considering a second selector. Compared 86 mask hashes across 11 archived boards.
+- [x] Deliver verified opening packets while the same encoder continues. Keep the completed-scene packet identity checks.
+- [x] Inspect two intermediate Chrome runs. A failed cue experiment was replaced. Two full videos started in 51.93 and 54.62 seconds, each with zero playback waits. One board needed a paid edit. Further work focuses on the gap between first delivery and actual playback.
+- [x] Benchmark fresh 60-second lessons in Chrome across four topics and two languages. The [streaming benchmark](STREAMING_BENCHMARK.md) lists the development iterations, the archived reference and the remaining quality issues. Nine of fourteen submissions completed, with median playback at 53.14 seconds and zero waits after playback started. The fastest start was 33.73 seconds.
+- [x] Replayed the exact duplicated heading from the final timeout locally. It now needs only a pacing correction. Left the original uncertain receipt alone. Verified 1,376 Python, 94 Studio and 44 Convex tests, the Studio build, lint and formatting. The local private worker is running with updated code.
+- [ ] Establish repeatable 30–40 second starts across subjects, improve numerical consistency and native-script lettering, and verify the final heading repair in a fresh run before release.
+
+## Two-minute teaching review · 29 December 2026
+
+- [x] Run the private Chrome observer against fresh 120-second requests. Keep each job's receipts, progress, MP4 and real playback events distinct.
+- [x] Review the first lesson from opening to closing. Identified misleading physical color changes, lost spatial relationships, a repeated spoken question and early fragments of a future label.
+- [x] Improve the transfer of evidence from lesson plan to scene direction, protect old paid requests and test first-pass direction.
+- [x] Inspect visual timing against source frames and word times. Recovered joined words and displaced subscripted labels from measured components on two real boards. Kept the source pixels intact.
+- [x] Compare all available Token Factory lesson authors on one common question and identical media settings. Separate non-authoring models, access restrictions, transport failures and incomplete lessons.
+- [x] Finish five distinct videos, inspect each with audio and frames and document what was and was not corrected in the [two-minute review](TWO_MINUTE_REVIEW.md).
+- [x] Run the automated checks and leave the private local worker ready.
+
+### Cross-topic results and corrections
+
+- [x] Compared nine eligible authors. Five complete benchmark MP4s played through in Chrome. Logged the incomplete runs separately. Two provisioned authors were unavailable and three catalog entries do not author lessons.
+- [x] Tested longer lessons on economics, sound, biology, heat transfer, geometry and climate. Reviewed sound and images. Rejected a persisted count mismatch on a garden grid. Updated the planning guidance on causal comparisons, large exact counts, and introducing quantities before using them.
+- [x] Recovered a split temperature reading and the separated end of a caption on actual boards. Preserved every source pixel, measured exact playback durations, and kept editorial fixes and paid requests separate.
+- [x] Use the Interactive author by default on new video requests. Keep all explicit model choices and prior paid request identities. Compare every enabled author on one common task. Keep the changed settings and revised trial separate.
+- [x] Align new spoken steps with actual drawing IDs. Replayed 30 original direction receipts offline. In four targeted tests all missing IDs were supplied, with one first-pass layout failure. Version 5 prevents duplicate caption instructions and converts unassigned handwriting rows to unlettered marks. Replayed 62 older board prompts byte-for-byte.
+- [x] Restore whole lettering inside a colored highlight on its spoken cue. Rechecked both revised boards with the original audio. The enlarged word recovered all 2,296 measured dark pixels on the instant text cue, up from 564. The third board's final hold fell from 11.20 to 6.92 seconds before mastering.
+- [x] Verified 1,440 Python tests, 94 Studio tests, 44 control tests, Studio build, lint and formatting. Verified five private MP4s at 120.00 seconds apiece through end of playback in Chrome. The delivery edits are offline. The five source jobs had a 65.954 s median first playback and no observed rebuffers. The 30–40 s goal is still open.
+
+## Private Studio composer and chat · 29 December 2026
+
+- [x] Keep PDF, lesson language, video length, voice input and send in both the welcome and follow-up composers. Remove introductory copy, feature lists, provider shortcuts and generation detail badges from chat. Keep the player controls, status messages and PDF disclosure.
+- [x] Save the selected explainer model in Settings → Director and use it for lessons, PDF explanations and path chapters. Leave image quality in Scene images and voice and pace in Narration. Retain the current question, language and length on unrelated saves. Older settings rows remain compatible.
+- [x] Verified the private build with 97 Studio tests, 58 Convex tests and 32 targeted Python tests. Chrome checked all 11 language selections at 320, 360, 390, 768 and 1365 pixels, all 12 model options, local preference persistence after reload, PDF and dictation flows, and pending submissions. Chat checks used simulated generating, failed and completed lessons. No paid generation or public deployment.

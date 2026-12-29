@@ -10,7 +10,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "uvicorn>=0.35,<1",
     "numpy>=2.1,<3",
-    "opencv-python>=4.10,<5",
+    "opencv-python-headless==5.1.0.95",
     "pillow>=11,<13",
     "pydantic>=2.11,<3",
     "python-dotenv>=1.1,<2",
@@ -24,6 +24,10 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8.4,<10", "ruff>=0.13,<1"]
+
+[tool.uv]
+# RapidOCR and the renderer must share one cv2 build.
+exclude-dependencies = ["opencv-python"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -19,11 +19,13 @@ _RETRYABLE = frozenset(
         "file",
         "heartbeat",
         "start",
+        "playable",
         "segment",
         "create",
         "paths",
         "path",
         "createPath",
+        "retryChapter",
         "finishPath",
     }
 )

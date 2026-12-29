@@ -52,6 +52,35 @@ def test_lease_lost_before_planning_does_not_reserve_a_paid_request(store, tmp_p
     assert not (tmp_path / "runs").exists()
 
 
+@pytest.mark.parametrize("status", [409, 503])
+def test_offline_replay_reports_conflicts_but_leaves_outages_to_watchdog(
+    store, monkeypatch, status
+):
+    def unpack(raw, run):
+        assets = run / "assets"
+        assets.mkdir(parents=True)
+        manifest = {"duration_samples": 24000, "sample_rate": 24000, "scenes": []}
+        (assets / "manifest.json").write_text(json.dumps(manifest))
+
+    def publish(op, **data):
+        if op == "segment":
+            raise ControlError(status)
+        if op == "fail":
+            store.calls.append(data)
+
+    store.call = publish
+    store.upload = lambda *_: {}
+    paid = Mock(side_effect=AssertionError("unexpected provider request"))
+    monkeypatch.setattr(worker, "generate", paid)
+    monkeypatch.setattr(worker, "unpack", unpack)
+    monkeypatch.setattr(worker, "render", lambda **kw: kw["on_segment"](0, b"segment", 1))
+    replay = {**JOB, "checkpoint": True, "attempt": 4, "title": "Orbit"}
+    assert not worker.process(store, replay, ENV)
+    paid.assert_not_called()
+    expected = [{**LEASE, "error": "render_failed"}] if status == 409 else []
+    assert store.calls == expected
+
+
 def test_delete_during_stream_releases_worker_for_new_plan(store, tmp_path, monkeypatch, orbit):
     sent = []
 

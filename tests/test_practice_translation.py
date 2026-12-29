@@ -135,7 +135,12 @@ async def test_private_language_switch_charges_only_one_explicit_action(monkeypa
 
     monkeypatch.setattr(live_gateway, "practice", practice)
     app = FastAPI()
-    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", transport=httpx.MockTransport(provider))
+    inference = worker(
+        ENV["CHALK_LIVE_SECRET"],
+        "private",
+        cerebras_key="private-ink",
+        transport=httpx.MockTransport(provider),
+    )
     live_gateway.install_live(
         app,
         Service(),

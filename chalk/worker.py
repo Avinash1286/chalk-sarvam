@@ -26,9 +26,14 @@ from .encode import GOP
 from .options import Generation
 from .path_worker import process_path
 from .render import render
-from .run import RunError, submit
+from .run import PlanRejected, RunError, submit
+from .wake import IdlePoll
 
 _PAID_LEASE_AGE = 0.25
+
+
+class _LostLease(ControlError):
+    """A heartbeat was interrupted or fenced. Only the coordinator can recover it."""
 
 
 @contextmanager
@@ -47,12 +52,14 @@ def renewing(service, lease):
                 if not lost.is_set() and time.monotonic() - renewed >= max_age:
                     try:
                         service.call("heartbeat", **lease)
-                    except ControlError:
+                    except ControlError as exc:
                         lost.set()
+                        if exc.status in (409, 503):
+                            raise _LostLease(exc.status) from exc
                         raise
                     renewed = time.monotonic()
         if lost.is_set():
-            raise ControlError(409)
+            raise _LostLease(409)
 
     def beat():
         while not stop.wait(9):
@@ -76,6 +83,7 @@ def generate(env, raw, root, run_id, check, start_stream):
         raise RunError("Provider requests are disabled.")
     credentials = {**dotenv_values(".env", encoding="utf-8-sig", interpolate=False), **env}
     sarvam = credentials.get("SARVAM_API_KEY")
+    cerebras = credentials.get("CEREBRAS_API_KEY") or ""
     pruna = credentials.get("PRUNA_API_KEY")
     if not sarvam or not pruna:
         raise RunError("Provider credentials required.")
@@ -96,6 +104,7 @@ def generate(env, raw, root, run_id, check, start_stream):
         plan = submit(
             brief,
             key=sarvam,
+            cerebras_key=cerebras,
             root=root,
             run_id=run_id,
             client=client,
@@ -107,11 +116,22 @@ def generate(env, raw, root, run_id, check, start_stream):
             run_id=run_id,
             client=client,
             sarvam_key=sarvam,
+            cerebras_key=cerebras,
             pruna_key=pruna,
             voice=options.voice,
             quality=options.quality,
+            incremental=True,
             opening=lambda clock, slots: start_stream(
-                plan.title, {**clock, "settings": {"language": options.language}}, slots
+                plan.title,
+                {
+                    **clock,
+                    "settings": {
+                        "language": options.language,
+                        "voice": options.voice,
+                        "pipeline": "v15",
+                    },
+                },
+                slots,
             ),
         )
         return plan.title
@@ -135,8 +155,9 @@ def _publisher(service, lease, check):
 
         scenes = {}
 
-        def on_scene(start_frame, cue_map):
-            scenes.setdefault(start_frame // GOP, []).append(cue_map)
+        def on_scene(start_frame, cue_map, *, segment=None):
+            index = start_frame // GOP if segment is None else segment
+            scenes.setdefault(index, []).append(cue_map)
 
         def send(index, data, duration, maps):
             check()
@@ -144,8 +165,12 @@ def _publisher(service, lease, check):
             # Keep even unusually dense imported scenes under the 128 KiB
             # control transport limit. Playback can proceed without a map.
             extra = {}
-            if maps and len(json.dumps(maps, ensure_ascii=False).encode()) <= 120 * 1024:
-                extra["cueMaps"] = maps
+            if maps:
+                if len(json.dumps(maps, ensure_ascii=False).encode()) <= 120 * 1024:
+                    extra["cueMaps"] = maps
+                elif "endMs" in maps[0]:
+                    # Preserve cuts even for boards above the interactive map budget.
+                    extra["cueMaps"] = [{**maps[0], "cues": [], "regions": []}]
             service.call("segment", **lease, index=index, duration=duration, file=file, **extra)
 
         def queue(index, data, duration):
@@ -177,6 +202,8 @@ def process(service, job, env, threads=2):
                     scenes = json.loads((run / "plan.json").read_bytes())["scenes"]
                     if scenes and scenes[0].get("source_ids"):
                         extra["sourceIds"] = [s["source_ids"] for s in scenes]
+                if meta.get("incremental") or meta.get("settings", {}).get("pipeline") == "v15":
+                    extra["incremental"] = True
                 service.call(
                     "start",
                     **lease,
@@ -203,6 +230,7 @@ def process(service, job, env, threads=2):
                         live=(clock, slots),
                         on_segment=queue,
                         on_scene=on_scene,
+                        on_playable=lambda: service.call("playable", **lease),
                     )
 
                 if fresh:
@@ -221,7 +249,9 @@ def process(service, job, env, threads=2):
                     reason = "render_failed"
                     if video is None:
                         raise RunError("Missing preview timeline.")
-                    video.result()
+                    result = video.result()
+                    if result["audio_sha256"] != meta["audio_sha256"]:
+                        raise RunError("Published scenes differ from the lesson narration.")
                 else:
                     review = unpack(raw, run)
                     del raw
@@ -242,6 +272,7 @@ def process(service, job, env, threads=2):
                         threads=threads,
                         on_segment=queue,
                         on_scene=on_scene,
+                        on_playable=lambda: service.call("playable", **lease),
                     )
             check()
             reason = "storage_failed"
@@ -251,12 +282,16 @@ def process(service, job, env, threads=2):
                 preview = service.upload(poster(run), "image/jpeg")
             service.call("finish", **lease, file=final, **({"poster": preview} if preview else {}))
             return True
+    except PlanRejected:
+        reason = "plan_invalid"
     except ControlError as exc:
-        # Stale leases cannot change newer results. On transport loss let the
-        # durable watchdog fence us and requeue only a replayable render.
-        if exc.status in (409, 503):
+        # A transport outage or missed heartbeat belongs to the watchdog.
+        # An active 409 can also mean a conflicting timeline or segment hash.
+        # Report it once. The fail mutation independently rejects stale leases.
+        if isinstance(exc, _LostLease) or exc.status == 503:
             return False
-        reason = "storage_failed"
+        if exc.status != 409:
+            reason = "storage_failed"
     except Exception as exc:
         # Provider exceptions can carry private URLs or the original prompt.
         print(f"Worker stopped at {reason} ({type(exc).__name__})", flush=True)
@@ -275,6 +310,7 @@ def start_analysis(service, env, operation, process_claim, *, transport=None):
     if not key:
         return lambda: None
     stop = Event()
+    idle = IdlePoll(env, 1, stop)
 
     def listen():
         while not stop.is_set():
@@ -283,7 +319,7 @@ def start_analysis(service, env, operation, process_claim, *, transport=None):
                 if claim:
                     process_claim(service, claim, key, transport=transport)
                 else:
-                    stop.wait(1)
+                    idle.wait()
             except ControlError:
                 stop.wait(2)
 
@@ -312,6 +348,7 @@ def main():
     _reader()  # Preload the recognizer once, before the first lease.
     service = Control(env, "worker")
     name = secrets.token_hex(12)
+    idle = IdlePoll(env, 0.5)
     stop_dictation = start_dictation(service, env)
     stop_documents = start_analysis(service, env, "claimDocument", process_document)
     stop_paths = start_analysis(service, env, "claimPath", process_path)
@@ -326,7 +363,7 @@ def main():
                 time.sleep(2)
                 continue
             if not job:
-                time.sleep(0.5)
+                idle.wait()
                 continue
             ok = process(service, job, env, args.threads)
             print("Verified movie published." if ok else "Job did not finish.", flush=True)

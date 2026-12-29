@@ -17,6 +17,7 @@ from .accounts import Key, browser_write
 from .control import ControlError
 from .languages import Language
 from .paid import STT, digest
+from .wake import IdlePoll, notify_workers
 
 _RATE = 16_000
 _MAX_WAV = 44 + 26 * _RATE * 2
@@ -75,6 +76,7 @@ def install_dictation(app, service, env, auth):
                     audio=base64.b64encode(wav).decode("ascii"),
                     sha256=digest(wav),
                 )
+                notify_workers(env)
                 while True:
                     await asyncio.sleep(0.25)
                     row = await run_in_threadpool(
@@ -144,6 +146,7 @@ def start_dictation(service, env, *, transport=None):
     if not key or not key.isascii() or not key.isprintable() or " " in key:
         return lambda: None
     stop = Event()
+    idle = IdlePoll(env, 0.6, stop, max_idle=8)
 
     def listen():
         with httpx.Client(
@@ -155,7 +158,7 @@ def start_dictation(service, env, *, transport=None):
             while not stop.is_set():
                 try:
                     if not _process_one(service, client, key):
-                        stop.wait(0.6)
+                        idle.wait()
                 except ControlError:
                     # A lost submission or receipt is never put back on the queue.
                     stop.wait(2)

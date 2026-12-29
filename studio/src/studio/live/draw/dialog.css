@@ -1,0 +1,68 @@
+/* The classroom must have a definite size in-app and in native fullscreen. */
+.dl-inline {
+  container: classroom / size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: #1e1b3a;
+}
+.dl-inline:is(:fullscreen, .dl-immersive) {
+  position: fixed;
+  inset: var(--board-top, 0) 0 0;
+  z-index: 100;
+  width: 100vw;
+  height: var(--board-height, 100dvh);
+  background: #fff;
+  isolation: isolate;
+}
+/* Native fullscreen forces a 100% box. Reserve the covered area inside it. */
+.dl-inline:fullscreen {
+  padding-block: var(--board-top, 0px)
+    max(0px, 100dvh - var(--board-height, 100dvh) - var(--board-top, 0px));
+}
+.dl-inline > .chalk-draw[aria-hidden="true"] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.dl-inline .dl-opening {
+  margin: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: center;
+  align-items: center;
+  align-content: center;
+  text-align: center;
+  padding: 16px;
+  overflow: auto;
+  height: 100%;
+}
+.dl-inline .dl-opening button {
+  padding: 10px;
+  border: 1px solid #ddd7f4;
+  border-radius: 12px;
+  background: white;
+}
+.dl-inline .chalk-reference .point-overlay button {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: auto;
+  cursor: crosshair;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.dl-inline
+  .chalk-reference
+  .point-overlay
+  button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: #6c4be522;
+  box-shadow: inset 0 0 0 2px #6951ed;
+}

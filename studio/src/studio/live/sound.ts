@@ -7,7 +7,7 @@ function packets(send: (pcm: ArrayBuffer) => void) {
   const size = (inputRate / 10) * 2;
   let frame = new DataView(new ArrayBuffer(size));
   let offset = 0;
-  return (samples: Float32Array) => {
+  function feed(samples: Float32Array) {
     for (const sample of samples) {
       const value = Math.min(1, Math.max(-1, sample));
       frame.setInt16(
@@ -22,13 +22,12 @@ function packets(send: (pcm: ArrayBuffer) => void) {
         offset = 0;
       }
     }
-  };
+  }
+  // Unused bytes in the last packet are already zero-filled PCM silence.
+  return { feed, tail: () => (offset ? frame.buffer : undefined) };
 }
 
-function phrase(context: AudioContext, encoded: string) {
-  const bytes = atob(encoded);
-  if (!bytes.length || bytes.length % 2)
-    throw new DOMException("Incomplete speech audio.", "DataError");
+function phrase(context: AudioContext, bytes: string) {
   const buffer = context.createBuffer(1, bytes.length / 2, voiceRate);
   const samples = buffer.getChannelData(0);
   for (let i = 0; i < samples.length; i++) {
@@ -38,10 +37,44 @@ function phrase(context: AudioContext, encoded: string) {
   return buffer;
 }
 
+// Sarvam sends signed PCM16 little-endian samples without a container. Keep
+// those exact samples for the browser's native pitch-preserving media player.
+function speechFile(bytes: string) {
+  const wav = new Uint8Array(44 + bytes.length);
+  const view = new DataView(wav.buffer);
+  const encoder = new TextEncoder();
+  wav.set(encoder.encode("RIFF"), 0);
+  view.setUint32(4, wav.length - 8, true);
+  wav.set(encoder.encode("WAVEfmt "), 8);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, voiceRate, true);
+  view.setUint32(28, voiceRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  wav.set(encoder.encode("data"), 36);
+  view.setUint32(40, bytes.length, true);
+  for (let i = 0; i < bytes.length; i++) wav[i + 44] = bytes.charCodeAt(i);
+  return new Blob([wav], { type: "audio/wav" });
+}
+
+type Playback = {
+  stop: () => void;
+  pause: () => void;
+  resume: () => void;
+  setRate: () => void;
+  setMuted: () => void;
+};
+
 export class LiveSound {
   private output?: AudioContext;
   private capture?: AbortController;
-  private interrupt?: () => void;
+  private tail?: () => ArrayBuffer | undefined;
+  private playing?: Playback;
+  private paused = false;
+  private muted = false;
+  private rate = 1;
 
   // Invoke from the learner's click, before waiting for network responses.
   async unlock() {
@@ -122,9 +155,10 @@ export class LiveSound {
         onError();
       };
       track.onended = node.onprocessorerror = node.port.onmessageerror = fail;
-      const feed = packets((pcm) => {
+      const { feed, tail } = packets((pcm) => {
         if (!signal.aborted) onChunk(pcm);
       });
+      this.tail = tail;
       node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
         if (signal.aborted) return;
         try {
@@ -141,79 +175,186 @@ export class LiveSound {
   }
 
   stopListening() {
+    const tail = this.tail?.();
+    this.tail = undefined;
     this.capture?.abort();
     this.capture = undefined;
+    return tail;
   }
 
   async play(pcmBase64: string, progress: (fraction: number) => void) {
-    this.stop();
+    this.playing?.stop();
     const context = this.output;
     if (context?.state !== "running")
       throw new DOMException(
         "Enable sound before playback.",
         "NotAllowedError",
       );
-    const audio = phrase(context, pcmBase64);
-    const source = context.createBufferSource();
-    source.buffer = audio;
-    source.connect(context.destination);
-    const start = context.currentTime;
+    const bytes = atob(pcmBase64);
+    if (!bytes.length || bytes.length % 2)
+      throw new DOMException("Incomplete speech audio.", "DataError");
+    const duration = bytes.length / (2 * voiceRate);
 
     await new Promise<void>((resolve, reject) => {
       let frame = 0;
-      const finish = (ended: boolean) => {
-        if (this.interrupt !== stop) return;
-        this.interrupt = undefined;
-        cancelAnimationFrame(frame);
+      let start = 0;
+      let offset = 0;
+      let source: AudioBufferSourceNode | undefined;
+      let buffer: AudioBuffer | undefined;
+      let media: HTMLAudioElement | undefined;
+      let url: string | undefined;
+      let attempt = 0;
+      const clock = () =>
+        context.getOutputTimestamp?.().contextTime ?? context.currentTime;
+
+      const release = (ended = false) => {
+        if (!source) return;
         source.onended = null;
         if (!ended) source.stop();
         source.disconnect();
-        if (ended) report(1);
-        resolve();
+        source = undefined;
       };
-      const stop = () => finish(false);
-      const report = (fraction: number) => {
+      const finish = (ended: boolean, error?: unknown) => {
+        if (this.playing !== playback) return;
+        this.playing = undefined;
+        cancelAnimationFrame(frame);
+        release(ended);
+        if (media) {
+          media.onended = media.onerror = null;
+          media.pause();
+          media.removeAttribute("src");
+          media.load();
+        }
+        if (url) URL.revokeObjectURL(url);
+        if (error) return reject(error);
         try {
-          progress(fraction);
+          if (ended) progress(1);
+          resolve();
         } catch (error) {
           reject(error);
-          stop();
         }
       };
       const tick = () => {
-        if (this.interrupt !== stop) return;
-        // Animation frames can be delayed. Sample the audio clock on each
-        // frame instead of advancing the drawing by a fixed time increment.
-        const clock =
-          context.getOutputTimestamp?.().contextTime ?? context.currentTime;
-        const fraction = Math.max(0, (clock - start) / audio.duration);
-        if (fraction < 1) {
+        if (this.playing !== playback || this.paused) return;
+        // Sample the actual audio position, including during a rate change,
+        // rather than estimating how far speech advanced between frames.
+        const position = media ? media.currentTime : clock() - start;
+        try {
           frame = requestAnimationFrame(tick);
-          report(fraction);
+          progress(Math.min(1, Math.max(offset, position) / duration));
+        } catch (error) {
+          finish(false, error);
         }
       };
-      this.interrupt = stop;
-      source.onended = () => finish(true);
-      try {
-        source.start(start);
-      } catch (error) {
-        this.interrupt = undefined;
-        source.onended = null;
-        source.disconnect();
-        reject(error);
-        return;
-      }
-      tick();
+      const pause = () => {
+        cancelAnimationFrame(frame);
+        attempt++;
+        if (media) media.pause();
+        if (source) {
+          offset = Math.min(duration, Math.max(offset, clock() - start));
+          release();
+        }
+      };
+      const resume = () => {
+        if (this.paused || this.playing !== playback) return;
+        if (offset >= duration) return finish(true);
+        try {
+          // Preserve low latency at native speed. Once speed is changed, use
+          // the media clock for the rest of this phrase, even back at 1×.
+          if (this.rate !== 1 && !media) {
+            url = URL.createObjectURL(speechFile(bytes));
+            media = new Audio(url);
+            media.preservesPitch = true;
+            media.onended = () => finish(true);
+            media.onerror = () =>
+              finish(false, new Error("Speech unavailable"));
+            media.currentTime = offset;
+          }
+          if (media) {
+            media.muted = this.muted;
+            media.playbackRate = this.rate;
+            const id = ++attempt;
+            media.play().catch((error) => {
+              if (attempt === id) finish(false, error);
+            });
+          } else {
+            buffer ??= phrase(context, bytes);
+            const node = context.createBufferSource();
+            node.buffer = buffer;
+            if (!this.muted) node.connect(context.destination);
+            node.onended = () => {
+              if (source === node) finish(true);
+            };
+            const now = context.currentTime;
+            start = now - offset;
+            node.start(now, offset);
+            source = node;
+          }
+          tick();
+        } catch (error) {
+          finish(false, error);
+        }
+      };
+      const playback: Playback = {
+        stop: () => finish(false),
+        pause,
+        resume,
+        setRate: () => {
+          if (media) media.playbackRate = this.rate;
+          else if (source) {
+            pause();
+            resume();
+          }
+        },
+        setMuted: () => {
+          if (media) media.muted = this.muted;
+          if (source) {
+            if (this.muted) source.disconnect(context.destination);
+            else source.connect(context.destination);
+          }
+        },
+      };
+      this.playing = playback;
+      resume();
     });
   }
 
+  pause() {
+    if (this.paused) return;
+    this.paused = true;
+    this.playing?.pause();
+  }
+
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.playing?.resume();
+  }
+
+  setRate(rate: number) {
+    if (!Number.isFinite(rate)) return;
+    const next = Math.min(2, Math.max(0.75, rate));
+    if (next === this.rate) return;
+    this.rate = next;
+    this.playing?.setRate();
+  }
+
+  setMuted(muted: boolean) {
+    if (this.muted === muted) return;
+    this.muted = muted;
+    this.playing?.setMuted();
+  }
+
   stop() {
-    this.interrupt?.();
+    this.paused = false;
+    this.playing?.stop();
   }
 
   close() {
     this.stop();
     this.stopListening();
+    this.muted = false;
+    this.rate = 1;
     if (this.output) void this.output.close();
     this.output = undefined;
   }

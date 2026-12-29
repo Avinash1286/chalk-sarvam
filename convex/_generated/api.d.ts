@@ -15,6 +15,7 @@ import type * as dictation from "../dictation.js";
 import type * as dictationSchema from "../dictationSchema.js";
 import type * as documents from "../documents.js";
 import type * as http from "../http.js";
+import type * as jobState from "../jobState.js";
 import type * as jobs from "../jobs.js";
 import type * as learning from "../learning.js";
 import type * as paths from "../paths.js";
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   dictationSchema: typeof dictationSchema;
   documents: typeof documents;
   http: typeof http;
+  jobState: typeof jobState;
   jobs: typeof jobs;
   learning: typeof learning;
   paths: typeof paths;

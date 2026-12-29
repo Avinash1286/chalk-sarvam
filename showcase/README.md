@@ -49,6 +49,27 @@ node showcase/gallery-check.mjs https://chalk-sarvam.vercel.app
 
 ## Publish
 
+For the launch page, set `VITE_SHOWCASE_DEMO=1` **before** building. The poster opens the Hindi demo with English subtitles. Only the poster loads until the visitor presses play. Set `VITE_JUDGE_URL` to the HTTPS sign-in page of a separate, access-controlled Studio to show **Judge sign in**. Leave it unset to hide the link. Everyone can read the URL, so never include credentials or tokens. The static gallery has no generation endpoint. Studio must enforce authentication independently.
+
+Use this PowerShell release sequence with the reviewed film in the ignored `outputs/launch` folder. Omit the judge URL line if the private Studio is offline. The optional tour pack also requires the three recordings described below.
+
+~~~powershell
+$env:VITE_SHOWCASE_DEMO = '1'
+$env:VITE_JUDGE_URL = 'https://studio.example.org/'
+$env:VITE_JUDGE_END = '2027-01-05T16:55:00Z'
+npm run build:gallery
+uv run --frozen python showcase/tourpack.py
+ffmpeg -v error -y -ss 3.15 -i outputs/launch/Chalk-AI-Sarvam-Hindi.mp4 -frames:v 1 -vf scale=1280:720:flags=lanczos -q:v 2 outputs/launch/demo-cover.jpg
+ffmpeg -v error -y -i outputs/launch/Chalk-AI-Sarvam-Hindi.mp4 -map 0:s:0 -c:s webvtt outputs/launch/demo.vtt
+Copy-Item outputs/launch/Chalk-AI-Sarvam-Hindi.mp4 showcase/gallery-dist/demo.mp4
+Copy-Item outputs/launch/demo-cover.jpg,outputs/launch/demo.vtt showcase/gallery-dist/
+npm run test:gallery -- --screenshots
+~~~
+
+Replace the example HTTPS origin with your Studio URL. The optional VITE_JUDGE_END value uses UTC with whole seconds and a trailing Z. Set it to the end of the judging window to hide the link even on open pages. Without an end time the link remains visible. The browser clock controls visibility only. Enforce the actual deadline on the server as well.
+
+Verify the sign-in destination separately in a private browser. The gallery check tests playback, captions, closing the player, navigation and public request isolation without visiting the sign-in page. Without the optional launch flag, the existing lesson preview and guided activity still work.
+
 The release also offers a [90-second walkthrough](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Guided-Tour.mp4) and two short clips, [Trace the signal](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Trace-the-Signal.mp4) and [Calcium](https://chalk-sarvam.vercel.app/demo/Chalk-AI-Calcium.mp4). These are recordings of public examples. All activities in Explore work independently of the three videos.
 
 To include the approved walkthroughs in a release, keep the three MP4s in the ignored `outputs/jury28/` folder, run `uv run --frozen python showcase/tourpack.py` **after** the full gallery build and repeat the gallery checks. The script verifies all three SHA-256 digests before copying any recording to `demo/`. Rebuilding the gallery clears this folder. Do not publish other output directories.

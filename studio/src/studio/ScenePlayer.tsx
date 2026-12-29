@@ -4,12 +4,15 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import type Hls from "hls.js";
 import { StudyGuide } from "./StudyGuide";
-import { BookOpen, Presentation } from "lucide-react";
+import { BookOpen, Presentation, PenLine } from "lucide-react";
 import { newSession } from "./live/lesson";
-import { Moment } from "./live/ReviewPanel";
+import { LiveSound } from "./live/sound";
+import { InlineTutor, Moment, type ReviewMode } from "./live/ReviewPanel";
+import { LessonViews } from "./LessonViews";
 import { teachOutcome, visualOutcome } from "./revision";
 import { hold, type Pause } from "./live/moment";
 import { loadHls, workerPath } from "./hls";
@@ -32,10 +35,14 @@ type Issue = "unsupported" | "playback";
 
 export function ScenePlayer({
   tutorEnabled,
+  onEnterTutor,
+  children,
   job,
   playback,
 }: {
   tutorEnabled: boolean;
+  onEnterTutor: () => void;
+  children: (player: ReactNode) => ReactNode;
   job: VideoJob;
   playback: SubmittedPlayback | null;
 }) {
@@ -56,20 +63,40 @@ export function ScenePlayer({
   const held = useRef<Pause | null>(null);
   const replaying = useRef(false);
   const [review, setReview] = useState<Pause | null>(null);
-  const [teaching, setTeaching] = useState(false);
-  function pauseHere(teach = false, requestedMs?: number) {
+  const [mode, setMode] = useState<ReviewMode>("review");
+  const [tutorPause, setTutorPause] = useState<Pause | null>(null);
+  const wasPlaying = useRef(false);
+  const asking = mode === "ask" && review !== null;
+  const [sound] = useState(() => new LiveSound());
+  useLayoutEffect(() => () => sound.close(), [sound]);
+  function pauseHere(action: ReviewMode = "review", requestedMs?: number) {
     const video = videoRef.current!;
-    if (playback && video.readyState < video.HAVE_CURRENT_DATA) return;
-    playback?.claim();
-    held.current = hold(video, job.published_seconds, requestedMs);
-    setTeaching(teach);
+    if (held.current) {
+      // A short review may be replaying the preceding line. Always ask
+      // about the original bookmark, not the moving replay position.
+      if (action !== "ask" || mode !== "review") return;
+      replaying.current = false;
+      held.current.restore();
+    } else {
+      if (playback && video.readyState < video.HAVE_CURRENT_DATA) return;
+      playback?.claim();
+      wasPlaying.current = !video.paused && !video.ended;
+      held.current = hold(video, job.published_seconds, requestedMs);
+    }
+    if (action === "ask") {
+      onEnterTutor();
+      setTutorPause(held.current);
+    }
+    setMode(action);
     setOpening(false);
     setReview(held.current);
   }
-  function leave(resume: boolean) {
+  function leave(resume: boolean, keepBoard = false) {
     const pause = held.current;
     if (!pause) return;
     replaying.current = false;
+    sound.close();
+    if (mode === "ask" && !keepBoard) setTutorPause(null);
     pause.release();
     held.current = null;
     setReview(null);
@@ -139,7 +166,7 @@ export function ScenePlayer({
       frameAt(video, request.atMs)
     ) {
       target.current = null;
-      pauseHere(request.mode === "teach", request.atMs);
+      pauseHere(request.mode, request.atMs);
       return;
     }
     firstBatch.current = observePublication(firstBatch.current, job);
@@ -381,7 +408,9 @@ export function ScenePlayer({
   const prefix =
     Math.floor(available / 60) + ":" + String(available % 60).padStart(2, "0");
   const waitingForScenes = live && waiting && isActive(job);
-  return (
+  const canAsk =
+    !issue && job.published_seconds > 0 && (!playback || frameReady);
+  const player = (
     <div className="space-y-2">
       <div className="relative overflow-hidden rounded-2xl border border-border bg-black shadow-sm">
         <div ref={host} />
@@ -397,9 +426,10 @@ export function ScenePlayer({
           </div>
         ) : null}
       </div>
-      {review ? (
+      {review && mode !== "ask" ? (
         <Moment
-          teaching={teaching}
+          mode={mode}
+          sound={sound}
           onTeachBack={(result) =>
             void memory.save(job.id, teachOutcome(result))
           }
@@ -415,31 +445,43 @@ export function ScenePlayer({
       ) : (
         !issue &&
         job.published_seconds > 0 && (
-          <div className="moment-row">
-            <button
-              className="moment-launch"
-              type="button"
-              onClick={() => pauseHere()}
-              disabled={Boolean(playback) && !frameReady}
-            >
-              <BookOpen size={16} /> Pause &amp; review
-            </button>
+          <div className="moment-row moment-actions">
+            {tutorEnabled && (
+              <button
+                className="moment-launch moment-ask"
+                type="button"
+                title="Pause to ask a question by text or voice"
+                onClick={() => pauseHere("ask")}
+                disabled={Boolean(playback) && !frameReady}
+              >
+                <PenLine size={16} /> Ask Chalk
+              </button>
+            )}
             {tutorEnabled &&
               job.status === "ready" &&
               job.sceneEnds.length > 0 && (
                 <button
                   className="moment-launch"
                   type="button"
-                  onClick={() => pauseHere(true)}
+                  aria-haspopup="dialog"
+                  onClick={() => pauseHere("teach")}
                   disabled={Boolean(playback) && !frameReady}
                 >
                   <Presentation size={16} /> Teach back
                 </button>
               )}
+            <button
+              className="moment-launch moment-review"
+              type="button"
+              onClick={() => pauseHere()}
+              disabled={Boolean(playback) && !frameReady}
+            >
+              <BookOpen size={16} /> Pause &amp; review
+            </button>
           </div>
         )
       )}
-      {review ? (
+      {review && !asking ? (
         <SaveForReview key={review.atMs} job={job.id} atMs={review.atMs} />
       ) : (
         job.status === "ready" && <SaveForReview job={job.id} />
@@ -506,5 +548,34 @@ export function ScenePlayer({
         </p>
       ) : null}
     </div>
+  );
+  const video = children(player);
+  if (!tutorEnabled) return video;
+  return (
+    <LessonViews
+      video={video}
+      canAsk={canAsk}
+      asking={asking}
+      switchView={(liveTutor) => {
+        if (liveTutor) pauseHere("ask");
+        else leave(wasPlaying.current, true);
+      }}
+      tutor={
+        tutorPause && (
+          <InlineTutor
+            active={asking}
+            jobId={job.id}
+            session={session}
+            pause={tutorPause}
+            leave={(resume) => leave(resume, true)}
+            onTeachBack={
+              job.status === "ready" && job.sceneEnds.length
+                ? (result) => void memory.save(job.id, teachOutcome(result))
+                : undefined
+            }
+          />
+        )
+      }
+    />
   );
 }

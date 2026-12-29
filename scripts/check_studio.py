@@ -112,7 +112,7 @@ def main():
             for t in args.topic or []
         ]
     except ValueError:
-        parser.error("Each topic must contain 8-2000 characters of text.")
+        parser.error("Each topic must contain nonblank text of up to 2,000 characters.")
     env = settings()
     require_isolated_backend(env)
     if not Path("studio/dist/index.html").is_file():

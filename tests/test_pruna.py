@@ -195,3 +195,55 @@ def test_invalid_images_never_published(tmp_path, monkeypatch):
         generate(tmp_path, [SUCCESS, image_response(png())], calls)
     assert not (tmp_path / "board.png").exists()
     assert sum(r.method == "POST" for r in calls) == 1
+
+
+def test_unavailable_uploaded_edit_preserves_the_original_once(tmp_path):
+    original = png()
+    calls = []
+    failure = {
+        "status": "failed",
+        "status_code": 500,
+        "message": "Prediction failed",
+        "error": "Input validation error: 500 Server Error: Internal Server Error for url: https://example.invalid/file",
+        "moderation": None,
+    }
+    replies = [{"id": "input"}, ACCEPT, failure]
+
+    def respond(request):
+        assert request.url.host == "api.pruna.ai"
+        calls.append(request.method)
+        return httpx.Response(200, json=replies.pop(0))
+
+    target = tmp_path / "image-edit"
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+
+        def submit():
+            return pruna.generate(
+                client=client,
+                key=KEY,
+                prompt=PROMPT,
+                quality="high",
+                directory=target,
+                original=original,
+            )
+
+        assert submit() == submit() == original
+        assert calls == ["POST", "POST", "GET"]
+        assert not (target / "board.png").exists()
+        record = receipt(target)
+        assert record["status"] == "failed"
+        status = target / "status.json"
+        for change in [
+            {"moderation": "blocked"},
+            {"id": "p-2"},
+            {"status_code": 422},
+            {"status": "processing"},
+            {"error": "Policy violation"},
+            {"output": "unknown"},
+        ]:
+            status.write_text(json.dumps({**failure, **change}), encoding="utf8")
+            updated = dict(record, failure_sha256=pruna.digest(status.read_bytes()))
+            assert not pruna._terminal_edit_failure(target, updated)
+        with pytest.raises(RunError):
+            submit()
+        assert len(calls) == 3

@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from zipfile import ZipFile
 
 if __package__ is None:  # python scripts/verify_local.py
@@ -291,9 +291,15 @@ def check_backend(src, run):
 
 @contextmanager
 def verification_directory(local):
-    directory = TemporaryDirectory(prefix="verify-", dir=local)
+    # npm can create nested dependency paths past MAX_PATH. Let tempfile handle
+    # those during cleanup, but keep ordinary paths for Git, npm and Chrome.
+    root = Path(local if local is not None else gettempdir()).resolve()
+    parent = str(root)
+    if WINDOWS and not parent.startswith("\\\\"):
+        parent = "\\\\?\\" + parent
+    directory = TemporaryDirectory(prefix="verify-", dir=parent)
     try:
-        yield Path(directory.name)
+        yield root / Path(directory.name).name
     finally:
         # Windows can briefly retain the executable handle after TerminateJobObject.
         # Retry only cleanup of our own export. Never suppress a failed check.
