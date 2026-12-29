@@ -17,6 +17,7 @@ from .delivery import Movies
 from .dictation import install_dictation
 from .documents import install_documents, material
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
+from .learning_agent.gateway import install_coach
 from .live_context import context_at
 from .live_gateway import enabled, install_live
 from .live_voice import gateway_listen
@@ -115,6 +116,7 @@ def create_app(env=None, *, control=None):
 
     install_documents(app, service, env, auth)
     install_revision(app, service, auth)
+    install_coach(app, service, env, auth)
     install_dictation(app, service, env, auth)
     install_live(app, service, env, auth)
     gateway_listen(app, service, env, accounts, hosted)

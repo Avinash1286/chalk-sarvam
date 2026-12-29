@@ -1,0 +1,224 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
+import { request } from "./api";
+
+type Message = { role: "user" | "assistant"; text: string };
+type State = { enabled: boolean; history: Message[] };
+
+async function stream(
+  message: string,
+  signal: AbortSignal,
+  onText: (text: string) => void,
+) {
+  const response = await fetch("/v1/coach/turn", {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "error",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Chalk-Request": "studio-v1",
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+    body: JSON.stringify({ message }),
+  });
+  if (!response.ok || !response.body) throw Error();
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) throw Error();
+      const lines = (buffer + chunk.value).split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === "text") onText(event.text);
+        if (event.type === "done") return;
+        if (event.type === "error") throw Error();
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function Coach() {
+  const [state, show] = useState<State>();
+  const [message, setMessage] = useState("");
+  const [partial, update] = useState("");
+  const [busy, working] = useState(false);
+  const [error, report] = useState("");
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => {
+    let active = true;
+    void request<State>("coach")
+      .then((value) => {
+        if (active) show(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      running.current?.abort();
+    };
+  }, []);
+  if (!state?.enabled) return null;
+  const history = state.history;
+  async function send() {
+    const text = message.trim();
+    if (!text || running.current || busy) return;
+    const controller = (running.current = new AbortController());
+    working(true);
+    report("");
+    update("");
+    let answer = "";
+    try {
+      await stream(text, controller.signal, (delta) => {
+        answer += delta;
+        update(answer);
+      });
+      show({
+        enabled: true,
+        history: [
+          ...history.slice(-14),
+          { role: "user", text },
+          { role: "assistant", text: answer },
+        ],
+      });
+      setMessage("");
+    } catch {
+      report(
+        controller.signal.aborted
+          ? "Stopped."
+          : "The coach couldn’t finish. Your saved lessons are still available.",
+      );
+    } finally {
+      running.current = null;
+      working(false);
+      update("");
+    }
+  }
+  async function reset() {
+    if (
+      busy ||
+      !confirm(
+        "Clear this coach conversation? Your lessons and revision cards will stay.",
+      )
+    )
+      return;
+    working(true);
+    report("");
+    try {
+      await request("coach", "DELETE");
+      show({ enabled: true, history: [] });
+      setMessage("");
+    } catch {
+      report("Couldn’t confirm deletion. Please try again.");
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <section
+      aria-label="Learning coach"
+      className="rounded-2xl border bg-card p-4 sm:p-5 space-y-3"
+    >
+      <header className="flex items-center gap-2">
+        <BookOpenCheck size={19} />
+        <h2 className="font-semibold">Learning coach</h2>
+        {history.length > 0 && (
+          <button
+            type="button"
+            className="ml-auto rounded-xl p-2 hover:bg-muted"
+            aria-label="Reset coach"
+            title="Reset coach"
+            onClick={reset}
+            disabled={busy}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+      </header>
+      {history.length > 2 && (
+        <details>
+          <summary className="text-xs text-muted-foreground cursor-pointer">
+            Earlier messages
+          </summary>
+          {history.slice(0, -2).map((m, i) => (
+            <p key={i} className="py-1 text-sm whitespace-pre-wrap">
+              <strong>{m.role === "user" ? "You" : "Chalk"} </strong>
+              {m.text}
+            </p>
+          ))}
+        </details>
+      )}
+      {history.slice(-2).map((m, i) => (
+        <p
+          key={i}
+          className={
+            "text-sm leading-relaxed whitespace-pre-wrap " +
+            (m.role === "user" ? "text-muted-foreground" : "")
+          }
+        >
+          {m.text}
+        </p>
+      ))}
+      {busy && (
+        <p role="status" className="text-sm whitespace-pre-wrap">
+          {partial || "One moment…"}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex items-end gap-2 rounded-2xl border p-2">
+        <textarea
+          className="flex-1 min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none focus-visible:ring-1 rounded-lg"
+          rows={2}
+          maxLength={1200}
+          disabled={busy}
+          value={message}
+          aria-label="Ask your learning coach"
+          placeholder="What would you like to learn, and how much time do you have?"
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+        />
+        {busy ? (
+          <button
+            type="button"
+            aria-label="Stop coach"
+            className="rounded-full border p-3"
+            onClick={() => running.current?.abort()}
+          >
+            <Square size={16} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Send to coach"
+            disabled={!message.trim()}
+            onClick={send}
+            className="rounded-full bg-primary text-primary-foreground p-3 disabled:opacity-40"
+          >
+            <ArrowUp size={18} />
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Your question goes to Sarvam. Check important answers against your
+        course materials.
+      </p>
+    </section>
+  );
+}

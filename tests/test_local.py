@@ -17,6 +17,7 @@ VITE = URLS.replace("CONVEX_", "VITE_CONVEX_")
 def cli(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in (
+        "CHALK_VERIFY_BACKEND",
         "CONVEX_DEPLOYMENT",
         "CONVEX_DEPLOY_KEY",
         "CONVEX_SELF_HOSTED_URL",
@@ -26,6 +27,19 @@ def cli(tmp_path, monkeypatch):
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(subprocess, "run", run)
     return run
+
+
+def test_export_only_accepts_its_own_loopback_pair(cli, monkeypatch):
+    monkeypatch.setenv("CHALK_VERIFY_BACKEND", "1")
+    Path(".env.local").write_text(ANONYMOUS + VITE)
+    with pytest.raises(SystemExit, match="anonymous backend"):
+        runpy.run_path(str(SCRIPT))
+    cli.assert_not_called()
+    Path(".env.local").write_text(ANONYMOUS + VITE.replace("329", "339"))
+    runpy.run_path(str(SCRIPT))
+    cli.assert_called_once()
+    assert "CHALK_CONVEX_URL=http://127.0.0.1:3390" in Path(".env.stage4").read_text()
+    assert "CHALK_CONVEX_SITE=http://127.0.0.1:3391" in Path(".env.stage4").read_text()
 
 
 @pytest.mark.parametrize("urls", [VITE, URLS, URLS + VITE])

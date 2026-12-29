@@ -17,6 +17,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+if __package__ is None:  # python scripts/verify_local.py
+    from local_ports import DEVELOPMENT, VERIFICATION
+else:
+    from scripts.local_ports import DEVELOPMENT, VERIFICATION
+
 ROOT = Path(__file__).resolve().parents[1]
 CLIP = Path("outputs/checkpoint/Chalk-AI-Sarvam-Demo.mp4")
 BACKEND = "precompiled-2026-12-21-26984c6"
@@ -84,8 +89,8 @@ def environment(home):
     return env
 
 
-def check_ports():
-    for port in (3290, 3291):
+def check_ports(ports=DEVELOPMENT):
+    for port in ports:
         with socket.socket() as sock:
             if WINDOWS:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -93,7 +98,7 @@ def check_ports():
                 sock.bind(("127.0.0.1", port))
             except OSError as exc:
                 raise SystemExit(
-                    f"Cannot reserve localhost:{port}. Stop your development backend before pushing."
+                    f"Cannot reserve localhost:{port}. Port is already in use."
                 ) from exc
 
 
@@ -169,7 +174,8 @@ def verify(src, env):
                 if proc.poll() is None:
                     proc.kill()
 
-    check_ports()
+    check_ports(VERIFICATION)
+    env["CHALK_VERIFY_BACKEND"] = "1"
     run("node", "-e", "if (process.versions.node.split('.')[0] !== '24') process.exit(1)")
     run("uv", "sync", "--locked")
     run(NPM, "ci", "--prefer-offline", "--no-audit", "--no-fund")
@@ -235,7 +241,7 @@ def check_gallery(src, run):
 
 
 def check_backend(src, run):
-    check_ports()
+    check_ports(VERIFICATION)
     # --once waits for --start after a successful deployment and shuts down the backend on exit.
     # Require a completion marker as well so an interrupted child cannot report success.
     # On Windows the CLI detaches the shell. Keep its output even if a check fails.
@@ -251,9 +257,9 @@ def check_backend(src, run):
             "--tail-logs",
             "disable",
             "--local-cloud-port",
-            "3290",
+            str(VERIFICATION[0]),
             "--local-site-port",
-            "3291",
+            str(VERIFICATION[1]),
             "--local-backend-version",
             BACKEND,
             "--start",

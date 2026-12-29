@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as coach from "../coach.js";
 import type * as crons from "../crons.js";
 import type * as dictation from "../dictation.js";
 import type * as dictationSchema from "../dictationSchema.js";
@@ -28,6 +29,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  coach: typeof coach;
   crons: typeof crons;
   dictation: typeof dictation;
   dictationSchema: typeof dictationSchema;

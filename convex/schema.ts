@@ -100,6 +100,15 @@ export const activity = v.union(
 export const grade = v.union(v.literal("again"), v.literal("known"));
 
 export default defineSchema({
+  coachSessions: defineTable({
+    owner: v.string(), session: v.optional(v.string()), epoch: v.number(),
+    key: v.optional(v.string()), busyUntil: v.optional(v.number()),
+    history: v.array(v.object({ role: v.string(), text: v.string() })),
+  }).index("by_owner", ["owner"]),
+  coachUsage: defineTable({
+    owner: v.string(), key: v.string(), digest: v.string(), reset: v.boolean(),
+    at: v.number(), state: v.string(), input: v.optional(v.number()), output: v.optional(v.number()),
+  }).index("by_key", ["owner", "key"]),
   // Keep only the idempotency binding after a learner removes a path.
   pathKeys: defineTable({
     owner: v.string(),

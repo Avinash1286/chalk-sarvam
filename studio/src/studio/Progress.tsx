@@ -1,3 +1,4 @@
+import { Coach } from "./Coach";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -180,6 +181,7 @@ export function Progress({ jobs, openPath, openLesson }: Props) {
           Return to the ideas that need another look.
         </p>
       </header>
+      <Coach />
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         {stats.map(([label, value]) => (
           <div

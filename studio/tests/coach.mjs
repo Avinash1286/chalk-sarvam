@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+
+// Run on the isolated Studio account, after reload and before reviewing cards.
+// Only the coach transport is intercepted. Login and progress still use Convex.
+export async function coachFlow(page, button) {
+  const url = new URL("/v1/coach", page.url()).href;
+  const prompt = "मुझे एक उदाहरण दीजिए।";
+  const parts = ["एक रोटी को ", "दो बराबर हिस्सों में बाँटिए।"];
+  const answer = parts.join("");
+  const history = [];
+  const writes = [];
+  const routeCoach = async (route) => {
+    const request = route.request();
+    if (request.url() === url && request.method() === "GET") {
+      return route.fulfill({ json: { enabled: true, history } });
+    }
+    writes.push(request);
+    if (request.url() === url && request.method() === "DELETE") {
+      history.length = 0;
+      return route.fulfill({ status: 204 });
+    }
+    if (request.url() !== url + "/turn" || request.method() !== "POST")
+      return route.abort();
+    history.push(
+      { role: "user", text: prompt },
+      { role: "assistant", text: answer },
+    );
+    const events = parts.map((text) => ({ type: "text", text }));
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: [...events, { type: "done" }]
+        .map((event) => JSON.stringify(event) + "\n")
+        .join(""),
+    });
+  };
+  const pattern = ({ href }) => href === url || href === url + "/turn";
+  await page.route(pattern, routeCoach);
+  try {
+    await button("My learning").click();
+    const ask = page.getByLabel("Ask your learning coach", { exact: true });
+    await ask.fill(prompt);
+    assert.equal(writes.length, 0);
+    await button("Send to coach").click();
+    const response = page.getByText(answer, { exact: true });
+    await response.waitFor();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].postDataJSON().message, prompt);
+    assert.ok(writes[0].headers()["idempotency-key"]);
+
+    await page.reload();
+    await button("My learning").click();
+    await response.waitFor();
+    assert.equal(writes.length, 1, "Reopening must not issue another turn");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await button("Reset coach").click();
+    assert.equal(writes.length, 1);
+    assert.ok(await response.isVisible());
+    page.once("dialog", (dialog) => dialog.accept());
+    await button("Reset coach").click();
+    await response.waitFor({ state: "hidden" });
+    assert.deepEqual(
+      writes.map((r) => r.method()),
+      ["POST", "DELETE"],
+    );
+    for (const request of writes)
+      assert.equal(request.headers()["x-chalk-request"], "studio-v1");
+    assert.equal(history.length, 0);
+    console.log("Chrome coach reply, history, cancellation and reset passed.");
+  } finally {
+    await page.unroute(pattern, routeCoach);
+  }
+}

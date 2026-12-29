@@ -1,0 +1,15 @@
+# Learning coach in private Studio
+
+The signed-in **My learning** view can host a Sarvam Managed Agent. The public gallery has no coach endpoint, credentials or generation controls. This is independent of lesson rendering and disabled by default.
+
+## Local setup
+
+1. Deploy the updated Convex schema and functions to the private development deployment. Run the standard local checks before pushing.
+2. Set `CHALK_COACH_API_KEY` in the private gateway environment to a Sarvam key authorised for Managed Agents. In that environment, run `uv run --frozen python -m chalk.learning_agent.configure` once. This provisions and versions a private agent on Sarvam. Keep the returned `CHALK_COACH_AGENT_ID` in server configuration. With this ID set, rerunning the command revises this agent.
+3. Set `CHALK_ENABLE_COACH=1` only on the private service and restart it. Rebuild Studio with `npm run build`. Leave media generation disabled for coach-only testing. Agent interactions can consume credits from the key owner's balance.
+
+## 26A · Private conversation
+
+Each learner has a pseudonymous remote session and the last eight exchanges in Convex. The same-origin API streams answer text and never returns keys or provider session IDs. Reset deletes the remote conversation and clears local history. A minimal usage receipt survives reset for deduplication. A lost request cannot automatically start a second billed turn. If a session needs recovery after an interruption, reopen My learning and check its history before asking again.
+
+[Managed Agents documentation](https://docs.sarvam.ai/managed-agents/overview)

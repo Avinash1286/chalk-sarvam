@@ -20,6 +20,7 @@ from chalk.accounts import provision
 from chalk.control import settings
 from chalk.languages import DEFAULT_LANGUAGE, LANGUAGES
 from chalk.lesson import Duration, LessonRequest
+from scripts.local_ports import require_isolated_backend
 
 
 def microphone(source: Path, destination: Path) -> int:
@@ -113,11 +114,7 @@ def main():
     except ValueError:
         parser.error("Each topic must contain 8-2000 characters of text.")
     env = settings()
-    if (
-        env.get("CHALK_CONVEX_SITE") != "http://127.0.0.1:3291"
-        or env.get("CHALK_CONVEX_URL") != "http://127.0.0.1:3290"
-    ):
-        raise SystemExit("Use a dedicated local backend with no other workers.")
+    require_isolated_backend(env)
     if not Path("studio/dist/index.html").is_file():
         raise SystemExit("Run npm run build first.")
     with socket.socket() as sock:

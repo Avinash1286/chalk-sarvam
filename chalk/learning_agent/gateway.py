@@ -1,0 +1,146 @@
+"""Stream private coach replies. Provider IDs and keys stay on the server."""
+
+import asyncio
+import json
+from contextlib import suppress
+from hashlib import sha256
+from uuid import uuid4
+
+import anyio
+from fastapi import Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..accounts import Key
+from ..control import ControlError
+from .client import AgentClient, AgentError
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=1200)
+
+
+def digest(value):
+    return sha256(value.encode()).hexdigest()
+
+
+async def answer(client, session, message, key, delta):
+    turn = await client.turn(session, message, key, on_delta=delta)
+    while turn.status == "in_progress":
+        await asyncio.sleep(0.5)
+        turn = await client.poll(session, turn.id)
+    if turn.status != "completed" or not turn.text.strip():
+        raise AgentError()
+    return turn
+
+
+def install_coach(app, service, env, auth):
+    agent = env.get("CHALK_COACH_AGENT_ID")
+    secret = env.get("CHALK_COACH_API_KEY")
+    enabled = bool(agent and secret and env.get("CHALK_ENABLE_COACH") == "1")
+
+    @app.get("/v1/coach")
+    def read(owner: str = Depends(auth)):
+        if not enabled:
+            return {"enabled": False, "history": []}
+        state = service.call("coachRead", owner=owner)
+        return {"enabled": True, "history": state["history"]}
+
+    async def call(op, **kwargs):
+        return await asyncio.to_thread(service.call, op, **kwargs)
+
+    def check():
+        if not enabled:
+            raise HTTPException(403, "The private coach is offline.")
+
+    @app.delete("/v1/coach", status_code=204)
+    async def clear(owner: str = Depends(auth)):
+        check()
+        params = dict(owner=owner, key=uuid4().hex)
+        state = await call("coachBegin", **params, digest="", reset=True)
+        ok = False
+        try:
+            if state["session"]:
+                async with AgentClient(secret) as client:
+                    await client.delete_session(state["session"])
+            ok = True
+        except AgentError:
+            raise HTTPException(503, "Could not confirm remote deletion.") from None
+        finally:
+            await call("coachFinish", **params, success=ok)
+
+    @app.post("/v1/coach/turn")
+    async def ask(question: Question, key: Key, owner: str = Depends(auth)):
+        check()
+        message = question.message
+        request_key = digest(f"{owner}:{key}")
+        params = dict(owner=owner, key=request_key)
+        state = await call("coachBegin", **params, digest=digest(message), reset=False)
+        events = asyncio.Queue()
+        parts = []
+
+        async def delta(text):
+            parts.append(text)
+            events.put_nowait({"type": "text", "text": text})
+
+        async def produce():
+            session = state["session"]
+            done = False
+            record = {}
+            try:
+                async with AgentClient(secret) as client:
+                    try:
+                        async with asyncio.timeout(95):
+                            if not session:
+                                user = digest(f"chalk:{agent}:{owner}")
+                                session = await client.create_session(
+                                    agent, user, digest(f"{user}:{state['epoch']}")
+                                )
+                                await call("coachBind", **params, session=session)
+                            turn = await answer(client, session, message, request_key, delta)
+                            if not parts:
+                                await delta(turn.text)
+                            elif turn.text.startswith("".join(parts)) and len(turn.text) > len(
+                                "".join(parts)
+                            ):
+                                await delta(turn.text[len("".join(parts)) :])
+                            record = dict(
+                                message=message,
+                                reply="".join(parts)[:2500],
+                                input=turn.usage.get("inputTokens"),
+                                output=turn.usage.get("outputTokens"),
+                            )
+                            done = True
+                    finally:
+                        if session and not done:
+                            with anyio.CancelScope(shield=True), suppress(AgentError, TimeoutError):
+                                async with asyncio.timeout(5):
+                                    await client.cancel(session, request_key)
+            except (AgentError, TimeoutError, ControlError):
+                pass
+            finally:
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await call(
+                            "coachFinish",
+                            **params,
+                            success=done,
+                            **{k: v for k, v in record.items() if v is not None},
+                        )
+                    except ControlError:
+                        done = False
+                    events.put_nowait({"type": "done" if done else "error"})
+
+        async def body():
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(produce)
+                while True:
+                    event = await events.get()
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+                    if event["type"] in ("done", "error"):
+                        break
+
+        return StreamingResponse(
+            body(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"}
+        )

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coachFlow } from "./coach.mjs";
 
 // Called only on the isolated, offline student account. All cards use the
 // real owner session, gateway and Convex, including outcomes from prior checks.
@@ -54,7 +55,7 @@ export async function progressFlow(page, button, screenshot, items) {
   await button("Again in 10 min").click();
   await page.getByText(/^Next review /).waitFor();
   await page.reload();
-  await button("My learning").click();
+  await coachFlow(page, button);
   await button(/^Saved doubts\s*1$/).click();
   await page.getByText(/0 of 1 recalled or correct/).waitFor();
   const [doubt] = (await read()).filter((card) => card.kind === "doubt");

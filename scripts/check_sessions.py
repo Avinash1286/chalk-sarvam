@@ -16,6 +16,7 @@ from chalk.accounts import COOKIE, provision
 from chalk.control import Control, settings
 from chalk.gateway import create_app
 from scripts.check_control import expect
+from scripts.local_ports import require_isolated_backend
 
 
 async def check_restart(env):
@@ -143,11 +144,7 @@ if __name__ == "__main__":
     parser.add_argument("--expiry", action="store_true", help="Also wait for real ticket expiry.")
     options = parser.parse_args()
     env = settings()
-    if (
-        env.get("CHALK_CONVEX_SITE") != "http://127.0.0.1:3291"
-        or env.get("CHALK_CONVEX_URL") != "http://127.0.0.1:3290"
-    ):
-        raise SystemExit("Expected an isolated local backend.")
+    require_isolated_backend(env)
     asyncio.run(check_restart(env))
     with ExitStack() as stack:
         controls = [Control(env, role) for role in ("gateway", "gateway", "worker")]

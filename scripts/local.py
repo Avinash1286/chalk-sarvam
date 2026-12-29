@@ -7,9 +7,13 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+if __package__ is None:  # python scripts/local.py
+    from local_ports import local_urls
+else:
+    from scripts.local_ports import local_urls
+
 local = dotenv_values(".env.local", interpolate=False)
-url = "http://127.0.0.1:3290"
-site = "http://127.0.0.1:3291"
+url, site = local_urls()
 # The CLI prefixes both public URLs in a Vite checkout. Every declared pair must agree.
 urls = {
     (local.get(prefix + "CONVEX_URL"), local.get(prefix + "CONVEX_SITE_URL"))
@@ -24,7 +28,7 @@ if not (
     and not any(os.getenv(k) or local.get(k) for k in overrides)
 ):
     raise SystemExit(
-        "Start the anonymous backend on 3290/3291 first. Clear other deployment overrides."
+        f"Start the anonymous backend at {url} and {site}. Clear other deployment overrides."
     )
 
 path = Path(".env.stage4")

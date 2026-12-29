@@ -1,6 +1,6 @@
 # Private Chrome lesson benchmark
 
-Run from the repository root using Python 3.12 with the locked development dependencies, Node 24, npm, Git and installed Google Chrome. Prepare Python with `uv sync --locked`. Use a clean committed checkout. The runner exports HEAD and installs its locked npm dependencies. Keep at least 3 GiB available and ports 3290 and 3291 idle. A Git push runs its own isolated checks on those ports, so finish the benchmark before pushing.
+Run from the repository root using Python 3.12 with the locked development dependencies, Node 24, npm, Git and installed Google Chrome. Prepare Python with `uv sync --locked`. Use a clean committed checkout. The runner exports HEAD and installs its locked npm dependencies. Keep at least 3 GiB available and ports 3290 and 3291 idle. The Git push checks use separate ports 3390 and 3391. Keep those checks and other CPU-intensive work out of a benchmark to avoid skewing the measurements.
 
 These commands list the test cases and planned image charges without reading credentials or launching anything.
 

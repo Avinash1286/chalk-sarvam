@@ -6,6 +6,7 @@ from contextlib import ExitStack
 
 from chalk.control import Control, settings
 from scripts.check_control import expect
+from scripts.local_ports import require_isolated_backend
 
 
 def acquire(worker, job):
@@ -197,11 +198,7 @@ def check(gateway, worker):
 
 if __name__ == "__main__":
     env = settings()
-    if (
-        env.get("CHALK_CONVEX_SITE") != "http://127.0.0.1:3291"
-        or env.get("CHALK_CONVEX_URL") != "http://127.0.0.1:3290"
-    ):
-        raise SystemExit("Expected an isolated local backend.")
+    require_isolated_backend(env)
     gateway = Control(env, "gateway")
     worker = Control(env, "worker")
     try:
