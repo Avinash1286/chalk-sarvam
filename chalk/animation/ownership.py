@@ -4,7 +4,7 @@ from pathlib import Path
 from shutil import copyfile
 
 from ..storyboard.core import PlanError
-from . import pixel_cache
+from . import ink_handoff, pixel_cache
 from .mapping import map_board
 
 
@@ -26,6 +26,7 @@ def inspect_board(
     annotation: dict | None = None,
     revision: int = 0,
     artwork_feedback: dict | None = None,
+    handoff: bool = False,
 ) -> dict:
     """Return accepted geometry or the exact evidence needed by the private worker.
 
@@ -34,15 +35,20 @@ def inspect_board(
     """
     if revision not in (0, 1):
         raise PlanError("A board has at most one correction")
-    with pixel_cache.analysis_scope():
-        return map_board(
+    image = _stage(png, root)
+    key, previous = ink_handoff.take(png.parent.parent, board, image) if handoff else (None, None)
+    with pixel_cache.analysis_scope(previous.pixels if previous else ()):
+        result = map_board(
             board,
-            _stage(png, root),
+            image,
             root.resolve(),
             annotation,
             exhausted=revision == 1 and annotation is not None,
             artwork_feedback=artwork_feedback,
         )
+        if handoff:
+            ink_handoff.remember(key, result, annotation, artwork_feedback)
+        return result
 
 
 def assign(
@@ -55,8 +61,14 @@ def assign(
     selector_attempted: bool = False,
 ) -> tuple[Path, list[dict], dict]:
     """Freeze the disjoint masks for encode without requesting any additional review."""
-    with pixel_cache.analysis_scope():
-        image = _stage(png, root)
+    image = _stage(png, root)
+    _, previous = ink_handoff.take(png.parent.parent, board, image)
+    restored = ink_handoff.restore(
+        previous, image, annotation, artwork_feedback, selector_attempted
+    )
+    if restored:
+        return restored
+    with pixel_cache.analysis_scope(previous.pixels if previous else ()):
         result = map_board(
             board,
             image,

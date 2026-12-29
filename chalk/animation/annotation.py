@@ -180,13 +180,17 @@ def selector_context(scene, design):
     def inventory(items, keys):
         return [{key: item[key] for key in keys if key in item} for item in items]
 
+    version = scene.get("illustration_version", 0)
+    graphic_fields = ("id", "kind", "description", "bounds", "source_id", "destination_id")
+    if version >= 10:
+        graphic_fields += ("arrow_route",)
     return {
+        # Prior paid requests must retain their exact body on resume.
+        **({"geometry_format": "keyed-v1"} if version >= 9 else {}),
+        **({"check_placement": True} if version >= 10 else {}),
         "scene": {key: scene[key] for key in ("id", "title") if key in scene},
         "design": {
-            "graphics": inventory(
-                design.get("graphics", []),
-                ("id", "kind", "description", "bounds", "source_id", "destination_id"),
-            ),
+            "graphics": inventory(design.get("graphics", []), graphic_fields),
             "texts": inventory(design.get("texts", []), ("id", "text", "bounds", "embedded_in")),
         },
         "selector_plan_sha256": json_hash({"scene": scene, "design": design}),

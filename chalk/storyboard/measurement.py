@@ -53,6 +53,39 @@ def _targeted(payload: dict) -> bool:
     return True
 
 
+def _expand_regions(design: dict, measured: dict) -> list[dict]:
+    """Restore immutable inventory metadata, never the transcription or geometry."""
+    inventory = [*design["graphics"], *design["texts"]]
+    if not isinstance(measured, dict) or measured.keys() != {item["id"] for item in inventory}:
+        raise ValueError("Measurement must include each inventory ID exactly once")
+    regions = []
+    for index, item in enumerate(inventory):
+        text = index >= len(design["graphics"])
+        observed = measured[item["id"]]
+        fields = (
+            {"boxes", "polygons", "pixel_mode", "observed_text"} if text else {"boxes", "polygons"}
+        )
+        if not isinstance(observed, dict) or observed.keys() != fields:
+            raise ValueError(f"Unexpected measurement fields for {item['id']}")
+        boxes = observed["boxes"]
+        if not isinstance(boxes, list) or any(
+            not isinstance(b, list) or len(b) != 4 for b in boxes
+        ):
+            raise ValueError(f"Expected [x,y,width,height] boxes for {item['id']}")
+        regions.append(
+            {
+                "id": item["id"],
+                "kind": "text" if text else "graphic",
+                "description": (item.get("text" if text else "description") or item["id"])[:700],
+                "pixel_mode": observed["pixel_mode"] if text else "all",
+                "observed_text": observed["observed_text"] if text else "",
+                "boxes": [dict(zip(("x", "y", "width", "height"), b, strict=True)) for b in boxes],
+                "polygons": observed["polygons"],
+            }
+        )
+    return regions
+
+
 class SelectorTurn:
     """Build and validate the same request in inference and offline replay."""
 
@@ -73,6 +106,11 @@ class SelectorTurn:
 
     def validate(self, submitted: dict) -> dict:
         if self.stage == "Annotation":
+            if self.payload.get("geometry_format") == "keyed-v1":
+                regions = _expand_regions(self.payload["design"], submitted.get("regions"))
+                return CuedAnnotation.model_validate(
+                    {**submitted, "regions": regions}, strict=True
+                ).model_dump()
             return CuedAnnotation.model_validate(submitted).model_dump()
         replacements = submitted.get("regions")
         if not isinstance(replacements, dict) or replacements.keys() != set(
@@ -98,12 +136,12 @@ class SelectorTurn:
 
 
 def _inspect(board: dict, path: Path, **kwargs) -> dict:
-    # This temporary inspection can ask for one measurement. The final masks
-    # are derived from the chosen source during render, including on replay.
+    # Hand verified masks to the live encoder. A cold replay will independently
+    # recover them from the same frozen inputs, without any provider request.
     from ..animation.ownership import inspect_board
 
     with TemporaryDirectory() as scratch:
-        return inspect_board(board, path, Path(scratch), **kwargs)
+        return inspect_board(board, path, Path(scratch), handoff=True, **kwargs)
 
 
 def _unavailable(directory: Path, body: dict) -> bool:
@@ -217,6 +255,7 @@ def measure(
     pruna_key: str,
     quality: str,
     language: str = DEFAULT_LANGUAGE,
+    progress=None,
 ) -> dict:
     """Inspect locally, then allow at most two measurement turns and one factual edit."""
     board_raw = (scene / "board.json").read_bytes()
@@ -277,6 +316,8 @@ def measure(
             # paid edit never buys a new one after a prompt revision.
             prompt = edit_prompt(board, findings, original, prior=True)
         freeze(saved, prompt)
+        if progress:
+            progress("editing")
         selected = pruna.generate(
             client=client,
             key=pruna_key,
@@ -296,6 +337,8 @@ def measure(
             )
     if decision["outcome"] == "needs_selector":
         turns += 1
+        if progress:
+            progress("remapping")
         corrected, retry = _select(
             client,
             sarvam_key,

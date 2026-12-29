@@ -229,7 +229,9 @@ def verbalize(job: dict, scene: dict) -> None:
                 )
 
 
-def check_subject(job: dict, scene: dict, *, warnings: list[str] | None = None) -> None:
+def check_subject(
+    job: dict, scene: dict, *, warnings: list[str] | None = None, route_profile: bool = False
+) -> None:
     """A bad subject is never eligible for the duration tiebreak or a paid recording."""
     code = job.get("language", DEFAULT_LANGUAGE)
     language = LANGUAGES[code]
@@ -240,7 +242,7 @@ def check_subject(job: dict, scene: dict, *, warnings: list[str] | None = None) 
             f"Use spoken {language.native_name} in {language.script} script. "
             "Write cues in exactly the same words as the narration."
         )
-    if prompts.copied_example({"scene": scene}, job):
+    if prompts.copied_example({"scene": scene}, job, route_profile=route_profile):
         raise PlanError(
             "Explain only this lesson's topic. Never narrate the worked example or drawing instructions."
         )
@@ -275,7 +277,7 @@ def check_subject(job: dict, scene: dict, *, warnings: list[str] | None = None) 
         raise PlanError(SYNAPSE_RELEASE)
 
 
-def _check_artist(job: dict, design: dict) -> None:
+def _check_artist(job: dict, design: dict, *, route_profile: bool = False) -> None:
     # A private design can contain literal typography and constraints. It must
     # not contain the model debating its instructions with itself.
     if re.search(
@@ -284,7 +286,7 @@ def _check_artist(job: dict, design: dict) -> None:
         re.I,
     ):
         raise PlanError("Give the final drawing decisions only. Remove private drafting notes.")
-    if prompts.copied_example({"design": design}, job):
+    if prompts.copied_example({"design": design}, job, route_profile=route_profile):
         raise PlanError(
             "Draw this scene's own evidence. Do not copy the worked example or instructions."
         )
@@ -397,6 +399,7 @@ class _Turn:
         self.paced = None
         self.classic = False
         self.legacy_limits = False
+        self.profile = "compact"
 
     def prepare(self, *, recorded: Path | None = None):
         plan = self.job["scene_plan"]
@@ -540,14 +543,22 @@ class _Turn:
             value["scene"]["claims_risk"] = "high"
         # A targeted patch is only appropriate when the underlying subject is right.
         # Check relevance before a bad anchor can force a cue-only correction.
-        check_subject(self.job, value["scene"], warnings=warnings if self.corrected else None)
-        _check_artist(self.job, value["design"])
+        check_subject(
+            self.job,
+            value["scene"],
+            warnings=warnings if self.corrected else None,
+            route_profile=self.profile in {"strokes", "routes"},
+        )
+        _check_artist(
+            self.job, value["design"], route_profile=self.profile in {"strokes", "routes"}
+        )
         return planning.check_scene_direction(
             value,
             self.lesson,
             self.index,
             SIZE,
             self.quality,
+            version=18 if self.profile == "strokes" else 17,
             final_layout=self.corrected,
             extra_final_words=extra if self.corrected else 0,
             warnings=warnings if self.corrected else None,
@@ -637,28 +648,50 @@ class _Turn:
 
         def candidates():
             if stage == pacing.STAGE:
-                yield apply_model(pacing.body(payload, options["language"]), model), False, False
+                yield (
+                    apply_model(pacing.body(payload, options["language"]), model),
+                    "compact",
+                    False,
+                )
                 return
+            if stage == "SceneDirection":
+                for profile, caption_guide in (
+                    ("strokes", True),
+                    ("strokes", False),
+                    ("routes", False),
+                    ("inventory", False),
+                ):
+                    inventory = prompts.sarvam_body(
+                        stage,
+                        payload,
+                        inventory_model=model or "sarvam-105b",
+                        prior_inventory=profile == "inventory",
+                        stroke_layout=profile == "strokes",
+                        caption_guide=caption_guide,
+                        **options,
+                    )
+                    yield apply_model(inventory, model, guided=guided), profile, False
             for legacy in (False, True):
                 request = partial(
                     prompts.sarvam_body, stage, payload, legacy_limits=legacy, **options
                 )
                 intent = request()
-                yield apply_model(intent, model, guided=guided), False, legacy
+                yield apply_model(intent, model, guided=guided), "compact", legacy
                 if guided:
-                    yield apply_model(intent, model), False, legacy
+                    yield apply_model(intent, model), "compact", legacy
                 if stage == "SceneDirection":
-                    yield apply_model(request(prior_compact=True), model), False, legacy
-                    yield apply_model(request(classic=True), model), True, legacy
+                    yield apply_model(request(prior_compact=True), model), "compact", legacy
+                    yield apply_model(request(classic=True), model), "classic", legacy
 
         recorded = path / "request.json"
         saved = recorded.read_bytes() if recorded.is_file() else None
         # Only the current format can be sent. An older format must match
         # the entire recorded request and its receipt before replay.
-        for body, classic, legacy in candidates():
+        for body, profile, legacy in candidates():
             if saved is None or saved == _encode(body):
                 if stage == "SceneDirection":
-                    self.classic = classic
+                    self.classic = profile == "classic"
+                    self.profile = profile
                 self.legacy_limits = legacy
                 break
         else:
@@ -677,7 +710,12 @@ class _Turn:
         # A paid answer with no saved derivatives can use the complete text.
         legacy = self.legacy_limits and replay
         if stage == "SceneDirection":
-            submitted = inkling.expand_direction(submitted, payload, legacy_limits=legacy)
+            submitted = inkling.expand_direction(
+                submitted,
+                payload,
+                legacy_limits=legacy,
+                normalize_inventory=self.profile in {"inventory", "routes", "strokes"},
+            )
             _restore_metadata(submitted, payload, legacy_limits=legacy)
         if legacy and stage in ("SceneDirection", "SceneDesign"):
             if stage == "SceneDirection":

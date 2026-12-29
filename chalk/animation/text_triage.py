@@ -402,11 +402,16 @@ def _word_disagreement(line, expected, observed):
     )
     if index is None or len(actual[index]) < 4 or not actual[index].isalpha():
         return None
+    crop = _isolated_word(line, len(actual), index)
+    return (crop, actual[index]) if crop is not None else None
+
+
+def _isolated_word(line, count, index):
     xs = np.flatnonzero(line.max(axis=2).min(axis=0) < 150)
     runs = np.split(xs, np.flatnonzero(np.diff(xs) > line.shape[0] / 4) + 1)
-    if len(runs) != len(actual) or not runs[index].size:
+    if len(runs) != count or not runs[index].size:
         return None
-    return line[:, runs[index][0] : runs[index][-1] + 1], actual[index]
+    return line[:, runs[index][0] : runs[index][-1] + 1]
 
 
 def confirmed_typos(image: Path, design: dict, regions: list[dict]) -> list[dict]:
@@ -479,6 +484,111 @@ def confirmed_typos(image: Path, design: dict, regions: list[dict]) -> list[dict
         return []
 
 
+def _painted_commas(line: np.ndarray, expected: str, actual: str) -> bool:
+    """Corroborate a dropped list comma against distinct, descending ink marks."""
+    if (
+        expected.count(",") < 2
+        or not re.fullmatch(r"[A-Za-z]+(?:,? [A-Za-z]+)+", expected)
+        or not any(
+            expected[: m.start()] + expected[m.end() :] == actual
+            for m in re.finditer(",", expected)
+        )
+    ):
+        return False
+    count, labels, stats, _ = pixel_cache.components(line.max(axis=2) < 150)
+    chars = expected.replace(" ", "")
+    if count - 1 != len(chars):
+        return False
+    # Require one separate glyph per character, including every comma, and
+    # a measured inter-word gap exactly where the caption has a space.
+    spaces = {m.start() - i for i, m in enumerate(re.finditer(" ", expected))}
+    baseline = np.median(stats[1:, 1] + stats[1:, 3] - 1)
+    right = 0
+    for i, component in enumerate(np.argsort(stats[1:, 0]) + 1):
+        x, y, w, h, _ = stats[component]
+        if i:
+            gap = x - right
+            if gap < 1 or (gap > len(line) / 5) != (i in spaces):
+                return False
+        right = x + w
+        if chars[i] == ",":
+            glyph = labels[y : y + h, x:right] == component
+            if not (
+                y < baseline < y + h - 1
+                and 0.2 * len(line) <= h <= 0.5 * len(line)
+                and w < 0.75 * h
+            ):
+                return False
+            # A full stop has no leftward tail below the writing line.
+            upper = np.nonzero(glyph[: h // 2])[1]
+            lower = np.nonzero(glyph[-max(1, h // 4) :])[1]
+            if lower.mean() >= upper.mean() - w / 10:
+                return False
+        elif h < len(line) * 0.35:
+            return False
+    return True
+
+
+def _verified_omission(line, expected, observed, recognizer):
+    """A missing character needs independent readings of the isolated word."""
+    if len(expected) != len(observed) + 1:
+        return False
+    index = next(
+        (i for i, (a, b) in enumerate(zip(expected, observed, strict=False)) if a != b),
+        len(observed),
+    )
+    if not expected[index].isalpha() or expected[:index] + expected[index + 1 :] != observed:
+        return False
+    words = expected.split()
+    if len(words) < 2 or len(words) != len(observed.split()):
+        return False
+    # Project the omitted glyph back to its word using only the line's gaps.
+    word_index = expected[:index].count(" ")
+    if word_index >= len(words) or len(words[word_index]) < 5 or not words[word_index].isalpha():
+        return False
+    isolated = _isolated_word(line, len(words), word_index)
+    if isolated is None:
+        return False
+    for retry in (False, True):
+        _, spelling, confidence = next(_read(recognizer, {"word": [isolated]}, retry))
+        if confidence < 0.95 or _literal(spelling) != words[word_index]:
+            return False
+    return True
+
+
+def _verified_numerator(line, expected, observed, recognizer):
+    """Recheck an omitted superscript against the isolated painted digits."""
+    match = re.search(r"\(([0-9])/([1-9])\)$", expected)
+    if not match or observed != expected[: match.start(1)] + expected[match.end(1) :]:
+        return False
+    _, components, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.inRange(line, (0,) * 3, (149,) * 3)
+    )
+    ids = sorted(range(1, len(stats)), key=lambda i: stats[i, 0])
+    if len(ids) < 5:
+        return False
+    _, num, slash, den, _ = ids[-5:]
+    x, y, w, h, _ = stats[num]
+    a, b, c, d, _ = stats[den]
+    sx, sy, _, sh, _ = stats[slash]
+    if not (
+        x < sx < a and y + h / 2 < sy + sh / 2 < b + d / 2 and sh > max(h, d) and min(h, d) >= 8
+    ):
+        return False
+    # The solid diagonal must rise from left to right between the digits.
+    ys, xs = np.nonzero(components == slash)
+    if not (np.ptp(xs) > 2 and np.corrcoef(xs, ys)[0, 1] < -0.7):
+        return False
+    digits = {num: [line[y : y + h, x : x + w]], den: [line[b : b + d, a : a + c]]}
+    for retry in (False, True):
+        for (i, text, score), key, glyph in zip(
+            _read(recognizer, digits, retry), digits, match.groups(), strict=True
+        ):
+            if i != key or score < 0.95 or _literal(text) != glyph:
+                return False
+    return True
+
+
 def triage_text(
     image: Path, design: dict, local: LocalInspectionResult | None
 ) -> LocalInspectionResult | None:
@@ -512,7 +622,8 @@ def triage_text(
             return result("Text selectors differ from the caption inventory", available=False)
         recognizer = _recognizer()
         # A second margin helps tightly framed handwriting and unit symbols.
-        # Batch only ambiguous lines and never vote away a confident mismatch.
+        # Do not vote away confident mismatches. A dropped list comma also
+        # requires independent evidence from the isolated ink below.
         for retry in (False, True):
             for key, observed, score in _read(recognizer, rows, retry):
                 actual = _literal(observed)
@@ -534,6 +645,26 @@ def triage_text(
                 ):
                     checked.add(key)
                 elif score >= 0.95:
+                    if (
+                        not retry
+                        and len(rows[key]) == 1
+                        and (
+                            _painted_commas(rows[key][0], expected, actual)
+                            or (
+                                local.metrics.get("component_review") == "detached_marks"
+                                and (
+                                    _verified_numerator(rows[key][0], expected, actual, recognizer)
+                                    or _verified_omission(
+                                        rows[key][0], expected, actual, recognizer
+                                    )
+                                )
+                            )
+                        )
+                    ):
+                        _, spelling, confidence = next(_read(recognizer, {key: rows[key]}, True))
+                        if confidence >= 0.95 and _literal(spelling) == expected:
+                            checked.add(key)
+                            continue
                     return result(f"Check painted lettering for {key} against its caption")
                 elif (
                     score >= threshold

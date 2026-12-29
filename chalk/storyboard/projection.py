@@ -112,8 +112,52 @@ def _named_colors(value: str) -> str:
     return _HEX.sub(nearest, value)
 
 
+def _arrow_tip(item: dict, design: dict) -> str:
+    """Prefer explicit motion. An object's 'left edge' is not an arrow direction."""
+    route = item["arrow_route"].lower()
+    instruction = route + " " + item["description"].lower()
+    if re.search(
+        r"\b(?:no arrowhead|headless|double[- ]headed|two[- ]headed|bidirectional|both ends|two arrowheads)\b",
+        instruction,
+    ):
+        return ""
+    if item["kind"] != "arrow" and not re.search(r"\b(?:arrow|arrowhead)\b", instruction):
+        return ""
+    motion = re.search(
+        rf"\b(?:pointing|points|straight|diagonally)\s+({_DIRECTION})\b", instruction
+    )
+    motion = motion or re.search(
+        r"\b(left-to-right|right-to-left|(?:up|down)-(?:left|right))\b", route
+    )
+    if motion:
+        return re.sub(r"wards?$", "", motion[1].split("-to-")[-1])
+    if "freestanding" in route:
+        return ""
+    boxes = {obj["id"]: obj["bounds"] for obj in design["graphics"] + design["texts"]}
+    start, end = boxes.get(item.get("source_id")), boxes.get(item.get("destination_id"))
+    if not start or not end:
+        return ""
+    # Infer an end only when the complete boxes are separated on that axis.
+    sides = []
+    for axis, size, forward, back in (
+        ("y", "height", "down", "up"),
+        ("x", "width", "right", "left"),
+    ):
+        if start[axis] + start[size] <= end[axis]:
+            sides.append(forward)
+        elif end[axis] + end[size] <= start[axis]:
+            sides.append(back)
+    return "-".join(sides)
+
+
 def _connector_detail(
-    description: str, route: str, source: str, destination: str, kind: str
+    description: str,
+    route: str,
+    source: str,
+    destination: str,
+    kind: str,
+    *,
+    tip: str | None = None,
 ) -> str:
     """Describe a single connector. Never append the tail/tip drafting instructions."""
     if not route or kind == "illustration":
@@ -124,7 +168,11 @@ def _connector_detail(
     direction = re.search(
         rf"\b(?:pointing|tip|end)\s+(?:on the )?({_DIRECTION})\b", route
     ) or re.search(rf"\b({_DIRECTION})\b", route.partition("tail")[0])
-    if direction and not re.search(rf"\b{direction[1]}(?:wards?)?\b", description, re.I):
+    if (
+        tip is None
+        and direction
+        and not re.search(rf"\b{direction[1]}(?:wards?)?\b", description, re.I)
+    ):
         details.append({"up": "upward", "down": "downward"}.get(direction[1], direction[1]))
     if (
         source
@@ -138,7 +186,15 @@ def _connector_detail(
         details.append(f"from {source} toward {destination}")
     if "no arrowhead" in route and "no arrowhead" not in description.lower():
         details.append("no arrowhead")
-    elif kind == "arrow" and "no arrowhead" not in route and "arrowhead" not in description.lower():
+    elif tip:
+        end = tip.replace("up", "upper").replace("down", "lower")
+        details.append(f"single arrowhead at the {end} end")
+    elif (
+        tip is None
+        and kind == "arrow"
+        and "no arrowhead" not in route
+        and "arrowhead" not in description.lower()
+    ):
         for motion, tip in (("left-to-right", "right"), ("right-to-left", "left")):
             if motion in description.lower() or motion in route:
                 details.append(f"single arrowhead at the {tip} end")
@@ -155,7 +211,9 @@ def _position(item):
     return ("upper " if y < 390 else "lower " if y > 610 else "") + column
 
 
-def caption_anchor(label: dict, graphics: list[dict]) -> tuple[dict | None, str]:
+def caption_anchor(
+    label: dict, graphics: list[dict], *, aligned_columns: bool = False
+) -> tuple[dict | None, str]:
     """Resolve only same-cue captions, using an unambiguous row or column of ink."""
     if label.get("relative_size") == "title" or not label.get("beat_id"):
         return None, ""
@@ -174,6 +232,21 @@ def caption_anchor(label: dict, graphics: list[dict]) -> tuple[dict | None, str]
             targets.append((item, "to the right of" if left >= end_x else "to the left of"))
     if len(targets) == 1:
         return targets[0]
+    if aligned_columns and len(targets) > 1:
+        # A panorama above a row of details intersects every column. Bind a
+        # caption only when both centers agree on one drawing on its own cue.
+        aligned = []
+        for obj, relation in targets:
+            frame = obj["bounds"]
+            if (
+                relation in {"above", "below"}
+                and obj.get("kind") == "illustration"
+                and left < frame["x"] + frame["width"] / 2 < right
+                and frame["x"] < (left + right) / 2 < frame["x"] + frame["width"]
+            ):
+                aligned.append((obj, relation))
+        if len(aligned) == 1:
+            return aligned[0]
     return (peers[0] if len(peers) == 1 else None), ""
 
 
@@ -283,7 +356,7 @@ def punctuation_guidance(design):
     return " Keep final punctuation attached to its phrase. Leave the surrounding white space unmarked."
 
 
-def visible_graphic(item: dict, design: dict, *, anchor: bool = False) -> str:
+def visible_graphic(item: dict, design: dict, *, anchor: bool = False, version: int = 0) -> str:
     """Describe one visible object identically for generation and targeted restoration."""
     names = {obj["id"]: _position(obj) for obj in design["graphics"] + design["texts"]}
     lettering = [t["text"] for t in design["texts"]]
@@ -296,7 +369,17 @@ def visible_graphic(item: dict, design: dict, *, anchor: bool = False) -> str:
         names.get(item.get("source_id"), ""),
         names.get(item.get("destination_id"), ""),
         item["kind"],
+        tip=_arrow_tip(item, design) if version >= 9 and item.get("arrow_route") else None,
     )
+    if version >= 10 and item["kind"] == "arrow" and item.get("arrow_route"):
+        # Keep named endpoints from the route even when the description only
+        # said "toward". Project no internal IDs, coordinates or layout tokens.
+        endpoint = re.search(
+            r"\barrowhead at (?:the )?([a-z]+(?: [a-z]+){0,2}['’]s (?:left|right|upper|lower) (?:edge|side))\b",
+            item["arrow_route"].lower(),
+        )
+        if endpoint and "single arrowhead" in text and endpoint[1] not in text.lower():
+            text += f". Stop just short of the {endpoint[1]}, leaving a sliver of white"
     color = _named_colors(item["fill_color"])
     if not re.search(r"\b" + re.escape(color) + r"\b", text.replace("-", " "), re.I):
         text += f", {color} fill"
@@ -422,7 +505,8 @@ def compact_board(prompt: dict) -> dict:
     # Place a caption with its drawing when the director made that relationship
     # unambiguous. A shared cue can contain several drawings and a separate
     # takeaway, so do not infer a host solely from the closest coordinates.
-    literal = prompt.get("visual_style", {}).get("illustration_version", 0) >= 5
+    version = prompt.get("visual_style", {}).get("illustration_version", 0)
+    literal = version >= 5
     inscriptions = lettering_hosts(elements, labels) if literal else {}
     if literal:
         elements = [_blank_rules(item, labels) for item in elements]
@@ -443,9 +527,11 @@ def compact_board(prompt: dict) -> dict:
                 "Keep the surrounding space blank."
             )
             continue
-        owner, relation = caption_anchor(item, elements)
+        owner, relation = caption_anchor(item, elements, aligned_columns=version >= 10)
         if owner and relation:
             caption = f"At {_position(item)}, {relation} this drawing on white, print “{item['text']}” once."
+            if version >= 10:
+                caption = f"Only {relation} this drawing, on white, print “{item['text']}” once."
         if owner:
             grouped[owner["id"]].append(caption)
         else:
@@ -471,12 +557,39 @@ def compact_board(prompt: dict) -> dict:
         )
     # Older frozen boards must project to the same bytes on a resumed run.
     structure = prompt.get("visual_style", {}).get("structure")
-    if structure:
+    if version >= 9:
+        spacing = (
+            "Draw only listed items. Leave an unbroken band of white between independent "
+            "silhouettes. Preserve true gaps and physical contact within each subject."
+        )
+        if connectors:
+            spacing += (
+                " Route each listed connector once through clear white space, away from lettering."
+            )
+    elif structure:
         spacing = "Draw only the listed items. " + prompt["composition"]["spacing"]
         if connectors:
             spacing += " Draw each listed connector once, leaving its ends clear of outlines."
     if any(not t.get("embedded_in") for t in labels):
-        spacing += " Set standalone captions on white with a clear gap from the drawing."
+        if version >= 10:
+            spacing += (
+                " Give each standalone caption its own clear white space. Keep letters large and legible. "
+                "Use one line per caption, with white between rows. A second view of an object "
+                "never inherits its caption. Leave unlabeled views blank of text."
+            )
+        elif version >= 9:
+            spacing += (
+                " Give each standalone caption its own clear white space at its stated position. "
+                "Keep letters large and legible, one line per caption with white between rows. "
+                "Include even similar captions."
+            )
+        elif version >= 8:
+            spacing += (
+                " Give each standalone caption its own clear white space. Keep letters large "
+                "and legible, separate from all lines. Include even similar captions."
+            )
+        else:
+            spacing += " Set standalone captions on white with a clear gap from the drawing."
     # Repeat only the subject of a new view. A detail drawn inside "the
     # same" object must not trigger a second complete drawing of its host.
     illustrations = [e for e in elements if e["kind"] == "illustration"]
@@ -501,12 +614,12 @@ def compact_board(prompt: dict) -> dict:
         "Letter each quoted phrase once at its stated position in bold black handwriting. "
         "Preserve spelling, case and symbols." + punctuation_guidance(design)
     )
+    if version >= 10:
+        lettering_rule += f" Exactly {len(lettering)} text placements in total including the title."
     # Project the focal relationship, excluding inscriptions and private metadata.
-    if structure and prompt["visual_style"].get("illustration_version", 0) >= 4:
+    if structure and version >= 4:
         _, evidence = view_of(prompt["composition"].get("visual_hierarchy", ""))
-        if evidence and (
-            prompt["visual_style"]["illustration_version"] >= 6 or len(evidence) <= 360
-        ):
+        if evidence and (version >= 6 or len(evidence) <= 360):
             focus = ". ".join(
                 _visual_phrases(
                     _illustration_prose(evidence, lettering), names, lettering, layout=True
@@ -515,13 +628,20 @@ def compact_board(prompt: dict) -> dict:
             if focus and "|" not in focus:
                 structure = f"{structure} Focal relationship: {focus.rstrip('.')}."
     finish = "No shadows, frames or watermark."
-    if prompt.get("visual_style", {}).get("illustration_version", 0) >= 7:
+    if version >= 7:
         finish = "No decorative drop shadows, frames or watermark."
         if any(re.search(r"\bshadows?\b", g["description"], re.I) for g in illustrations):
             finish += (
                 " Draw each specified cast shadow as the object's projected silhouette "
                 "on the receiving surface, consistent with the light source."
             )
+            if version >= 8:
+                finish += " Match its distinctive contours and gaps at the projected scale."
+                if any(re.search(r"\brays?\b", g["description"], re.I) for g in elements):
+                    finish += (
+                        " Stop blocked rays at first contact with the opaque object. "
+                        "Grazing rays continue straight to the matching shadow edges."
+                    )
         if len(illustrations) > 1:
             spacing += (
                 " In paired views keep shared landmarks and scale fixed. Show motion by "
@@ -553,7 +673,7 @@ def compact_board(prompt: dict) -> dict:
     if layout:
         lines.append(f"Layout: {layout}.")
     for item in elements:
-        text = visible_graphic(item, design)
+        text = visible_graphic(item, design, version=version)
         lines.append(f"{_position(item)} {text}.")
         lines.extend(grouped[item["id"]])
     return {"composition": " ".join([*lines, *standalone])}

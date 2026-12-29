@@ -29,6 +29,12 @@ From a second terminal you can check current reservations with `python -B -m scr
 
 The first failed case stops the command. A claimed case cannot run again within the campaign. Check the charge ledger and receipts before continuing. To run only remaining unclaimed cases, add for example `--only fractions electricity` to the streaming command. Changing campaign names starts a separate budget. Never use a new campaign to bypass an existing cap or replay a request with unknown billing status.
 
+### Measure one lesson on an existing local worker
+
+Use `node scripts/studio.mjs --stream-benchmark --live --screenshots` only with permission for a fresh generation. This uses the running worker's billing controls, independently of the campaign ledger. Set `CHECK_ORIGIN` to the local Studio URL such as `http://127.0.0.1:8793`, supply the temporary login through `CHECK_USERNAME` and `CHECK_PASSWORD`, and set `CHECK_TOPICS` to a JSON array of one question. Use a new lowercase slug in `CHECK_RUN`. The account must have generation enabled, Inkling 2 Small selected, high image quality and normal narration speed. Chrome requests a one-minute English lesson, then signs out. If a run stops, inspect receipts before authorizing another attempt.
+
+Open `.local/stream-checks/<slug>/report.json`. In `lessons[0]`, `progress` records observed segment counts and the server's playable flag. `streamMarksMs` measures publication, manifest, contiguous browser buffer, approval, play request and first playback from the same click. A network stall that the buffer absorbs is separate from a playback wait. `smoothUnder40s` requires uninterrupted automatic 1080p playback with decoded audio and an observed running job after playback started. A completed measurement can miss this target. Omit `--screenshots` to skip the separate MP4 scene review. Chrome suppresses speaker output during this check.
+
 ## Reading results
 
 `languages.json` and `streaming.json` record each tested revision. The command exits successfully for completed, verified measurements even when timing goals are missed. Report the measured numbers and failures. Times run from the Generate click. PDF upload through concept readiness is a separate interval. Completion is when Chrome observes the published MP4. First playback is Chrome's first playing event with automatic unmuted playback, decoded audio and an earlier HLS segment. It does not measure the speakers. The report includes every post-start waiting event and a separate count over 250 ms.

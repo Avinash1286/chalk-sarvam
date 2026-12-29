@@ -1,5 +1,5 @@
 export function observeMedia() {
-  const stats = { waitsMs: [], maxPlayers: 0, maxUnmutedPlaying: 0, muted: false, resets: 0 };
+  const stats = { waitsMs: [], networkStalls: 0, maxPlayers: 0, maxUnmutedPlaying: 0, muted: false, resets: 0 };
   window.chalkBenchmark = stats;
   let previous = 0;
   const record = event => {
@@ -25,6 +25,10 @@ export function observeMedia() {
     }
     if (!stats.playing) return;
     stats.muted ||= v.muted || v.volume === 0;
+    // A network stall may be hidden by the existing buffer. Keep it separate
+    // from waiting events that actually interrupt playback.
+    if (event.type === "stalled" && !v.paused && !v.seeking)
+      stats.networkStalls++;
     if (event.type === "waiting" && !v.paused && !v.seeking) stats.waitingSince ??= now;
     if (stats.waitingSince && ["playing", "ended"].includes(event.type)) {
       stats.waitsMs.push(now - stats.waitingSince);
@@ -40,7 +44,7 @@ export function observeMedia() {
       stats.dropped = quality.droppedVideoFrames;
     }
   };
-  for (const name of ["loadeddata", "canplay", "playing", "waiting", "timeupdate", "volumechange", "error", "ended"]) {
+  for (const name of ["loadeddata", "canplay", "playing", "waiting", "stalled", "timeupdate", "volumechange", "error", "ended"]) {
     document.addEventListener(name, record, true);
   }
 }

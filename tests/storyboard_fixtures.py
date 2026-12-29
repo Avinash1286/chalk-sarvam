@@ -113,4 +113,17 @@ def selectors(body):
         )
     if envelope["stage"] == "SelectorPatch":
         regions = {key: geometry[key] for key in task["correction_ids"]}
+    elif task.get("geometry_format") == "keyed-v1":
+        regions = {
+            r["id"]: {
+                "boxes": [[b[k] for k in ("x", "y", "width", "height")] for b in r["boxes"]],
+                "polygons": r["polygons"],
+                **(
+                    {"pixel_mode": r["pixel_mode"], "observed_text": r["observed_text"]}
+                    if r["kind"] == "text"
+                    else {}
+                ),
+            }
+            for r in regions
+        }
     return {"artwork_ok": True, "artwork_issues": [], "regions": regions}

@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from chalk import pruna
+from chalk.animation.annotation import selector_context
 from chalk.paid import digest
 from chalk.run import RunError
 from chalk.sarvam import ENDPOINT
@@ -86,6 +87,83 @@ def patch():
         "artwork_issues": [],
         "regions": {"cube": geometry(55, 345), "glass": geometry(400, 420)},
     }
+
+
+def test_compact_selector_preserves_pixels_observed_spelling_and_review(payload):
+    design = payload["design"]
+    design["texts"][0]["text"] = "बर्फ"
+    context = selector_context({"illustration_version": 9}, design)
+    turn = SelectorTurn(context, correction=False)
+    body = turn.body(PNG, language="hi-IN")
+    assert (
+        base64.b64decode(body["messages"][1]["content"][1]["image_url"]["url"].split(",")[1]) == PNG
+    )
+    fields = body["response_format"]["json_schema"]["schema"]["properties"]["regions"]
+    assert fields["required"] == ["cube", "glass", "label"]
+    assert fields["properties"]["cube"]["required"] == ["boxes", "polygons"]
+    assert "observed_text" in fields["properties"]["label"]["required"]
+    assert "minified" in body["messages"][0]["content"]
+    data = {
+        "artwork_ok": False,
+        "artwork_issues": ["ARTWORK: label misspelled"],
+        "regions": {
+            "label": dict(
+                boxes=[[830, 120, 165, 350]], polygons=[], observed_text="बरफ", pixel_mode="dark"
+            ),
+            "glass": dict(boxes=[], polygons=[[405, 100, 410, 220, 540, 140]]),
+            "cube": dict(boxes=[[55, 120, 345.5, 350]], polygons=[]),
+        },
+    }
+    frozen = deepcopy(data)
+    expanded = turn.validate(data)
+    cube, glass, label = expanded["regions"]
+    assert data == frozen and not expanded["artwork_ok"]
+    assert expanded["artwork_issues"] == data["artwork_issues"]
+    assert cube["boxes"] == geometry(55, 345.5)["boxes"] and cube["pixel_mode"] == "all"
+    assert glass["polygons"] == data["regions"]["glass"]["polygons"]
+    assert label["observed_text"] == "बरफ" and label["pixel_mode"] == "dark"
+    assert "geometry_format" not in selector_context({"illustration_version": 8}, design)
+
+
+@pytest.mark.parametrize("bad", ["omit", "invent", "short", "fabricate", "negative"])
+def test_compact_measurement_rejects_incomplete_or_untrusted_fields(payload, bad):
+    turn = SelectorTurn(
+        selector_context({"illustration_version": 9}, payload["design"]), correction=False
+    )
+    regions = {k: dict(boxes=[[10, 20, 30, 40]], polygons=[]) for k in ("cube", "glass", "label")}
+    regions["label"].update(observed_text="Ice", pixel_mode="all")
+    if bad == "omit":
+        del regions["label"]["observed_text"]
+    elif bad == "invent":
+        regions["unknown"] = regions.pop("glass")
+    elif bad == "short":
+        regions["cube"]["boxes"][0].pop()
+    elif bad == "fabricate":
+        regions["cube"]["description"] = "untrusted"
+    else:
+        regions["cube"]["boxes"][0][2] = -1
+    with pytest.raises(ValueError):
+        turn.validate(dict(artwork_ok=True, artwork_issues=[], regions=regions))
+
+
+def test_duplicate_hints_retain_visual_review_and_exact_destination(payload):
+    design = payload["design"]
+    design["graphics"][0]["arrow_route"] = "toward the glass"
+    lines = [{"candidate": "label", "bounds": [10, top, 20, 10]} for top in (345, 570)]
+    for version in (9, 10):
+        task = selector_context({"illustration_version": version}, design)
+        task.update(caption_landmarks={"measured_lines": lines}, source_ink_geometry={})
+        body = SelectorTurn(task, correction=False).body(PNG)
+        prompt = body["messages"][1]["content"][0]["text"]
+        assert ("Several line locations match label" in prompt) is (version == 10)
+        assert ("toward the glass" in prompt) is (version == 10)
+        assert ("visible tip" in prompt) is (version == 10)
+
+
+def test_keyed_version_still_scopes_patches_to_disputed_ids(payload, patch):
+    turn = SelectorTurn({**payload, "geometry_format": "keyed-v1"}, correction=True)
+    assert turn.stage == "SelectorPatch"
+    assert turn.validate(patch)["regions"][0] == payload["previous_annotation"]["regions"][0]
 
 
 def test_scoped_schema_complete_context_and_ordered_merge(payload, patch):

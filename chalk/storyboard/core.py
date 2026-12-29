@@ -4,7 +4,7 @@ import re
 import unicodedata
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 HEADING_CENTER_TOLERANCE = 0.02
 
@@ -28,6 +28,14 @@ class Region(StrictModel):
     pixel_mode: Literal["all", "dark"]
     observed_text: str
     description: str = Field(min_length=1, max_length=700)
+
+    @field_validator("polygons")
+    @classmethod
+    def nonempty_paths(cls, paths):
+        # Some vision answers encode no polygon as [[]] alongside a valid
+        # box. Empty paths contribute no pixels. Keep every nonempty path
+        # for the renderer's normal bounds, vertex and ownership checks.
+        return [path for path in paths if path]
 
 
 class Annotation(StrictModel):

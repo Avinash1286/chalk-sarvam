@@ -1,5 +1,49 @@
 # Private Studio streaming benchmark
 
+## 30 December 2026 · Inkling high · one-minute English lessons
+
+**One of six completed EC2 runs played in under 40 seconds.** The median published prefix appeared at 41.02 s, playback began at 59.80 s and MP4 completion was observed at 66.95 s. One additional EC2 job stopped before playback. An early Windows run on a memory-constrained PC is listed separately. All seven completed lessons played through in Google Chrome with decoded audio, no post-start waits and no resets. The last run dropped 13 frames during concurrent local verification. The other six had no drops.
+
+Each row is a fresh request. Times in seconds start at the Generate click. Published means the first job response with segments. First TS is Chrome's first successful segment response. Buffer means the browser had the continuous opening range. Ready means the player saw server approval. Playing is the first actual unmuted playing event. The MP4 column records when Chrome observed completion.
+
+| Lesson | Published | First TS | Buffer | Ready | Playing | MP4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hand shadows, Windows | 83.18 | 83.68 | 86.67 | 104.71 | 104.80 | 125.98 |
+| Roots and water | 42.05 | 42.76 | 48.25 | 46.66 | 48.26 | 54.68 |
+| Equivalent fractions | 32.68 | 34.26 | 35.76 | 36.68 | 36.70 | 44.45 |
+| Simile or metaphor | 20.18 | 21.43 | 24.37 | — | Failed | — |
+| Hand shadows, EC2 | 45.30 | 45.95 | 49.63 | 93.48 | 93.72 | 100.28 |
+| Day and night | 24.54 | 26.05 | 28.04 | 58.21 | 58.49 | 65.22 |
+| Classroom nouns | 39.99 | 40.96 | 44.79 | 79.70 | 80.00 | 91.93 |
+| Money and barter | 51.00 | 52.89 | 55.21 | 61.09 | 61.11 | 68.68 |
+
+### How to interpret the result
+
+The seven EC2 requests ran one at a time on isolated services on an existing c7i.2xlarge in us-east-1. Idle checks preceded each launch. Chrome 159 ran on Windows over a private port forward. The test worker used its own local Convex instance on EC2. The deployed judge services, cloud deployment and public gallery were unchanged. Model and media settings were Inkling 2 Small with high reasoning, P-Image-2 quality with prompt enhancement, Bulbul narration, Saaras word timing and the existing 1080p 25 fps renderer. System audio was suppressed during the tests. No speaker latency was measured.
+
+These were successive working builds and different provider outputs. The earlier 41.88 s published / 60.75 s playing example was a single production run. The difference between that run and the measurements above does not isolate the effect of this patch. The private spending guard temporarily serialized some concurrent vision requests after a timeout. This particularly affects the later runs. Local verification shared the Chrome machine for the final two runs.
+
+### Findings and changes
+
+1. Chrome now measures the first published prefix, manifest, contiguous buffer, permission to play, play request and actual start separately. It preloads the stream, adapts the minimum lead to slow transfers and rechecks at the opening buffer milestone. Playback still requires ordered, verified video and an adequate buffer. For the six EC2 completions, Chrome started within 0.31 s of the later of its buffer and approval marks.
+2. The worker tracks individual scene milestones, actual alignment, edits, provider pressure and verification. It estimates remaining time from the latest matching observations with a conservative cold start. A third clip can use a spare encoder once the first was verified, leaving one encoder available for the missing second clip. The latest two trials include that change and the measured preparation check.
+3. The director retains the complete lesson, teaching example, and reasoning effort. Bound scripts avoid repeating outline facts and schemas. Duplicate heading and unambiguous arrow records are resolved before review. A revised painter prompt separates captions and specifies the boundaries of a cast shadow. Thin colored strokes and clipped repeated marks are checked against native ink. Previously verified masks can pass directly to rendering, with a cold recomputation on any mismatch.
+4. During the EC2 shadow run the first 17.92 s were buffered well before the next segment appeared at 96.26 s. Starting at 49.63 s would have consumed the opening around 67.55 s. A 39.11 s correction treated the white space between grazing rays as a filled panel. The revised check accepts the same draft offline while preserving checks on opaque objects. This is an avoided correction in replay, not a measured fresh speedup. Scene one still showed a ray extending beyond the opaque hand. The plant board missed a caption. Source identity does not establish illustration accuracy.
+5. The language job had conflicting embedded-label timing and a duplicate arrow in the corrected reply. The corrected reply passed offline after repair. A separate optional mapping request timed out with unknown usage and was not resubmitted. No complete video is claimed for this job. The two other long waits included 28.64 s to direct the second Earth scene and 26.77 s to shorten lettering on the last grammar scene.
+6. All seven completed downloads matched the renderer's SHA-256. Stream-copy packet and timeline checks passed. All 21 source boards retained original pixel positions and matched their resized source at full reveal. The Windows screenshot check and the Earth download check needed separate follow-up on the saved files. The Earth recheck also verified HTTP 206 and the first 512 bytes. Mapping warnings remain. Sixteen of eighteen completed EC2 scenes used a second selector call, and two purchased an image edit. Those costs are included.
+
+Of those 16 follow-up mapping calls, eight reported overlapping graphic masks, two overlapping text masks, three unassigned ink, one unverified label and two followed a purchased image edit. These are first-pass diagnostics. They do not imply that the exported frame was missing ink. The slowest second selector call in the last run took 25.47 seconds, including time in the test spending guard. The provider's own processing time cannot be isolated from that measurement.
+
+After the fresh tests, the director prompt was updated to state the existing eight-word caption constraint before drafting, distinguish examples from general rules and name the receiver for each transfer. The new wording passed offline request, replay and validation tests. All 21 saved EC2 scene directions replayed without a network request. Existing successful direction files remained byte-identical. The new wording's impact on live quality and timing has not been measured. In the saved money example, a pair of arrows on the final board appears to conflict with the narration. Review before using this example for instruction.
+
+Estimated provider charges from reported usage across all attempts were US$1.289 and ₹29.20. The conservative ledger reserved US$1.317 and ₹52.81 including upload allowances, rounding and an unresolved Sarvam vision request. The provider invoices may differ. No new cloud resources were provisioned.
+
+The separate offline integration suite used provider fixtures, real codecs and local Convex. Chrome started the English example at 15.83 s and the Hindi example at 23.85 s. Both played to the end with zero waits, resets or dropped frames. These are shorter test lessons at a different quality setting and are excluded from the paid results.
+
+Run instructions are in [scripts/BENCHMARK.md](scripts/BENCHMARK.md). Per-run screenshots, prompts and receipts stay private.
+
+## Earlier Qwen results
+
 29 December 2026 · local Chrome · 60-second requests
 
 **The 30–40 second target was reached once and remains inconsistent.** Fourteen fresh Chrome submissions across development iterations produced nine completed videos and five unsuccessful attempts. Among the completed jobs, median first segment was 42.67 seconds, median playback was 53.14 seconds, and median completion was 65.27 seconds. Actual durations ranged from 49.28 to 71.68 seconds. No post-start waiting events, overlapping players or resets were observed. Chrome dropped 33 of 13,332 frames. Across 27 completed scenes, the receipts show 19 direction corrections (including focused edits), seven image edits and 21 second selector calls. The small sample and intermediate changes make these engineering measurements unsuitable as a production reliability estimate.

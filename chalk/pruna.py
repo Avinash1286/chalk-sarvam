@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -260,6 +261,7 @@ def generate(
     quality: str,
     directory: Path,
     original: bytes | None = None,
+    on_accepted: Callable[[], None] | None = None,
 ) -> bytes:
     """Reserve one submission and resume a previously accepted prediction by its ID."""
     if quality not in ("medium", "high"):
@@ -376,6 +378,8 @@ def generate(
                 _save(accepted, raw)
                 record.pop("pending_reply")
                 checkpoint()
+        if on_accepted:
+            on_accepted()
         url = _poll(client, headers, record["prediction_id"], directory)
         image = _download(client, headers, url)
         _save(board, image)

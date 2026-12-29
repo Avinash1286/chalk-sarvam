@@ -278,6 +278,16 @@ def test_opening_reserves_two_slots_until_both_have_started():
     assert _next_clip({"s04": 4, "s03": 3}, {"s01", "s02"}) == "s03"
 
 
+def test_idle_slot_can_preencode_third_clip_but_never_delay_second():
+    waiting = {"s03": 3, "s04": 4}
+    assert _next_clip(waiting, {"s01"}, opening_complete=True) == "s03"
+    assert _next_clip(waiting, {"s01"}, opening_complete=True, active=1) is None
+    waiting.pop("s03")
+    assert _next_clip(waiting, {"s01", "s03"}, opening_complete=True) is None
+    waiting["s02"] = 2
+    assert _next_clip(waiting, {"s01", "s03"}, opening_complete=True, active=1) == "s02"
+
+
 def test_opening_needs_both_a_sustainable_encode_and_a_safe_later_forecast():
     first, second, third = [
         dict(id=sid, stage="encoding", since=10, audio_ready=8, duration=18)

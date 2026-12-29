@@ -10,12 +10,17 @@ from .director import complete_design, direct
 from .review import check_script, correct_script, needs_review
 
 
-def scenes(client, key, jobs, directory, quality, rate, workers):
+def scenes(client, key, jobs, directory, quality, rate, workers, *, progress=None):
     """Directions can finish out of order. A shared review sees the original full script."""
     by_id = {job["scene_plan"]["id"]: job for job in jobs}
     directions = {}
     pending = {}
     held = set()
+
+    def begin(sid, job, root):
+        if progress and not (root / "manifest.json").is_file():
+            progress(sid, "designing")
+        return direct(client, key, job, root, quality=quality)
 
     def finish(sid, decision):
         root = directory / sid
@@ -37,7 +42,7 @@ def scenes(client, key, jobs, directory, quality, rate, workers):
             root.mkdir(exist_ok=True)
             if (root / "manifest.json").exists() and not (root / "direction").is_dir():
                 raise RunError("Restore the committed direction receipt before continuing.")
-            pending[pool.submit(direct, client, key, job, root, quality=quality)] = (sid, "direct")
+            pending[pool.submit(begin, sid, job, root)] = (sid, "direct")
         try:
             while pending:
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)

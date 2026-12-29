@@ -230,6 +230,37 @@ def test_v7_paired_views_preserve_cast_shadows_and_landmarks(tmp_path):
     assert "No shadows," not in prompt
 
 
+def test_v8_separates_captions_without_inventing_rays(tmp_path):
+    _, prompt = adapter.freeze_direction(*_lesson(), tmp_path)
+    assert "own clear white space" in prompt
+    assert "large and legible" in prompt
+    assert "blocked rays" not in prompt
+    assert "projected scale" not in prompt
+
+
+def test_v8_only_routes_specified_shadow_rays(tmp_path):
+    job, scene, design = _lesson()
+    design["graphics"][0]["description"] = "A nearby ball and its cast shadow on a screen."
+    design["graphics"][1]["description"] = "Blocked and grazing rays from a point source."
+    _, prompt = adapter.freeze_direction(job, scene, design, tmp_path)
+    assert "distinctive contours and gaps" in prompt
+    assert "Stop blocked rays at first contact" in prompt
+    assert "straight to the matching shadow edges" in prompt
+
+
+def test_v7_paid_shadow_bytes_replay_unchanged(tmp_path, monkeypatch):
+    job, scene, design = _lesson()
+    design["graphics"][0]["description"] = "A nearby ball and its cast shadow on a screen."
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "ILLUSTRATION_VERSION", 7)
+        _, prior = adapter.freeze_direction(job, scene, design, tmp_path)
+    _, replay = adapter.freeze_direction(job, scene, design, tmp_path)
+    assert replay == prior
+    assert sha256(replay.encode()).hexdigest() == (
+        "06b2b261b7b52c1fbd04ce19354bc04e5a8383234b66e53d9039a22c361fd759"
+    )
+
+
 def test_v6_paid_artist_bytes_replay_unchanged(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(adapter, "ILLUSTRATION_VERSION", 6)
@@ -251,7 +282,7 @@ def test_grouped_opening_draws_the_spoken_subject_on_its_name(tmp_path):
     board = json.loads((tmp_path / "board.json").read_bytes())
     scene = board["scene"]
     assert args == original
-    assert scene["illustration_version"] == 7
+    assert scene["illustration_version"] == adapter.ILLUSTRATION_VERSION
     assert [b["graphic_ids"] for b in scene["beats"]] == [["transmitters"], ["part1"], ["part2"]]
     assert [b["phrase"] for b in scene["beats"]] == [
         "transmitters",

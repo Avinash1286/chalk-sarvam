@@ -230,8 +230,63 @@ def separate_caption_paper(
     return True
 
 
+def _repeated_marks(rgb, labels, stats, assignment, unmatched, graphics, selectors):
+    """Recognize a clipped group by matching its paint and silhouettes to intact peers.
+
+    Only accept repeated, isolated marks past one illustration's edge. Each
+    needs two independent neighbors *already* assigned to that illustration.
+    A recovered mark never becomes evidence for the next one.
+    """
+    if len(unmatched) < 2 or not set(selectors).issubset(assignment):
+        return False
+
+    def sample(idx):
+        x, y, w, h, _ = stats[idx]
+        ink = labels[y : y + h, x : x + w] == idx
+        tone = np.median(rgb[y : y + h, x : x + w][ink], axis=0)
+        shape = cv2.resize(ink.astype(np.float32), (16, 16), interpolation=cv2.INTER_AREA)
+        return tone, shape
+
+    owner = None
+    for idx in unmatched:
+        x, y, w, h, area = map(int, stats[idx])
+        span = max(w, h)
+        if min(w, h) < 8 or min(w, h) < 0.8 * span or span > labels.shape[0] / 24:
+            return False
+        patch = np.s_[max(y - span, 0) : y + h + span, max(x - span, 0) : x + w + span]
+        near = [i for i, sel in selectors.items() if sel[patch].any()]
+        if (
+            len(near) != 1
+            or near[0] not in graphics
+            or owner not in (None, near[0])
+            or selectors[near[0]][y : y + h, x : x + w].any()
+        ):
+            return False
+        owner = near[0]
+        if stats[assignment == owner, 4].max() < 50 * area:
+            return False
+        tone, shape = sample(idx)
+        peers = 0
+        for j in np.flatnonzero(assignment == owner):
+            a, b, width, height, _ = stats[j]
+            if (
+                not 0.65 * w <= width <= 1.5 * w
+                or not 0.65 * h <= height <= 1.5 * h
+                or np.hypot(a - x, b - y) > 4 * span
+                or not selectors[owner][b : b + height, a : a + width].all()
+            ):
+                continue
+            color, profile = sample(j)
+            if np.max(np.abs(color - tone)) < 20 and np.mean(np.abs(profile - shape)) < 0.18:
+                peers += 1
+        if peers < 2:
+            return False
+    assignment[unmatched] = owner
+    return True
+
+
 def anchored_component_masks(
-    image: Path, regions: list[dict], design: dict, work: Path
+    image: Path, regions: list[dict], design: dict, work: Path, *, allow_marks=False
 ) -> list[dict]:
     """Partition intact native components with unique majority selector anchors.
 
@@ -276,6 +331,7 @@ def anchored_component_masks(
     if not np.logical_or.reduce(list(matches.values()))[1:].all():
         _complete_clipped_rows(rgb, labels, stats, regions, selectors, matches, texts)
     assignment = np.zeros(n, dtype=np.uint16)
+    unmatched = []
     for idx in range(1, n):
         anchors = [i for i in texts if matches[i][idx]] or [i for i in outer if matches[i][idx]]
         if not anchors:
@@ -290,9 +346,20 @@ def anchored_component_masks(
                 and rgb[y : y + h, x : x + w].min() >= 220
             ):
                 continue
+            if (
+                allow_marks
+                and not nested
+                and not any(t.get("embedded_in") for t in design["texts"])
+            ):
+                unmatched.append(idx)
+                continue
         if len(anchors) != 1:
             raise PlanError("Connected ink has no unique majority selector")
         assignment[idx] = anchors[0]
+    if unmatched and not _repeated_marks(
+        rgb, labels, stats, assignment, unmatched, outer, selectors
+    ):
+        raise PlanError("Connected ink has no unique majority selector")
     owners = assignment[labels]
     for child, parent in nested.items():
         item = drawings[regions[child - 1]["id"]]

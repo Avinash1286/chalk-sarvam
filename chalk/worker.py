@@ -27,6 +27,7 @@ from .options import Generation
 from .path_worker import process_path
 from .render import render
 from .run import PlanRejected, RunError, submit
+from .stream_progress import SceneSlots
 from .wake import IdlePoll
 
 _PAID_LEASE_AGE = 0.25
@@ -89,6 +90,28 @@ def generate(env, raw, root, run_id, check, start_stream):
         raise RunError("Provider credentials required.")
     options = Generation.model_validate_json(raw)
     brief = options.planner_request()
+    live_slots = None
+
+    def opened(clock, slots):
+        nonlocal live_slots
+        if isinstance(slots, SceneSlots):
+            live_slots = slots
+        start_stream(
+            plan.title,
+            {
+                **clock,
+                "settings": {
+                    "language": options.language,
+                    "voice": options.voice,
+                    "pipeline": "v15",
+                },
+            },
+            slots,
+        )
+
+    def after_response(response):
+        if live_slots and (response.status_code in (408, 429) or response.status_code >= 500):
+            live_slots.mark(None, "pressure")
 
     def before_request(request):
         # Stop new charges promptly. Status and delivery GETs can share a
@@ -98,7 +121,7 @@ def generate(env, raw, root, run_id, check, start_stream):
     with httpx.Client(
         trust_env=False,
         timeout=httpx.Timeout(180, connect=15),
-        event_hooks={"request": [before_request]},
+        event_hooks={"request": [before_request], "response": [after_response]},
     ) as client:
         check(max_age=0)
         plan = submit(
@@ -121,18 +144,7 @@ def generate(env, raw, root, run_id, check, start_stream):
             voice=options.voice,
             quality=options.quality,
             incremental=True,
-            opening=lambda clock, slots: start_stream(
-                plan.title,
-                {
-                    **clock,
-                    "settings": {
-                        "language": options.language,
-                        "voice": options.voice,
-                        "pipeline": "v15",
-                    },
-                },
-                slots,
-            ),
+            opening=opened,
         )
         return plan.title
 

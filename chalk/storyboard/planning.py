@@ -966,6 +966,39 @@ def _reveal_lane_warnings(design: dict) -> list[str]:
     return warnings
 
 
+def _open_strokes(outer: dict, enclosed: list[dict]) -> bool:
+    """A rectangle around spaced strokes includes the white gaps between them.
+
+    Only accept a later, distinct ink crossing earlier objects. The renderer
+    still has to separate the actual painted strokes from the objects.
+    """
+    if outer["kind"] != "illustration" or not enclosed:
+        return False
+    description = outer["description"]
+    if not re.match(
+        r"^(?:(?:two|three|several|fine|thin|straight|curved|diverging|parallel|"
+        r"spaced|separate|dashed|solid|colored|[a-z]+-colored)\s+)*"
+        r"(?:rays|ray set|lines|strokes|light rays|field lines)\b",
+        description,
+        re.I,
+    ):
+        return False
+    details = " ".join([description, *outer["internal_details"]])
+    if re.search(
+        r"\b(?:filled|shaded|shading|wedge|panel|band|cone|wash|envelope)\b", details, re.I
+    ):
+        return False
+    if not re.search(r"\b(?:graz\w*|skim\w*|gap|clearance|spaced|around)\b", details, re.I):
+        return False
+    swatch = outer["fill_color"].lower()
+    if not re.fullmatch(r"#[a-f0-9]{6}", swatch):
+        return False
+    channels = bytes.fromhex(swatch[1:])
+    return max(channels) - min(channels) >= 64 and all(
+        g["fill_color"].lower() != swatch for g in enclosed
+    )
+
+
 def check_design(value: dict, scene: dict, *, final_layout: bool = False) -> dict:
     design = design_model().model_validate(value).model_dump()
     elements = design["graphics"] + design["texts"]
@@ -1081,6 +1114,12 @@ def check_design(value: dict, scene: dict, *, final_layout: bool = False) -> dic
                 if inter / area >= 0.60:
                     enclosed.append(inner["id"])
             if len(enclosed) >= 2 and not final_layout:
+                if (
+                    scene["pipeline_version"] >= 18
+                    and all(rank[graphics[i]["beat_id"]] < rank[outer["beat_id"]] for i in enclosed)
+                    and _open_strokes(outer, [graphics[i] for i in enclosed])
+                ):
+                    continue
                 raise PlanError(
                     f"Graphic {outer['id']!r} encloses multiple differently cued graphics {enclosed}; "
                     "separate them into non-overlapping white zones instead of nesting later beats inside one container"

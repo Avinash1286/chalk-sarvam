@@ -29,6 +29,7 @@ import {
   applyDetail,
   detailInterval,
   nextDetailDelay,
+  openingBufferEvent,
   preparePlayback,
   type SubmittedPlayback,
 } from "./playback";
@@ -475,14 +476,21 @@ function Workspace({
           );
       }
     }
+    // The worker may have granted playback as the browser filled its first
+    // two fragments. Recheck once now, preserving serial fetches and backoff.
+    function onBuffered() {
+      if (awaitingOpening && delay === detailInterval) void detail();
+    }
     void detail();
+    playback?.video.addEventListener(openingBufferEvent, onBuffered);
     document.addEventListener("visibilitychange", detail);
     return () => {
       stale = true;
       clearTimeout(timer);
+      playback?.video.removeEventListener(openingBufferEvent, onBuffered);
       document.removeEventListener("visibilitychange", detail);
     };
-  }, [selectedId, polling, view]);
+  }, [selectedId, polling, view, playback]);
   function requestDelete(job: VideoJob) {
     microphone.cancel();
     closeMobile();

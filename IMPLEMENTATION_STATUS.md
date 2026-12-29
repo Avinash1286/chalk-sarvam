@@ -1,5 +1,37 @@
 # Implementation status
 
+## Image prompts and vision latency
+
+- [x] Kept the full board PNG, visual review, approved speech and buffer safeguards. Updated Pruna prompting for whitespace, ownership of captions, physical contact, arrow direction, endpoints and repeated views. Older frozen requests still use their original format.
+- [x] Sent a compact, ID-keyed vision schema for new boards. Preserved all native regions, polygons, literal readings and artwork findings in an offline comparison of 22 archived answers. Timed the private test guard separately from HTTP.
+- [x] Tested two pairs of fresh one-minute lessons in Chrome using the same fractions and barter prompts. The final pair played at 39.336 and 62.874 seconds. Both played through without buffering. No AWS deployment changes. Stopped temporary services and removed temporary data. Combined measured usage estimate across four fresh jobs was US$0.55 plus ₹15.10.
+- [x] Resolved joined baselines, numeral rows, detached measurement marks and text in diagram insets when the original ink and OCR agree. The final six boards requested five repeat vision measurements live and two with the last changes in offline replay. See [the measurements and limitations](REGION_BENCHMARK.md).
+- [x] Rechecked 18 older boards against the previous detector. All 18 decisions matched, including both artwork corrections. Verified all six latest re-renders against the source and cue timings, decoded both MP4s and passed 231 focused regression tests after the last mask changes.
+- [x] Played both final re-renders through Chrome with the original publication schedules and verified narration. All 43 segments transferred once, with no buffering or dropped frames across 3,048 frames.
+- [ ] Consistent sub-40-second playback and near-zero repeats are open. The second barter direction alone took 41.783 seconds. Its 35,912 reasoning tokens are the largest measured opportunity for a separate direction benchmark. The remaining second scenes have geometry ambiguities that should retain review.
+
+## Image region detection and replay
+
+- [x] Recovered the original 18-scene benchmark. Verified 16 source PNG hashes directly and two re-deliveries by the original full-resolution RGB output hashes.
+- [x] Compared components and connectors, text recovery, both together, and both disabled. Combined recovery reduced unchanged-board repeat checks from 14 in the archive to seven. Preserved both required remeasurements of edited boards.
+- [x] Re-encoded all six archived lessons from their approved pixels. Confirmed timing and pre-encode source identity, then exercised the real Studio player in Chrome over all 133 segments. The archive replay used silent audio.
+- [x] Ran fresh Chrome lessons on fractions and money with an isolated worker. Both completed without rebuffering. Analyzed the new failures, fixed empty polygon placeholders, standalone equation detection and detached colored outlines. Replayed the six saved first answers with the final detector. Two repeats remain.
+- [x] Re-rendered both lessons with their original verified narration and the final detector. Both played through in Chrome without rebuffering. Verified both remuxed MP4 files with a full decode.
+- [x] Stopped the temporary benchmark processes and removed their data from the idle EC2 host. The existing judge service and expiry timer remained active. No deployment or push.
+- [x] Passed 1,739 Python tests on the first implementation, 58 focused tests on the final changes, 156 Studio tests and 65 control tests. Ruff checks passed.
+- [ ] Reduce the remaining ambiguous cases while preserving cue ownership and bring fresh starting time below 40 seconds. The [benchmark report](REGION_BENCHMARK.md) distinguishes historical release schedules, measured live starts and offline improvements.
+
+## Streaming startup and rendering verification
+
+- [x] Separate the first published HLS segment, the first downloaded segment, contiguous browser buffer, server approval and actual Chrome playback in the benchmark. Retain post-start waiting, resets, frame drops and MP4 download checks.
+- [x] Carry image, correction, speech alignment and local render milestones to the publisher. Estimate remaining work using the current opening clip and recent comparable scenes, keeping a safety margin for slow requests and slow links.
+- [x] Keep an encoder available for the second scene while preparing a ready third scene in spare capacity. Continue publishing in lesson order.
+- [x] Reuse verified masks across inspection and rendering. Keep immutable pixel verification, OCR, cue and timeline checks. Use narrow recovery for thin strokes and repeated marks.
+- [x] Remove duplicate board instructions and matching arrow records, preserve the original teaching examples and avoid mistaking white space between thin strokes for an opaque panel. Keep previously submitted requests replayable.
+- [x] Ran the isolated verification suite on the working changes. 1,711 Python tests, 156 Studio tests and 65 control tests passed. Chrome covered the public gallery, sign-in, private English and Hindi playback, mobile layouts, tutor, study notes and account isolation. After the final prompt wording change, 257 targeted tests and all 21 archived EC2 directions passed offline.
+- [x] Removed the isolated benchmark services, storage and tunnel. Verified that both judge workers, gateway, tutor and original expiry timer remained active.
+- [ ] Sustain unbroken playback starting within 40 seconds across topics. See [the Chrome measurements](STREAMING_BENCHMARK.md) for the remaining variance. These changes are local. The judge deployment has not been upgraded.
+
 ## Judge experience and generation reliability
 
 - [x] Reproduced a one-minute shadow lesson planning failure on the hosted worker. The initial response was truncated and the correction contained zero scenes. Cerebras now supplies ordered scene fields before the shared art notes. The Inkling planner no longer penalizes repeated JSON tokens. Legacy receipts and PDF selections still replay.

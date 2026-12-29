@@ -14,15 +14,20 @@ from .encode import FPS, GOP, HEIGHT, SAMPLE_RATE, WIDTH
 from .paid import digest
 from .playback import ready_for_playback
 from .run import RunError
+from .stream_progress import Forecast, Milestone, SceneSlots
 
 _OPENERS = frozenset(("s01", "s02"))
 
 
-def _next_clip(waiting, launched):
-    """Reserve both rendering slots for the two boards that govern startup."""
+def _next_clip(waiting, launched, *, opening_complete=False, active=0):
+    """Keep a free encoder for each outstanding opening board."""
     sid = min(waiting)
     if sid not in _OPENERS and not _OPENERS.issubset(launched):
-        return None
+        # After scene one is published, a delayed second direction can leave
+        # both encoders idle for tens of seconds. Use just one for scene three
+        # while keeping the other immediately available for scene two.
+        if not (opening_complete and "s01" in launched and active == 0 and sid == "s03"):
+            return None
     return sid
 
 
@@ -81,7 +86,8 @@ def publish(
     if ids != [f"s{i:02}" for i in range(1, len(ids) + 1)]:
         raise RunError("Invalid scene sequence.")
     stream = IncrementalSceneStream(work, ids, FPS)
-    events = Queue()
+    live = isinstance(slots, SceneSlots)
+    events = slots.events if live else Queue()
     ready = {}
     selections = {}
     reports = []
@@ -91,6 +97,8 @@ def publish(
     started = time.monotonic()
     stages = {sid: dict(id=sid, stage="queued", since=started) for sid in ids}
     progress = dict(scenes=list(stages.values()), started=started, target_seconds=target)
+    if live:
+        progress["forecast"] = Forecast(slots.profile)
 
     def admit():
         nonlocal on_playable
@@ -115,6 +123,8 @@ def publish(
         if scene["id"] != sid or "board.json" not in scene["sha256"]:
             raise RunError("Unexpected committed scene.")
         scene = dict(scene, start_sample=0, end_sample=scene["duration_samples"])
+        if live:
+            slots.mark(sid, "preparing")
         source = assets / sid / "narration.wav"
         audio = speech.read_pcm(source.read_bytes())
         if len(audio) != scene["duration_samples"] * 2:
@@ -154,6 +164,8 @@ def publish(
             },
         )
         summary["encode_seconds"] = round(time.perf_counter() - begin, 3)
+        if live:
+            slots.mark(sid, "encoded")
         return scene, summary, selection, track, size, audio, aac, clip
 
     def accept(value, *, opening=False):
@@ -202,6 +214,15 @@ def publish(
         active = 0
         while len(reports) < len(ids):
             sid, stage, event = events.get()
+            if stage == "progress":
+                if event.stage == "pressure":
+                    progress["provider_pressure"] = True
+                elif event.stage == "encoded":
+                    progress["forecast"].verified(stages[sid], event.at)
+                else:
+                    progress["forecast"].note(stages[sid], event)
+                    admit()
+                continue
             if stage == "opening":
                 accept(event, opening=True)
                 if delivered == len(verified) + 1:
@@ -209,7 +230,11 @@ def publish(
                     admit()
                 continue
             now = time.monotonic()
-            stages[sid].update(stage=stage, since=event if stage == "encoding" else now)
+            since = event if stage == "encoding" else now
+            if live:
+                progress["forecast"].note(stages[sid], Milestone(stage, since))
+            else:
+                stages[sid].update(stage=stage, since=since)
             if stage == "encoding":
                 admit()
                 continue
@@ -218,9 +243,8 @@ def publish(
             except CancelledError:
                 raise RunError("Generation ended before every scene was approved.") from None
             if stage == "art_ready":
-                stages[sid].update(
-                    audio_ready=now, duration=value["duration_samples"] / SAMPLE_RATE
-                )
+                stages[sid].setdefault("audio_ready", now)
+                stages[sid]["duration"] = value["duration_samples"] / SAMPLE_RATE
                 waiting[sid] = value
             else:
                 active -= 1
@@ -228,7 +252,12 @@ def publish(
             # Keep the queue here so a late opening can overtake later boards
             # waiting for CPU, without interrupting either active encode.
             while waiting and active < 2:
-                chosen = _next_clip(waiting, launched)
+                chosen = _next_clip(
+                    waiting,
+                    launched,
+                    opening_complete=bool(reports or ids[0] in ready),
+                    active=active,
+                )
                 if chosen is None:
                     break
                 pending = pool.submit(clip_for, chosen, waiting.pop(chosen))

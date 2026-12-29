@@ -25,9 +25,10 @@ def _box(b, width, height):
     )
 
 
-def _captions(pixels, labels, stats, boxes, texts, assignment):
+def _captions(pixels, labels, stats, boxes, texts, assignment, *, lines=None):
     """Match each standalone selector to a unique band of intact glyphs."""
-    lines = _detect_text_lines_cv(pixels, labels, stats, len(stats))
+    if lines is None:
+        lines = _detect_text_lines_cv(pixels, labels, stats, len(stats))
     detected = {}
     for i in texts:
         left, top, right, bottom = boxes[i]
@@ -470,6 +471,10 @@ def recover_components(
         if strokes is None:
             return None
         owners[strokes] = child
+    return materialize_masks(owners, regions, work, "group")
+
+
+def materialize_masks(owners, regions, work, prefix):
     # Only near-white paper remains. Partition it at native scale; the renderer
     # intersects every mask with its own Lanczos-scaled source-content predicate.
     nearest = ndimage.distance_transform_edt(
@@ -478,7 +483,7 @@ def recover_components(
     owners = owners[nearest[0], nearest[1]]
     result = []
     for i, region in enumerate(regions, 1):
-        path = work / f"group-{i}.png"
+        path = work / f"{prefix}-{i}.png"
         Image.fromarray((owners == i).astype(np.uint8) * 255).save(path, compress_level=1)
         result.append(
             dict(

@@ -21,6 +21,7 @@ from .paid import digest, freeze
 from .planning import director_inputs
 from .run import RunError, _encode, run_directory
 from .sarvam import ReplyError, read_reply
+from .stream_progress import SceneSlots
 from .voiceover import write_script
 
 
@@ -213,7 +214,7 @@ def _timing(directory, director, script, recording, *, classic: bool = False):
 type Opening = Callable[[dict, dict[str, Future[dict]]], None]
 
 
-def _board(client, sarvam_key, pruna_key, scene, prompt, settings):
+def _board(client, sarvam_key, pruna_key, scene, prompt, settings, progress=None):
     joint = settings.get("pipeline") == "v15"
     pruna.generate(
         client=client,
@@ -221,10 +222,13 @@ def _board(client, sarvam_key, pruna_key, scene, prompt, settings):
         prompt=prompt,
         quality=settings["quality"],
         directory=scene / ("image-original" if joint else "image"),
+        on_accepted=(lambda: progress("illustrating")) if progress else None,
     )
     if joint:
         from .storyboard.measurement import measure
 
+        if progress:
+            progress("inspecting")
         measure(
             client,
             sarvam_key,
@@ -232,6 +236,7 @@ def _board(client, sarvam_key, pruna_key, scene, prompt, settings):
             language=settings.get("language", DEFAULT_LANGUAGE),
             pruna_key=pruna_key,
             quality=settings["quality"],
+            progress=progress,
         )
 
 
@@ -249,8 +254,9 @@ def _schedule(
     cerebras_key: str = "",
 ) -> dict | None:
     pending = {}
-    committed = {job["scene_plan"]["id"]: Future() for job in jobs}
+    committed = SceneSlots(jobs, settings["quality"])
     joint = settings.get("pipeline") == "v15"
+    track_progress = joint and opening is not None and incremental_seconds is not None
     classic = not joint and "teaching" not in jobs[0]["quality_contract"]
     recorded = set()
     timeline = None
@@ -272,11 +278,16 @@ def _schedule(
             if " ".join(units).split() != director["script"].split():
                 raise RunError("The spoken text and board must agree before synthesis.")
         ready[sid] = {"direction": director}
+        if track_progress:
+            committed.mark(sid, "image_queue")
         pending[voices.submit(record_and_align, scene, director["script"], voice)] = (
             scene,
             "narration",
         )
-        pending[boards.submit(_board, client, sarvam_key, pruna_key, scene, prompt, settings)] = (
+        signal = (lambda stage: committed.mark(sid, stage)) if track_progress else None
+        pending[
+            boards.submit(_board, client, sarvam_key, pruna_key, scene, prompt, settings, signal)
+        ] = (
             scene,
             "board",
         )
@@ -316,6 +327,7 @@ def _schedule(
                     settings["quality"],
                     settings["rate"],
                     workers,
+                    progress=committed.mark if track_progress else None,
                 )
                 pending[decisions.submit(next, stream, None)] = (directory, "direction")
             else:
@@ -351,6 +363,8 @@ def _schedule(
                         raise RunError(f"{sid} {kind}. {exc}") from None
                     parts = ready[sid]
                     if kind == "narration":
+                        if track_progress:
+                            committed.mark(sid, "recorded")
                         recorded.add(sid)
                         pending[result] = (scene, "transcription")
                         if opening and len(recorded) == len(jobs):
@@ -361,8 +375,14 @@ def _schedule(
                         parts["track"] = _timing(
                             scene, director, director["script"], result, classic=classic
                         )
+                        if track_progress:
+                            committed.mark(
+                                sid, "aligned", parts["track"]["duration_samples"] / SAMPLE_RATE
+                            )
                     else:
                         parts["board"] = True
+                        if track_progress:
+                            committed.mark(sid, "reviewing")
                     if "track" in parts and "board" in parts:
                         _commit_scene(scene, parts["track"])
                         committed[sid].set_result(

@@ -25,10 +25,15 @@ from .annotation import (
 )
 from .checks import _hash, _json
 from .component_recovery import recover_components
+from .contact_recovery import recover_contacts, recover_insets
 from .exhausted_mapping import finish_mapping
 from .extra_ink import confirmed_extra_ink
+from .formula_recovery import recover_formula_masks
+from .guide_recovery import recover_guides
 from .image_scene import ImageSceneError
+from .label_recovery import recover_labels
 from .local_inspect import LocalInspectionResult, column_selectors, map_scene_locally
+from .mark_recovery import recover_marks
 from .masks import _inspect_pixels, _snap_tiny_unowned_ink
 from .repeated_markers import joined_tip, separate_binding, separate_markers, separate_shading
 from .scene_recovery import ownership_failure, reported_embedding_conflict
@@ -39,6 +44,7 @@ from .selector_evidence import (
     occluded_point,
 )
 from .selector_recovery import anchored_component_masks, separate_caption_paper
+from .stroke_recovery import recover_strokes
 from .text_triage import caption_landmarks, confirmed_typos, triage_text
 
 SIZE = (1920, 1080)
@@ -236,7 +242,7 @@ def _persist(png, board, root, regions, repair, warnings, method, metrics=None):
     return dict(outcome="ok", png=png, regions=regions, ownership=checks)
 
 
-def _component_review(png, regions, work, design, *, disputed):
+def _component_review(png, regions, work, design, *, disputed, allow_strokes=False):
     # A reported ownership concern requires the stricter, independent outer
     # contours. Otherwise try the same check before resolving nested selectors.
     try:
@@ -245,9 +251,19 @@ def _component_review(png, regions, work, design, *, disputed):
     except PlanError:
         if disputed:
             raise
-        components = anchored_component_masks(png, regions, design, work)
-        method = "anchored_components"
-    measured = _snap_tiny_unowned_ink(png, components, work, TAG, SIZE) or components
+        try:
+            components = anchored_component_masks(
+                png, regions, design, work, allow_marks=allow_strokes
+            )
+            method = "anchored_components"
+        except PlanError:
+            if not allow_strokes or not (components := recover_strokes(png, regions, design, work)):
+                raise
+            method = "chromatic_strokes"
+    # Stroke ownership already partitions the paper fringe at native resolution.
+    measured = components
+    if method != "chromatic_strokes":
+        measured = _snap_tiny_unowned_ink(png, components, work, TAG, SIZE) or components
     local = triage_text(
         png,
         design,
@@ -257,6 +273,25 @@ def _component_review(png, regions, work, design, *, disputed):
         detail = local.reason if local else "No OCR result"
         raise PlanError(f"Cannot confirm separate caption masks from the painted text. {detail}")
     return measured, local
+
+
+def _measured_candidates(png, regions, scene, design, work):
+    measured = recover_components(png, regions, design, work)
+    if measured is not None:
+        yield measured, {"component_review": "measured_ink"}
+    elif split := occluded_point(png, scene, design, regions, work):
+        measured, count = split
+        yield measured, {"component_review": "occluded_point", "joined_tip_pixels": count}
+    contacts = recover_contacts(png, regions, design, work)
+    if contacts is not None:
+        yield contacts, {"component_review": "contact_recovery"}
+    if scene.get("illustration_version", 0) >= 9:
+        for recover, name in ((recover_guides, "guide"), (recover_insets, "inset")):
+            if masks := recover(png, regions, design, work):
+                yield masks, {"component_review": name}
+    if scene.get("illustration_version", 0) >= 10:
+        if marks := recover_marks(png, regions, design, work):
+            yield marks, {"component_review": "detached_marks"}
 
 
 def _review_selection(png, scene, design, annotation, work, verify_gaps):
@@ -284,12 +319,25 @@ def _review_selection(png, scene, design, annotation, work, verify_gaps):
     regions = checked_region_selectors(annotation, design, verify_text=False)
     local = None
     if annotation["artwork_ok"] and not annotation["artwork_issues"] and not verify_gaps:
-        measured = recover_components(png, regions, design, work)
-        metrics = {"component_review": "measured_ink"}
-        if measured is None and (split := occluded_point(png, scene, design, regions, work)):
-            measured, count = split
-            metrics = {"component_review": "occluded_point", "joined_tip_pixels": count}
-        if measured is not None:
+        if scene.get("illustration_version", 0) >= 9:
+            # Stacked fractions are not ordinary lines of text. This candidate
+            # requires two reads of every caption and individual digit in situ.
+            formula = recover_formula_masks(png, regions, design, work)
+            if formula:
+                try:
+                    verified = _inspect_pixels(
+                        png, formula, scene, design, work, TAG, SIZE, annotation=annotation
+                    )
+                except (ImageSceneError, PlanError):
+                    pass
+                else:
+                    return *verified, LocalInspectionResult(
+                        True,
+                        regions=formula,
+                        ocr_available=True,
+                        metrics={"component_review": "formula"},
+                    )
+        for measured, metrics in _measured_candidates(png, regions, scene, design, work):
             candidate = triage_text(
                 png,
                 design,
@@ -326,7 +374,14 @@ def _review_selection(png, scene, design, annotation, work, verify_gaps):
         elif not can_measure:
             raise
         try:
-            measured, local = _component_review(png, regions, work, design, disputed=False)
+            measured, local = _component_review(
+                png,
+                regions,
+                work,
+                design,
+                disputed=False,
+                allow_strokes=not annotation["artwork_issues"],
+            )
             return *inspect(measured), local
         except (PlanError, ImageSceneError) as failed:
             raise PlanError(f"{initial} Component review: {failed}") from failed
@@ -425,16 +480,30 @@ def map_board(board, png, root, measurement, *, exhausted, artwork_feedback=None
                 and annotation["artwork_ok"]
                 and all(note.upper().startswith("OWNERSHIP:") for note in notes)
             )
-            findings = _findings(
-                {**annotation, "artwork_issues": []} if verify_gaps else annotation,
-                design,
-                edited=edited,
-                extra_ink=confirmed_extra_ink(png, annotation, design),
-            )
-            if not findings:
-                regions, repair, warning, local = _review_selection(
-                    png, scene, design, annotation, root, verify_gaps
+
+            def review(proposal):
+                defects = _findings(
+                    {**proposal, "artwork_issues": []} if verify_gaps else proposal,
+                    design,
+                    edited=edited,
+                    extra_ink=confirmed_extra_ink(png, proposal, design),
                 )
+                if defects:
+                    return defects, None
+                return [], _review_selection(png, scene, design, proposal, root, verify_gaps)
+
+            try:
+                findings, reviewed = review(annotation)
+            except (PlanError, ImageSceneError):
+                # Keep paid measurements immutable. Retry locally only when the
+                # actual glyphs independently identify a better text boundary.
+                proposal = recover_labels(png, annotation, design)
+                if proposal == annotation:
+                    raise
+                findings, reviewed = review(proposal)
+                annotation = proposal
+            if reviewed is not None:
+                regions, repair, warning, local = reviewed
                 if local is None:
                     inspected = (regions, repair, warning)
                     findings = sorted(

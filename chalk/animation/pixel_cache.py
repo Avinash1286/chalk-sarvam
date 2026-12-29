@@ -31,8 +31,10 @@ _current: ContextVar[_Cache | None] = ContextVar("pixel_analysis", default=None)
 
 
 @contextmanager
-def analysis_scope():
+def analysis_scope(previous=()):
     cache = _Cache()
+    cache.entries.update(previous)
+    cache.bytes = sum(size for _, size in cache.entries.values())
     token = _current.set(cache)
     try:
         yield
@@ -40,6 +42,18 @@ def analysis_scope():
         _current.reset(token)
         cache.entries.clear()
         cache.ocr.clear()
+
+
+def reusable_pixels():
+    """Transfer immutable, content-keyed pixels only. OCR decisions stay turn-local."""
+    cache = _current.get()
+    if cache is None:
+        return ()
+    return tuple(
+        (key, entry)
+        for key, entry in cache.entries.items()
+        if key[0] in {"RGB", "ink", "components"} or key[:2] == ("native", "RGB")
+    )
 
 
 def ocr_cache():

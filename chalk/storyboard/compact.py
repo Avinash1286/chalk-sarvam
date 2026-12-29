@@ -1,6 +1,7 @@
 """Scene authoring wire format. The validated board and artist inputs stay full fidelity."""
 
 import re
+import unicodedata
 from copy import deepcopy
 
 from ..brief import mechanism_reference
@@ -450,7 +451,65 @@ def _canonical_ids(graphics, labels, connectors):
                 item[field] = replacements[key]
 
 
-def expand(scene: dict, board: dict, payload: dict, *, legacy_limits: bool = False) -> None:
+def _heading_key(text: str) -> str:
+    """Compare prose headings without changing the exact lettering sent to the artist."""
+    text = " ".join(unicodedata.normalize("NFC", text).split())
+    # Initial capitals in ordinary phrases are cosmetic. Never case-fold symbols,
+    # abbreviations, units, mixed-case names or formulas such as CO, Co and pH.
+    if " " not in text or not re.fullmatch(r"[a-zA-Z ,.?!'’]+", text):
+        return text
+    text = re.sub(r"(?<=[A-Za-z])’(?=[A-Za-z])", "'", text)
+    return re.sub(
+        r"^An?(?= [A-Za-z][a-z]{2,} )|\b[A-Z][a-z]{2,}\b",
+        lambda match: match[0].lower(),
+        text,
+    )
+
+
+def _clean_marks(items: list[dict], beat_ids: set[str]) -> list[dict]:
+    """Keep distinct objects and their references, collapsing only identical repeated rows."""
+    seen = {}
+    kept = []
+    for item in items:
+        cue = item.get("beat_id")
+        if isinstance(cue, str) and cue not in beat_ids:
+            key = cue.strip().lower()
+            if key in beat_ids and re.fullmatch(r"b[1-9]\d*", key):
+                item["beat_id"] = key
+        identifier = item.get("id")
+        if isinstance(identifier, str) and identifier:
+            if seen.get(identifier) == item:
+                continue
+            seen[identifier] = item
+        kept.append(item)
+    return kept
+
+
+def _connector_echo(graphic: dict, connectors: list[dict]) -> bool:
+    """Prefer the routed record when an arrow was also listed as a plain drawing."""
+    if graphic.get("internal_details") or not re.search(
+        r"\b(?:arrow|leader line)\b", graphic["description"], re.I
+    ):
+        return False
+    fields = ("id", "beat_id", "bounds", "fill_color")
+    return any(
+        c.get("kind") in {"arrow", "leader_line"}
+        and c.get("source_id")
+        and c.get("destination_id")
+        and c.get("arrow_route")
+        and all(c.get(k) and c[k] == graphic.get(k) for k in fields)
+        for c in connectors
+    )
+
+
+def expand(
+    scene: dict,
+    board: dict,
+    payload: dict,
+    *,
+    legacy_limits: bool = False,
+    normalize_inventory: bool = True,
+) -> None:
     """Restore deterministic artist metadata from the actual per-cue instructions."""
     if "moments" in scene:
         steps = scene["moments"]
@@ -497,18 +556,26 @@ def expand(scene: dict, board: dict, payload: dict, *, legacy_limits: bool = Fal
         return
     if any(not isinstance(t.get("text"), str) for t in labels):
         return
+    if normalize_inventory:
+        beat_ids = {beat["id"] for beat in beats}
+        graphics = _clean_marks(graphics, beat_ids)
+        labels = _clean_marks(labels, beat_ids)
+        connectors = _clean_marks(connectors, beat_ids)
+        graphics = [g for g in graphics if not _connector_echo(g, connectors)]
     referenced = {str(c.get(name)) for c in connectors for name in ("source_id", "destination_id")}
     referenced.update(str(label.get("embedded_in")) for label in labels)
     # The opening heading is inserted from the plan, even when a model tries
     # to repeat it as a standalone closing caption. Preserve referenced items.
     heading = _heading(payload)
-    labels = [
-        label
-        for label in labels
-        if label.get("embedded_in")
-        or str(label.get("id")) in referenced
-        or label["text"].strip() != heading["text"].strip()
-    ]
+
+    def keep_label(label: dict) -> bool:
+        if label.get("embedded_in") or str(label.get("id")) in referenced:
+            return True
+        if normalize_inventory and label.get("relative_size") == "label":
+            return _heading_key(label["text"]) != _heading_key(heading["text"])
+        return label["text"].strip() != heading["text"].strip()
+
+    labels = [label for label in labels if keep_label(label)]
     unique = [g for g in graphics if not _duplicate_label(g, labels, referenced)]
     if unique:
         graphics = unique

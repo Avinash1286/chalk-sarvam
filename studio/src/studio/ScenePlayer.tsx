@@ -23,8 +23,10 @@ import { SaveForReview, useMemory } from "./Memory";
 import { frameAt, reviewTarget } from "./coachJump";
 import {
   alignOpeningFrame,
+  hasLocalOpening,
   observePublication,
   openingBuffered,
+  openingNetwork,
   openingPairWaitMs,
   startSubmittedPlayback,
   waitForOpeningPair,
@@ -51,6 +53,7 @@ export function ScenePlayer({
   const nativeHls = useRef(false);
   const positioned = useRef(false);
   const firstBatch = useRef<FirstBatch | null>(null);
+  const transfers = useRef<ReturnType<typeof openingNetwork> | null>(null);
   const pendingManifest = useRef<(() => void) | null>(null);
   const connection = useRef<AbortSignal | null>(null);
   const memory = useMemory();
@@ -177,13 +180,26 @@ export function ScenePlayer({
       return;
     }
     firstBatch.current = observePublication(firstBatch.current, job);
+    if (live && playback && opening) {
+      playback.mark("published");
+      if (job.preview_ready_to_play) playback.mark("ready");
+      if (hasLocalOpening(video, job.total_seconds)) playback.mark("buffered");
+    }
     if (
       held.current ||
       !playback ||
+      !opening ||
       document.hidden ||
       !signal ||
       signal.aborted ||
-      !openingBuffered(video, job, nativeHls.current, firstBatch.current)
+      !openingBuffered(
+        video,
+        job,
+        nativeHls.current,
+        firstBatch.current,
+        performance.now(),
+        transfers.current?.lead(job.total_seconds),
+      )
     )
       return;
     if (video.seeking) return;
@@ -193,6 +209,7 @@ export function ScenePlayer({
     }
     if (!playback.claim()) return;
     const current = () => !signal.aborted && isCurrent(playback);
+    if (live) playback.mark("play");
     void startSubmittedPlayback(video, current).then((result) => {
       if (current() && (result === "muted" || result === "manual"))
         setStartControl(result);
@@ -239,6 +256,7 @@ export function ScenePlayer({
     video.addEventListener(
       "playing",
       () => {
+        if (openedLive) playback?.mark("playing");
         setWaiting(false);
         setStartControl((current) => (current === "manual" ? null : current));
       },
@@ -292,6 +310,7 @@ export function ScenePlayer({
     setFrameReady(false);
     connection.current = controller.signal;
     nativeHls.current = false;
+    transfers.current = null;
     let hls: Hls | undefined;
     let openingTimer: number | undefined;
     let disposed = false;
@@ -356,6 +375,16 @@ export function ScenePlayer({
             },
           });
           hls = player;
+          const network = openingNetwork();
+          transfers.current = network;
+          player.once(HLS.Events.MANIFEST_LOADED, () =>
+            playback?.mark("manifest"),
+          );
+          player.on(HLS.Events.FRAG_LOADED, (_, { frag }) => {
+            if (frag.type !== "main" || typeof frag.sn !== "number") return;
+            const { start, end } = frag.stats.loading;
+            network.sample(frag.sn, frag.duration, end - start);
+          });
           player.on(HLS.Events.FRAG_BUFFERED, tryStart);
           player.on(HLS.Events.ERROR, (_, error) => {
             if (!error.fatal) return;

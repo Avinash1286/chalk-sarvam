@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { observeMedia } from "./media-events.mjs";
+import { captureFrames, matchesRequest, reserveRun, streamOptions } from "./stream-check.mjs";
 import { installTutorFixture } from "../studio/tests/tutor.mjs";
 import { checkVisualPractice } from "../studio/tests/visual.mjs";
 import {
@@ -13,37 +14,40 @@ import {
   composerPicker,
 } from "../studio/tests/composerPicker.mjs";
 
-const savedOnly = process.env.CHECK_MODE === "saved";
-const fresh = process.env.CHECK_MODE === "fresh";
+const probe = streamOptions(process.argv.slice(2), process.env);
+const savedOnly = !probe && process.env.CHECK_MODE === "saved";
+const fresh = !!probe || process.env.CHECK_MODE === "fresh";
 const live = savedOnly || fresh || process.env.CHECK_MODE === "live";
 const base = process.env.CHECK_ORIGIN;
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 const mode = fresh ? "fresh" : live ? "live" : "offline";
-const seconds = fresh ? Number(process.env.CHECK_SECONDS) : 30;
+const seconds = probe ? 60 : fresh ? Number(process.env.CHECK_SECONDS) : 30;
 const topics =
-  live && !fresh
+  probe ? probe.topics : live && !fresh
     ? ["Why the sky is blue", "How does a fixed pulley lift a bucket?"]
     : JSON.parse(process.env.CHECK_TOPICS);
 assert.ok(Array.isArray(topics) && topics.length && seconds > 0);
-const voiceFile = process.env.CHECK_VOICE_FILE;
+const voiceFile = !probe && process.env.CHECK_VOICE_FILE;
 const voiceMs = Number(process.env.CHECK_VOICE_MS);
 if (voiceFile) {
   assert.ok(voiceMs > 0 && voiceMs < 25000);
   assert.ok(!live || (fresh && topics.length === 1));
 }
-const trial = fresh && process.env.BENCH_OUTPUT;
+const trial = fresh && !probe && process.env.BENCH_OUTPUT;
 const fromNotes = Boolean(trial && process.env.CHECK_NOTES);
 const dir =
+  probe?.dir ||
   trial ||
   "outputs/studio-" +
     mode +
     (fresh ? "/" + new Date().toISOString().replaceAll(":", "-") : "");
-await mkdir(dir, { recursive: true });
-if (fresh) console.log("Private benchmark report: " + dir + "/report.json");
+if (probe) await reserveRun(dir);
+else await mkdir(dir, { recursive: true });
+if (fresh && !probe) console.log("Private benchmark report: " + dir + "/report.json");
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
-  ignoreDefaultArgs: ["--mute-audio"],
+  ignoreDefaultArgs: probe ? [] : ["--mute-audio"],
   args: voiceFile
     ? [
         "--use-fake-device-for-media-stream",
@@ -52,17 +56,21 @@ const browser = await chromium.launch({
       ]
     : [],
 });
-const page = await browser.newPage({
+// A browser.newPage() convenience context cannot open a second tab for
+// isolated MP4 review. Both tabs must share the same authenticated session.
+const context = await browser.newContext({
   viewport: { width: 1365, height: 768 },
   serviceWorkers: "block",
 });
+const page = await context.newPage();
 page.setDefaultTimeout(12000);
 const button = (name) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
-const screenshot = (name) =>
-  page.screenshot({ animations: "disabled", path: dir + "/" + name + ".png" });
+const screenshot = async (name) => {
+  if (!probe) await page.screenshot({ animations: "disabled", path: dir + "/" + name + ".png" });
+};
 const report = {
-  mode,
+  mode: probe ? "stream-benchmark" : mode,
   targetSeconds: seconds,
   browser: browser.version(),
   lessons: [],
@@ -84,6 +92,14 @@ await page.route("**/*", (route) => {
   const req = route.request();
   const { origin, pathname } = new URL(req.url());
   if (origin !== base) return route.abort();
+  if (probe && req.method() === "POST") {
+    if (pathname !== "/v1/session" && pathname !== "/v1/jobs/generate")
+      return route.abort();
+    if (pathname === "/v1/jobs/generate" && !matchesRequest(probe, req.postDataJSON())) {
+      report.errors.push("Unexpected lesson settings");
+      return route.abort();
+    }
+  }
   // Tutor checks install their own offline fixture. Generation and gallery
   // benchmarks are never authorization for a paid tutor turn.
   if (pathname.endsWith("/tutor") || pathname.endsWith("/tutor/quiz")) {
@@ -137,18 +153,25 @@ async function select(name, label) {
 async function setup() {
   await page.goto(base);
   step = "login";
-  await signIn("Student");
+  await signIn(probe?.username || "Student");
   // Resolve the requested author by ID. Two providers can share a display name.
   const { config, settings: original } = await (
     await page.request.get(base + "/v1/session")
   ).json();
   // Preserve the benchmark's provider guard even if the linked account has
   // saved a different model. Only an explicit override may change that choice.
-  expectedModel = process.env.CHECK_MODEL || config.default_model;
+  expectedModel = probe?.model || process.env.CHECK_MODEL || config.default_model;
   const choice = config.models.find((model) => model.id === expectedModel);
   assert.ok(choice, "Requested explainer model unavailable");
   const picker = page.getByRole("combobox", { name: "Explainer model" });
   await page.getByRole("textbox", { name: "Lesson question" }).waitFor();
+  if (probe) {
+    assert.equal(config.generation_enabled, true);
+    assert.equal(original.model ?? config.default_model, expectedModel);
+    assert.equal(original.quality, "high");
+    assert.equal(original.pace, "normal");
+    return;
+  }
   assert.equal(await picker.count(), 0);
   assert.equal(await button("Video options").count(), 0);
   if (!savedOnly) {
@@ -353,7 +376,7 @@ async function lesson(index) {
   const dictated = Boolean(voiceFile && (fresh || index === 1));
   const run = {
     mode: replay ? "saved" : recovery ? "resumed" : "fresh",
-    language: dictated && !live ? "hi-IN" : process.env.CHECK_LANGUAGE,
+    language: probe ? "en-IN" : dictated && !live ? "hi-IN" : process.env.CHECK_LANGUAGE,
   };
   report.lessons.push(run);
   if (saved) run.model = saved.details?.model ?? "sarvam-105b";
@@ -401,6 +424,7 @@ async function lesson(index) {
   }
   let id = saved?.id;
   const times = {};
+  const progress = [];
   let lastRunning = 0;
   let lastRevision = -1;
   const observe = async (r) => {
@@ -433,6 +457,16 @@ async function lesson(index) {
     if (row.totalSeconds) run.seconds = row.totalSeconds;
     run.segments = row.segments.length;
     if (run.segments) times.firstSegmentPublished ??= now;
+    if (row.streamPlayable === true) times.playableObserved ??= now;
+    if (probe) {
+      const last = progress.at(-1);
+      if (last?.status !== row.status || last?.segments !== run.segments ||
+          last?.playable !== row.streamPlayable) {
+        progress.push({ at: now, status: row.status, segments: run.segments,
+          seconds: row.segments.reduce((sum, duration) => sum + duration, 0),
+          playable: row.streamPlayable });
+      }
+    }
   };
   // Capture the actual click, excluding Playwright's actionability checks.
   await page.evaluate(() => {
@@ -447,6 +481,9 @@ async function lesson(index) {
   const snapshot = async () => {
     const sample = await page.evaluate(() => ({
       ...window.chalkBenchmark,
+      streamMarksMs: Object.fromEntries(performance.getEntriesByType("mark")
+        .filter((m) => /^chalk\.stream\.(published|manifest|buffered|ready|play|playing)$/.test(m.name))
+        .map((m) => [m.name, Math.round(performance.timeOrigin + m.startTime - window.chalkStart)])),
       start: window.chalkStart,
       now: Date.now(),
     }));
@@ -461,6 +498,7 @@ async function lesson(index) {
     if (ended) times.ended = ended;
     if (audioSeen) times.firstAudioDecoded = audioSeen;
     run.elapsedMs = now - start;
+    if (probe) run.progress = progress.map(({ at, ...data }) => ({ ms: at - start, ...data }));
     for (const [name, at] of Object.entries(times))
       run[name + "Ms"] = at - start;
     Object.assign(run, stats);
@@ -477,6 +515,16 @@ async function lesson(index) {
         run.firstSegmentMs <= run.playingMs &&
         run.playingMs < 30000
       );
+    if (probe) {
+      run.smoothPlayback = Boolean(
+        ended && !run.manual && !run.muted && run.audioDecoded &&
+        run.maxPlayers === 1 && run.maxUnmutedPlaying === 1 &&
+        !run.resets && !run.openWaitMs && !run.waitsMs.length &&
+        run.width === 1920 && run.height === 1080 &&
+        run.firstSegmentMs <= run.playingMs && run.runningObservedAfterPlay
+      );
+      run.smoothUnder40s = run.smoothPlayback && run.playingMs < 40000;
+    }
     await write();
   };
   page.on("response", observe);
@@ -509,7 +557,7 @@ async function lesson(index) {
       const submission = await accepted.json();
       id = submission.id;
       assert.match(id, /^[a-zA-Z0-9_-]+$/);
-      run.jobId = id;
+      if (!probe) run.jobId = id;
       if (fresh) {
         assert.equal(submission.status, "queued");
         assert.ok(
@@ -555,6 +603,7 @@ async function lesson(index) {
       const status = await page.request.get(base + "/v1/jobs/" + id);
       const row = await status.json();
       assert.equal(row.status, "complete");
+      if (probe) run.sceneEnds = row.sceneEnds;
       if (!live && index === 0) {
         assert.equal(row.details.study.mode,"teach");
         assert.deepEqual(row.sourceIds,[["c1"],["c2"]]);
@@ -598,7 +647,11 @@ async function lesson(index) {
   assert.equal(range.status(), 206);
   assert.ok(file.subarray(0, 512).equals(await range.body()));
   run.downloadBytes = file.length;
-  if (trial) run.downloadSha256 = createHash("sha256").update(file).digest("hex");
+  if (trial || probe) run.downloadSha256 = createHash("sha256").update(file).digest("hex");
+  if (probe?.screenshots) {
+    step = "inspect-frames";
+    await captureFrames(page.context(), url, run.sceneEnds, dir);
+  }
   if (!live && index === 0) {
     step = "source-pages";
     await button("Sources").click();
@@ -791,6 +844,12 @@ try {
     for (let i = 0; i < topics.length; i++) items.push(await lesson(i));
   } finally {
     await restoreModel?.();
+    if (probe) {
+      const session = await page.request.delete(base + "/v1/session", {
+        headers: { "X-Chalk-Request": "studio-v1", Origin: base },
+      });
+      assert.ok([204, 401].includes(session.status()));
+    }
   }
   if (!fresh) await gallery(items);
   assert.deepEqual(report.errors, []);
@@ -803,7 +862,7 @@ try {
   console.error(
     step,
     e.name,
-    e.stack
+    probe ? "" : e.stack
       ?.split("\n")
       .filter((x) => x.includes("studio.mjs:") || x.includes("studio/tests/"))
       .map((x) => x.split("/").at(-1)),

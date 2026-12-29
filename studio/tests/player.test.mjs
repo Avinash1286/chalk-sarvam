@@ -4,8 +4,11 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import {
   applyDetail,
+  hasLocalOpening,
   nextDetailDelay,
   openingBuffered,
+  openingBufferEvent,
+  openingNetwork,
   waitForOpeningPair,
   observePublication,
   startSubmittedPlayback,
@@ -214,6 +217,91 @@ test("a fast opening still needs two publication intervals and six buffered seco
     false,
   );
   assert.equal(applyDetail([partial], fast)[0], fast);
+});
+
+test("the first local buffer and server approval can arrive in either order", () => {
+  const pending = { ...job, incremental: true, preview_ready_to_play: false };
+  const approved = { ...pending, preview_ready_to_play: true };
+  assert.equal(hasLocalOpening(buffered(6), 60), true);
+  assert.equal(hasLocalOpening(buffered(4), 4), true);
+  assert.equal(openingBuffered(buffered(6), pending, false, first), false);
+  assert.equal(openingBuffered(buffered(3), approved, false, first), false);
+  assert.equal(openingBuffered(buffered(6), approved, false, first), true);
+  const complete = { ...approved, status: "ready", published_seconds: 60 };
+  assert.equal(
+    openingBuffered(buffered(3), complete, false, first, 0, 6),
+    false,
+  );
+  assert.equal(
+    openingBuffered(buffered(6), complete, false, first, 0, 6),
+    true,
+  );
+});
+
+test("slow link reserve uses actual fragment transfers and recovers after fast downloads", () => {
+  const network = openingNetwork();
+  network.sample(0, 3, 3400);
+  network.sample(0, 3, 3400); // media recovery
+  network.sample(1, 3, NaN);
+  network.sample(1, 0, 3500);
+  assert.equal(network.lead(60), 6);
+  network.sample(1, 3, 3400);
+  const approved = { ...job, incremental: true };
+  const lead = network.lead(60);
+  assert.ok(lead > 9 && lead < 12);
+  assert.equal(network.lead(300), 18);
+  assert.equal(
+    openingBuffered(buffered(9), approved, false, first, 0, lead),
+    false,
+  );
+  assert.equal(
+    openingBuffered(buffered(12), approved, false, first, 0, lead),
+    true,
+  );
+  network.sample(2, 3, 200);
+  network.sample(3, 3, 140);
+  network.sample(4, 3, 290);
+  assert.equal(network.lead(60), 6);
+});
+
+test("opening marks are anonymous, one per submission and wake a single poll", () => {
+  const element = Object.assign(new EventTarget(), {
+    play: async () => {},
+    pause() {},
+  });
+  const wake = test.mock.fn();
+  element.addEventListener(openingBufferEvent, wake);
+  globalThis.document = { createElement: () => element };
+  try {
+    const intent = preparePlayback("private-key");
+    for (const phase of [
+      "published",
+      "manifest",
+      "buffered",
+      "ready",
+      "play",
+      "playing",
+    ]) {
+      intent.mark(phase);
+      intent.mark(phase);
+      const entries = performance.getEntriesByName(
+        "chalk.stream." + phase,
+        "mark",
+      );
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].detail, null);
+    }
+    assert.equal(wake.mock.callCount(), 1);
+    preparePlayback("next");
+    assert.equal(
+      performance
+        .getEntriesByType("mark")
+        .filter((m) => m.name.startsWith("chalk.stream.")).length,
+      0,
+    );
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 test("one quick pair cannot hide a slowdown or an unobserved burst", () => {

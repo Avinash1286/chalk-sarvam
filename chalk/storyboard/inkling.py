@@ -42,13 +42,19 @@ def direction_payload(lesson: dict, index: int, brief: dict) -> dict:
     return payload
 
 
-def expand_direction(value, payload, *, legacy_limits=False):
+def expand_direction(value, payload, *, legacy_limits=False, normalize_inventory=True):
     """Restore the full canonical structure before the normal director validators."""
     scene, design = value.get("scene"), value.get("design")
     if not isinstance(scene, dict) or not isinstance(design, dict):
         return value
     if "connectors" in design or "labels" in design:
-        compact.expand(scene, design, payload, legacy_limits=legacy_limits)
+        compact.expand(
+            scene,
+            design,
+            payload,
+            legacy_limits=legacy_limits,
+            normalize_inventory=normalize_inventory,
+        )
     for items, keys in (
         (scene.get("beats"), ("id",)),
         (design.get("graphics"), ("id", "beat_id")),

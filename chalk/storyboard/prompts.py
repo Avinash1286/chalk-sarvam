@@ -10,10 +10,10 @@ from ..brief import neuron_pair, notes_guidance, spoken_words
 from ..languages import DEFAULT_LANGUAGE, LANGUAGES
 from . import compact, synapse
 from .core import CuedAnnotation
-from .direction_turn import ConnectorRoute, OpeningCue, scene_preflight
+from .direction_turn import ConnectorRoute, OpeningCue, scene_preflight, teaching_move
 from .illustration import view_instruction
 from .lessons import quality_contract
-from .planning import LessonPlan, SceneDirection, V15SceneDesign
+from .planning import MAX_PAINTED_WORDS, LessonPlan, SceneDirection, V15SceneDesign
 from .projection import _strict_schema, compact_board, prompt_bytes
 from .script_review import FastScriptReview, RevisedV15Scenes
 
@@ -296,6 +296,53 @@ def _compact(value: dict) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def _keyed_schema(design: dict) -> dict:
+    """Bind each measurement to a known item and transmit only new observations."""
+    schema = CuedAnnotation.model_json_schema()
+    fields = schema["$defs"]["Region"]["properties"]
+    coordinate = schema["$defs"]["Box"]["properties"]["x"]
+    geometry = {
+        "boxes": {
+            **fields["boxes"],
+            "items": {"type": "array", "items": coordinate, "minItems": 4, "maxItems": 4},
+        },
+        "polygons": fields["polygons"],
+    }
+    labels = {
+        **geometry,
+        "pixel_mode": fields["pixel_mode"],
+        "observed_text": fields["observed_text"],
+    }
+    items = {}
+    for group, props in (("graphics", geometry), ("texts", labels)):
+        for item in design[group]:
+            items[item["id"]] = {"type": "object", "properties": props, "required": list(props)}
+    schema["properties"]["regions"] = {
+        "type": "object",
+        "properties": items,
+        "required": list(items),
+    }
+    return _project_schema(schema)
+
+
+def _keyed_system() -> str:
+    # Reuse every inspection rule and the same worked measurements. Show only
+    # one output format so that the model never has to translate the example.
+    rules, _ = _SYSTEMS["Annotation"].split('{"artwork_ok":', 1)
+    return rules.replace(
+        "Graphics have empty observed_text.",
+        "Graphics implicitly own all colors. Only text entries have pixel_mode and observed_text.",
+    ) + (
+        "Return one line of minified JSON. Key regions by the exact supplied IDs. "
+        "Each box is [x,y,width,height], not opposite corners. Use [] for unused geometry. "
+        "Keep polygon coordinate pairs flat. Never guess an unreadable inscription.\n"
+        '{"artwork_ok":true,"artwork_issues":[],"regions":{'
+        '"tile":{"boxes":[[190,240,220,270]],"polygons":[]},'
+        '"direction":{"boxes":[[450,300,260,150]],"polygons":[]},'
+        '"letter":{"boxes":[[260,290,80,160]],"polygons":[],"pixel_mode":"dark","observed_text":"T"}}}'
+    )
+
+
 def _selector_patch_schema(ids: list[str]) -> dict:
     # Derive geometry and review fields from the same contract as the final
     # annotation. Fixed property names make omissions and extra IDs invalid.
@@ -379,6 +426,33 @@ def _measurement_guidance(task: dict) -> str:
         if not task.get("restored_ids")
         else ""
     )
+    keyed = task.get("geometry_format") == "keyed-v1"
+    if task.get("check_placement"):
+        lines = task.get("caption_landmarks", {}).get("measured_lines", [])
+        candidates = [line.get("candidate") for line in lines]
+        duplicate_ids = [t["id"] for t in design["texts"] if candidates.count(t["id"]) > 1]
+        if duplicate_ids:
+            lettering += (
+                f"Several line locations match {', '.join(duplicate_ids)}. Inspect each location. "
+                "Distinguish wrapped text from a complete repeated phrase. If a duplicate is real, "
+                "keep the intended instance and report the extra inscription as described below. "
+            )
+        if any(g.get("arrow_route") for g in design["graphics"]):
+            lettering += (
+                "Trace each arrow from tail to the visible tip. Check where the tip actually ends "
+                "against the named destination. Include the full shaft using separate boxes for bends. "
+            )
+        if task.get("previous_annotation"):
+            correction += (
+                "Recheck disputed edges on the PNG. Do not copy a box that clipped ink. "
+                "Use a separate box per visible group when a single box crosses other labels. "
+            )
+    graphics = (
+        "Graphic IDs require boxes and polygons only. "
+        if keyed
+        else "Each graphic owns its ink once, pixel_mode=all with empty observed_text. "
+    )
+    ending = "Return one compact JSON line." if keyed else "Keep descriptions to identifying words."
     return (
         f"{correction}Return exactly {count} regions in inventory order. Match the PNG by shape, "
         "color and literal text to normalized component landmarks. Both axes run from 0 to 1000. "
@@ -389,14 +463,91 @@ def _measurement_guidance(task: dict) -> str:
         "same seam. Select visible contents separately from the rim. Locate each actual stroke. "
         "Read each painted word letter by letter before comparing with the inventory. "
         "Transcribe a misspelling exactly, without silently correcting it. "
-        "Each graphic owns its ink once, pixel_mode=all with empty observed_text. Separate each "
+        f"{graphics}Separate each "
         "caption from its drawing, including when both share a cue. Never absorb a neighboring "
         "symbol or duplicated word into its box. "
         f"{extras}Use dark for "
         "embedded lettering only. Report missing or incorrect artwork, teaching errors or ambiguous "
-        "ownership. Keep descriptions to identifying words. No layout redesign."
-        + (" " + landmarks.rstrip() if landmarks else "")
+        f"ownership. {ending} No layout redesign." + (" " + landmarks.rstrip() if landmarks else "")
     )
+
+
+_TITLE_OWNER = (
+    "\nThe separate heading is already typeset by the board compiler. Its title, even in "
+    "lowercase, is never a label or a reveal. Use the first cue for the actual subject."
+)
+
+_ROUTE_OWNER = (
+    "\nGive strokes tracing the same route on one cue ONE graphic owner. A bundle of "
+    "rays or paths must never wrap around objects from earlier cues. Leave separate clear "
+    "lanes between their silhouettes, or draw a separate close-up. Reveal a later change "
+    "with its own view or short label, never overlapping fans of lines. Describe the "
+    "actual evidence in composition. The compiler already supplies the marker style."
+)
+
+_STROKE_OWNER = (
+    "\nFor a line diagram, give the strokes one distinct saturated ink color. Leave the "
+    "space between strokes white. Keep a clear gap around other marks except at an "
+    "intended point of contact. An embedded label and its parent MUST have the same "
+    "beat_id. For a later caption reserve separate white space outside the drawing."
+)
+
+_CAPTION_GUIDE = (
+    "\nUse 1–4 words per label. A takeaway may use up to "
+    f"{MAX_PAINTED_WORDS} words. Speak the explanation instead of lettering a sentence. "
+    "Keep the example distinct from the general rule. For each path state its origin, "
+    "the single endpoint it reaches and what stops it. Opposite transfers need separate "
+    "lanes with each arrowhead pointing at its receiver."
+)
+
+_BOARD_PASS = (
+    "Direct one finished 16:9 whiteboard image. The approved scene_plan.spoken_steps "
+    "already fix the script and timing. Pair b1 with line 1, b2 with line 2, etc. "
+    "Use neighboring boards for continuity only. Keep the same example, orientation, "
+    "scale, parts, quantities and identifying colors. Do not draw adjacent scenes.\n"
+    "Choose one arrangement that proves the point. Work in reading order. For two "
+    "independent views try x=60..440 and 560..940, with room for captions below. "
+    "Adapt to the subject. Keep each view's outline and touching details together. "
+    "Put later internal changes in a separate detail view. Route paths through open "
+    "lanes between endpoints, never across another cue. Check cause, geometry and "
+    "cue coverage, then return the first complete valid solution.\n"
+    "State each detail once in its proper field. Composition gives the spatial "
+    "relationship. Each description gives silhouette, identifying color, proportions "
+    "and current state. Internal details give the additional structures and contacts. "
+    "Write concise factual checks a viewer can verify. Omit restatements and drafts.\n\n"
+)
+
+
+def _board_task(task: dict) -> dict:
+    """Reference matching outline facts once. Never trim a distinct fact or source."""
+    lesson = task["lesson_plan"]
+    boards = {
+        row["id"]: row
+        for key in ("callback_board", "previous_scene", "next_scene", "scene_plan")
+        if (row := task.get(key)) and "id" in row
+    }
+    outline = []
+    for item in lesson.get("outline", []):
+        local = boards.get(item["id"], {})
+        outline.append(
+            {k: v for k, v in item.items() if k == "id" or k not in local or v != local[k]}
+        )
+    return {**task, "lesson_plan": {**lesson, "outline": outline}}
+
+
+def _board_schema(schema: dict) -> None:
+    """A locked script already defines holds. Reuse identical geometry and cue schemas."""
+    scene = schema["properties"]["scene"]
+    del scene["properties"]["hold_beat_id"]
+    moments = scene["properties"]["moments"]["properties"]
+    fields = schema["properties"]["design"]["properties"]
+    definitions = schema.setdefault("$defs", {})
+    definitions["Moment"] = moments["b1"]
+    for key in moments:
+        moments[key] = {"$ref": "#/$defs/Moment"}
+    definitions["Bounds"] = fields["graphics"]["items"]["properties"]["bounds"]
+    for key in ("graphics", "labels", "connectors"):
+        fields[key]["items"]["properties"]["bounds"] = {"$ref": "#/$defs/Bounds"}
 
 
 def sarvam_body(
@@ -411,6 +562,10 @@ def sarvam_body(
     classic: bool = False,
     prior_compact: bool = False,
     legacy_limits: bool = False,
+    inventory_model: str | None = None,
+    prior_inventory: bool = False,
+    stroke_layout: bool = False,
+    caption_guide: bool = False,
 ) -> dict:
     """Construct a strict text or inline PNG turn after the caller verifies source media."""
     from ..sarvam import MODEL
@@ -433,6 +588,7 @@ def sarvam_body(
             plan_schema if plan_schema is not None else _project(stage, legacy_limits=legacy_limits)
         )
     envelope = {"stage": stage}
+    board_pass = False
     if stage == "LessonPlan":
         system += "\n" + _BOARD_CONVENTIONS
         if not task.get("notes") and neuron_pair(task.get("topic", "")):
@@ -454,6 +610,23 @@ def sarvam_body(
                     + _EXAMPLE_BOUNDARY
                 )
             compact.project(schema, task["scene_plan"], spoken_count=len(spoken))
+            if inventory_model == "inkling-2-small" and spoken:
+                board_pass = True
+                task = _board_task(task)
+                _board_schema(schema)
+                system = (
+                    _BOARD_PASS
+                    + compact.SYSTEM[compact.SYSTEM.index("TEXTBOOK STRUCTURE.") :]
+                    + _EXAMPLE_BOUNDARY
+                )
+            if inventory_model:
+                system += _TITLE_OWNER
+                if not prior_inventory:
+                    system += _ROUTE_OWNER
+                    if stroke_layout:
+                        system += _STROKE_OWNER
+                        if caption_guide:
+                            system += _CAPTION_GUIDE
         if not task.get("notes") and neuron_pair(task.get("topic", "")):
             system += synapse.HANDOFF
         envelope["static_worked_example"] = _SCENE_EXAMPLE
@@ -461,6 +634,9 @@ def sarvam_body(
         system += _EXAMPLE_BOUNDARY
         envelope["static_worked_example"] = _SCENE_EXAMPLE
     elif stage == "Annotation":
+        if task.get("geometry_format") == "keyed-v1":
+            system = _keyed_system()
+            schema = _keyed_schema(task["design"])
         if correction:
             system += _SYSTEMS["selector_correction_suffix"]
         elif task.get("restored_ids"):
@@ -497,6 +673,18 @@ def sarvam_body(
             preflight = compact.guide(plan, LANGUAGES[language].name)
         else:
             preflight = compact.teaching_guide(task, LANGUAGES[language].name)
+        if board_pass:
+            # The system already gives the geometry rules and speech is immutable.
+            preflight["this_step"] = teaching_move(plan)
+            preflight["timing"] = (
+                "At b1 draw the subject. Center each short caption beneath its subject on "
+                "white when first named. Leave lettering out of drawing descriptions. "
+                "Preserve case, units and mathematical notation. A new label can be a cue. "
+                "Save a visible consequence for the last new idea."
+            )
+            preflight.pop("spoken_cues")
+            preflight.pop("first_drawing")
+            preflight.pop("sole_title")
         if not task.get("notes") and neuron_pair(task.get("topic", "")):
             preflight.update(synapse.preflight(task))
         envelope["scene_preflight"] = preflight
@@ -632,6 +820,8 @@ _INSTRUCTIONS = _words(
             _SYSTEMS["SceneDirection"],
             _SCENE_CONTRACT,
             _EXAMPLE_BOUNDARY,
+            _BOARD_PASS,
+            _TITLE_OWNER,
         )
     )
 )
@@ -639,16 +829,24 @@ _REFERENCE = _words(_compact(_EXAMPLE))
 _EXAMPLE_LABELS = {_words(item["text"]) for item in _EXAMPLE["texts"]}
 
 
-def _echo(text: str, reference: str, source: str) -> bool:
+def _echo(text: str, reference: str, source: str, *, composition: bool = False) -> bool:
     tokens = _words(text).split()
     for i in range(len(tokens) - 7):
         quote = " ".join(tokens[i : i + 8])
         if quote in reference and quote not in source:
+            # This one style phrase can legitimately occur in a board description.
+            # Check every other window, including longer verbatim passages.
+            if (
+                composition
+                and len(tokens) > 8
+                and quote == "lively black marker contours restrained flat accent fills"
+            ):
+                continue
             return True
     return False
 
 
-def copied_example(direction: dict, job: dict) -> bool:
+def copied_example(direction: dict, job: dict, *, route_profile: bool = False) -> bool:
     """Reject pasted references and staging instructions before ordering any media."""
     scene = direction.get("scene") or {}
     design = direction.get("design") or {}
@@ -672,6 +870,8 @@ def copied_example(direction: dict, job: dict) -> bool:
         + " "
         + _words(" ".join([*preflight.values(), *compact_guide.values(), *updated.values()]))
     )
+    if route_profile:
+        instructions += " " + _words(_ROUTE_OWNER)
     if _echo(scene.get("narration", ""), instructions + " " + _REFERENCE, source):
         return True
     if not design:
@@ -680,9 +880,14 @@ def copied_example(direction: dict, job: dict) -> bool:
         return True
     # Comparing the painter's full prompt would wrongly penalize correct
     # whiteboard styling. These fields must describe the scene's actual objects.
-    details = [
-        design.get(field, "") for field in ("composition", "visual_hierarchy", "reading_path")
-    ]
+    if _echo(
+        design.get("composition", ""),
+        instructions,
+        source,
+        composition=route_profile and bool(design.get("graphics")),
+    ):
+        return True
+    details = [design.get(field, "") for field in ("visual_hierarchy", "reading_path")]
     details.extend(graphic["description"] for graphic in design.get("graphics", []))
     if any(_echo(value, instructions, source) for value in details):
         return True

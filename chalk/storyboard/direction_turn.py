@@ -23,12 +23,16 @@ _TEACHING_MOVES = {
 }
 
 
+def teaching_move(plan: dict) -> str:
+    return _TEACHING_MOVES.get(
+        plan.get("story_role"), "Illustrate the single change that explains the idea."
+    )
+
+
 def visual_direction(plan: dict) -> str:
     """Shared by a first direction and any later design of the same narration."""
     return (
-        _TEACHING_MOVES.get(
-            plan.get("story_role"), "Illustrate the single change that explains the idea."
-        )
+        teaching_move(plan)
         + " The artist sees one finished board. In composition describe the visible relationship "
         "in reading order without quoting labels. In each graphic description repeat the recurring "
         "object's literal name, silhouette, fill and any defining feature from visual_conventions, then "
