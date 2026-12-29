@@ -8,7 +8,7 @@ import {
 } from "react";
 import type Hls from "hls.js";
 import { StudyGuide } from "./StudyGuide";
-import { BookOpen, Presentation, PenLine } from "lucide-react";
+import { BookOpen, Presentation, PenLine, Volume2 } from "lucide-react";
 import { newSession } from "./live/lesson";
 import { LiveSound } from "./live/sound";
 import { InlineTutor, Moment, type ReviewMode } from "./live/ReviewPanel";
@@ -128,12 +128,19 @@ export function ScenePlayer({
     video.crossOrigin = "use-credentials";
     video.controls = true;
     video.playsInline = true;
-    video.className = "aspect-video w-full";
+    video.className =
+      "aspect-video w-full scroll-my-2 object-contain [&:not(:fullscreen)]:max-h-[max(160px,calc(100dvh-120px))]";
     host.current?.append(video);
     return () => {
       video.remove();
     };
   }, []);
+  // A long chapter prompt or rotating a phone while on the board can push
+  // the player below the fold. Don't follow playback or interrupt typing.
+  useLayoutEffect(() => {
+    if (!asking && !document.activeElement?.closest("form"))
+      videoRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [asking]);
   useLayoutEffect(() => {
     const video = videoRef.current!;
     video.setAttribute(
@@ -426,6 +433,16 @@ export function ScenePlayer({
           </div>
         ) : null}
       </div>
+      {startControl && !issue && !review && (
+        <button
+          type="button"
+          onClick={playWithSound}
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground"
+        >
+          <Volume2 size={17} aria-hidden />
+          {startControl === "muted" ? "Unmute narration" : "Play with sound"}
+        </button>
+      )}
       {review && mode !== "ask" ? (
         <Moment
           mode={mode}
@@ -510,15 +527,6 @@ export function ScenePlayer({
           }}
         />
       )}
-      {startControl && !issue && !review && (
-        <button
-          type="button"
-          onClick={playWithSound}
-          className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
-        >
-          {startControl === "muted" ? "Unmute narration" : "Play with sound"}
-        </button>
-      )}
       {issue ? (
         <p role="status" className="text-sm text-muted-foreground">
           {live && issue === "unsupported" ? (
@@ -538,13 +546,11 @@ export function ScenePlayer({
             </>
           )}
         </p>
-      ) : live && isActive(job) ? (
+      ) : live && isActive(job) && !waitingForScenes ? (
         <p role="status" className="text-xs text-muted-foreground">
-          {waitingForScenes
-            ? "Next scene is being drawn…"
-            : opening && !startControl
-              ? "Buffering the opening…"
-              : `${prefix} available`}
+          {opening && !startControl
+            ? "Buffering the opening…"
+            : `${prefix} available`}
         </p>
       ) : null}
     </div>

@@ -175,6 +175,20 @@ def test_projected_guides_stay_distinct_from_real_arrows():
     assert hint not in system("How do nerve cells communicate?")
 
 
+def test_named_what_if_uses_the_current_drawing_without_requiring_a_pronoun():
+    cue = {"language": "en-IN", "heading": "Straight Pencil Looks Bent", "phrase": "Predict what"}
+
+    def system(question):
+        turn = Turn(request={**ASK, "question": question}, cue=cue)
+        return request_body(turn)["messages"][0]["content"]
+
+    before_after = system("What if I pour the water out? Draw the pencil before and after.")
+    assert "from the submerged object TO the observer" in before_after
+    assert "one view per state" in before_after
+    assert "same endpoints with a single straight ray" in before_after
+    assert "submerged object" not in system("What if the Earth stopped spinning?")
+
+
 def test_stream_never_confirms_unfinished_or_empty_output():
     for data in (
         '{"extend":false,"title":"a","steps":[',
@@ -317,6 +331,10 @@ def anyio_backend():
 @pytest.mark.anyio
 async def test_spoken_turn_through_gateway_and_worker(monkeypatch):
     calls, spoken = [], []
+    # The previous 320-character slice cut the final word of a real lesson.
+    # The streamed transcript and speech synthesis must receive the same full text.
+    complete = "पानी की सतह पर किरण मुड़ती है। " * 10 + "अब तीर सीधा आँख तक जाता है।"
+    assert len(complete) > 320
 
     class Control:
         def call(self, op, **args):
@@ -355,22 +373,20 @@ async def test_spoken_turn_through_gateway_and_worker(monkeypatch):
             title="चित्र",
             steps=[
                 step(say="यहाँ देखिए।", targets=["m3"]),
-                step(mark("arrow", -4, 5, 2, 9), say="अब तीर देखिए।", targets=["m2"]),
+                step(mark("arrow", -4, 5, 2, 9), say=complete, targets=["m2"]),
             ],
         )
         data = json.dumps(plan)
         rows = [
             {"choices": [{"delta": {"content": data[i : i + 7]}}]} for i in range(0, len(data), 7)
         ]
-        rows.append(
-            dict(
-                choices=[dict(finish_reason="stop")],
-                usage=dict(prompt_tokens=25, completion_tokens=100),
-            )
-        )
+        rows.append(dict(choices=[dict(delta=None, finish_reason="stop")]))
+        rows.append(dict(choices=[], usage=dict(prompt_tokens=25, completion_tokens=100)))
         return httpx.Response(
             200,
-            text="".join("data: " + json.dumps(row) + "\n\n" for row in rows) + "data: [DONE]\n\n",
+            text="data: \n\n"
+            + "".join("data: " + json.dumps(row) + "\n\n" for row in rows)
+            + "data: [DONE]\n\n",
         )
 
     env = dict(CHALK_ENABLE_LIVE="1", CHALK_LIVE_SECRET="s" * 48)
@@ -394,6 +410,7 @@ async def test_spoken_turn_through_gateway_and_worker(monkeypatch):
     events = list(map(json.loads, response.text.splitlines()))
     assert [e["type"] for e in events] == ["step", "audio", "step", "audio", "done"]
     assert spoken == [e["step"]["say"] for e in events if e["type"] == "step"]
+    assert spoken[-1] == complete
     assert events[0]["step"]["targets"] == ["m1", "m3"]
     assert events[0]["step"]["extend"] and events[0]["step"]["title"] == "चित्र"
     assert events[2]["step"]["draw"] == [["arrow", "blue", -4, 5, 2, 9]]

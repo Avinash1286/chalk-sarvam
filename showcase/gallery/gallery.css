@@ -70,6 +70,19 @@ aside header,
 .mobile {
   display: none;
 }
+.browse-lessons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 8px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.browse-lessons svg {
+  width: 16px;
+}
 .brand {
   font-size: 19px;
   font-weight: 650;
@@ -215,6 +228,9 @@ p {
   margin-bottom: 26px;
   flex-wrap: wrap;
   gap: 15px;
+}
+.library-head h1 {
+  scroll-margin-top: 22px;
 }
 .library-head p,
 .lesson-title p {
@@ -668,6 +684,14 @@ dialog::backdrop {
 .toast strong {
   font-weight: 500;
 }
+.toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+.toast-actions .judge-link {
+  color: white;
+}
 .toast a {
   color: #ffcf5f;
   font-weight: 600;
@@ -908,6 +932,17 @@ dialog::backdrop {
   margin-top: 16px;
   gap: 8px 18px;
 }
+.welcome-actions .judge-link {
+  color: white;
+  border: 1px solid #c4dbff70;
+  border-radius: 12px;
+  padding: 9px 13px;
+  white-space: nowrap;
+}
+.welcome-actions .judge-link:hover {
+  background: #ffffff16;
+  text-decoration: none;
+}
 .welcome.showcase {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
@@ -1016,6 +1051,11 @@ dialog:has(.feature-film) {
   max-height: max(174px, calc(96dvh - 155px));
   background: #10192a;
 }
+@media (max-width: 520px) {
+  .feature-film video:not(:fullscreen)::cue {
+    font-size: 12px;
+  }
+}
 .demo-info {
   display: flex;
   align-items: center;
@@ -1068,7 +1108,7 @@ dialog:has(.feature-film) {
   }
   .showcase .welcome-links {
     padding-top: 7px;
-    gap: 0 16px;
+    gap: 0 14px;
   }
   .showcase .welcome-links > * {
     min-height: 36px;
@@ -1093,5 +1133,49 @@ dialog:has(.feature-film) {
   }
   dialog:has(.tour) .panel {
     padding: 16px;
+  }
+}
+@media (max-width: 390px), (min-width: 881px) and (max-width: 940px) {
+  .welcome-actions {
+    gap: 6px 8px;
+  }
+  .welcome-actions .explore-link,
+  .welcome-actions .judge-link {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+}
+@media (max-width: 390px) {
+  .showcase .welcome-links > * {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .showcase .welcome-links button span {
+    padding-left: 6px;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  dialog:has(.feature-film) .panel {
+    padding: 8px;
+  }
+  .feature-film h2 {
+    margin: 0 48px 8px 10px;
+    font-size: 16px;
+    line-height: 32px;
+  }
+  dialog:has(.feature-film) .close {
+    top: 4px;
+    right: 6px;
+  }
+  .feature-film video {
+    max-height: calc(96dvh - 98px);
+  }
+  .demo-info {
+    margin: 5px 10px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-cover:hover img {
+    transform: none;
   }
 }

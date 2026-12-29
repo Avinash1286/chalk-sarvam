@@ -286,49 +286,53 @@ export function ChatView({
         </div>
       </div>
     );
-  // Reading a source or answering a quiz needs the full viewport. Keep the
-  // follow-up form in the same scrolling area as a lesson from notes.
-  const study = hasNotes || Boolean(job.study);
-  const thread = (player?: ReactNode) => (
-    <div
-      key={job.id}
-      className={
-        "flex h-full flex-col" +
-        (study ? " scrollbar-thin overflow-y-auto" : "")
-      }
-    >
+  const thread = (player?: ReactNode) => {
+    // Leave the entire viewport available for playback, notes and practice.
+    // A separate composer pane can otherwise hide half the video on phones.
+    const scrollTogether = Boolean(player || hasNotes || job.study);
+    return (
       <div
+        key={job.id}
         className={
-          study
-            ? "grow shrink-0"
-            : "scrollbar-thin min-h-0 flex-1 overflow-y-auto"
+          "flex h-full flex-col" +
+          (scrollTogether ? " scrollbar-thin overflow-y-auto" : "")
         }
       >
-        <div className="mx-auto w-full max-w-2xl space-y-4 px-3 py-4 sm:px-4 sm:py-5">
-          <div className="flex justify-end">
-            <div className="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-primary-foreground">
-              {job.topic}
+        <div
+          className={
+            scrollTogether
+              ? "grow shrink-0"
+              : "scrollbar-thin min-h-0 flex-1 overflow-y-auto"
+          }
+        >
+          <div className="mx-auto w-full max-w-2xl space-y-4 px-3 py-4 sm:px-4 sm:py-5">
+            <div className="flex justify-end">
+              <div className="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-primary-foreground">
+                {job.topic}
+              </div>
             </div>
+            <JobResponse
+              key={job.id}
+              job={job}
+              player={player}
+              onResume={onResume}
+              onDelete={onDelete}
+            />
           </div>
-          <JobResponse
-            key={job.id}
-            job={job}
-            player={player}
-            onResume={onResume}
-            onDelete={onDelete}
-          />
+        </div>
+        <div
+          className={
+            "shrink-0 border-t border-border bg-background/80 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-4" +
+            (scrollTogether
+              ? ""
+              : " scrollbar-thin max-h-[50%] overflow-y-auto")
+          }
+        >
+          <div className="mx-auto w-full max-w-2xl">{composer}</div>
         </div>
       </div>
-      <div
-        className={
-          "shrink-0 border-t border-border bg-background/80 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-4" +
-          (study ? "" : " scrollbar-thin max-h-[50%] overflow-y-auto")
-        }
-      >
-        <div className="mx-auto w-full max-w-2xl">{composer}</div>
-      </div>
-    </div>
-  );
+    );
+  };
   if (job.status !== "ready" && !job.preview_url) return thread();
   return (
     <ScenePlayer

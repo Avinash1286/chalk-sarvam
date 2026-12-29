@@ -88,6 +88,7 @@ def test_ear_interrupt_partial_and_exactly_one_final_per_utterance(ws):
         {"event": "transcript.final", "utterance_idx": 0, "text": "यह क्या है?"},
         {"event": "transcript.final", "utterance_idx": 0, "text": "यह क्या है?"},
         {"event": "transcript.partial", "utterance_idx": 0, "text": "यह"},
+        {"event": "vad.speech_start", "utterance_idx": 1},
         {"event": "transcript.final", "utterance_idx": 1, "text": "   "},
         {"event": "transcript.final", "utterance_idx": 2, "text": " क्यों? "},
         END,
@@ -102,6 +103,8 @@ def test_ear_interrupt_partial_and_exactly_one_final_per_utterance(ws):
         {"type": "start", "text": "", "id": "0"},
         {"type": "partial", "text": "यह", "id": "0"},
         {"type": "final", "text": "यह क्या है?", "id": "0"},
+        {"type": "start", "text": "", "id": "1"},
+        {"type": "final", "text": "", "id": "1"},
         {"type": "final", "text": "क्यों?", "id": "2"},
     ]
     assert ws.url.path == "/speech-to-text-realtime/ws"

@@ -196,7 +196,9 @@ class Ear(_Stream):
                 raise SpeechError("protocol")
             if kind == "final":
                 finalized.add(idx)
-            if kind == "start" or text.strip():
+            # An empty final still closes a detected utterance and retracts
+            # any hypothesis already shown to the learner.
+            if kind != "partial" or text.strip():
                 yield {"type": kind, "id": str(idx), "text": text.strip()}
 
     async def __aexit__(self, *exc) -> None:

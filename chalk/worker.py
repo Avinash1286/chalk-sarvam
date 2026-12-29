@@ -148,9 +148,9 @@ def poster(run: Path) -> bytes:
 
 @contextmanager
 def _publisher(service, lease, check):
-    # A single ordered publisher overlaps transfers and encoding. Keep
-    # at most two unpublished segments in memory, even on slow connections.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="publish") as pool:
+    # Transfer two segments at a time. Only publication of the contiguous
+    # prefix is serialized, including any retry of the preceding mutation.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="publish") as pool:
         pending = deque()
 
         scenes = {}
@@ -159,7 +159,7 @@ def _publisher(service, lease, check):
             index = start_frame // GOP if segment is None else segment
             scenes.setdefault(index, []).append(cue_map)
 
-        def send(index, data, duration, maps):
+        def send(index, data, duration, maps, previous):
             check()
             file = service.upload(data, "video/mp2t")
             # Keep even unusually dense imported scenes under the 128 KiB
@@ -171,13 +171,20 @@ def _publisher(service, lease, check):
                 elif "endMs" in maps[0]:
                     # Preserve cuts even for boards above the interactive map budget.
                     extra["cueMaps"] = [{**maps[0], "cues": [], "regions": []}]
+            if previous is not None:
+                previous.result()
+            check()
             service.call("segment", **lease, index=index, duration=duration, file=file, **extra)
 
         def queue(index, data, duration):
             check()
             if len(pending) >= 2:
                 pending.popleft().result()
-            pending.append(pool.submit(send, index, data, duration, scenes.pop(index, [])))
+            previous = pending[-1] if pending else None
+            if previous is not None and previous.done():
+                previous.result()
+            maps = scenes.pop(index, [])
+            pending.append(pool.submit(send, index, data, duration, maps, previous))
 
         yield queue, on_scene
         for sent in pending:

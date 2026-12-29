@@ -17,7 +17,7 @@ from .brief import (
 )
 from .languages import DEFAULT_LANGUAGE
 from .lesson import Arc, Heading, LessonPlan, LessonRequest, Scene
-from .models import SARVAM_ENDPOINT, apply_model
+from .models import SARVAM_ENDPOINT, apply_model, provider
 from .planning import normalize_plan
 from .storyboard import synapse
 from .storyboard.prompts import sarvam_body
@@ -26,6 +26,7 @@ ENDPOINT = SARVAM_ENDPOINT
 # Also the identity for untagged historical runs and non-video tools.
 MODEL = "sarvam-105b"
 _LEVELS = ("beginner", "intermediate", "advanced")
+_VISUAL_KEYS = ("recurring_subjects", "viewpoint", "color_key")
 
 
 # The lesson turn fixes the shared facts and what each board must prove. Drawing
@@ -197,6 +198,21 @@ def _plan_instructions(request: LessonRequest, task: dict, feedback: str) -> str
             "show that same part or step and its short label on the corresponding words. "
             "Build the example across boards. End by demonstrating the skill on it."
         )
+    if provider(request.model) == "cerebras":
+        parts.append(
+            f"Write scenes as an object with required keys s01 through s{request.scene_count:02}. "
+            "Each key holds one board. Use one sentence per lesson_arc field. "
+            "Every string ends at the first complete answer. No synonyms, checklists, "
+            "self-instructions or restated rules. Give each board its own speech. "
+            "Use a short phrase for opens_on and one clear answer in micro_idea. "
+            "After the speech, give one compact visual_topology clause per spoken line. "
+            "Name only the new evidence, its position and direction. End the field after "
+            "the last drawing. Leave rendering instructions and exclusions to the director. "
+            "Finish with visual_conventions as three brief notes shared across boards: "
+            "recurring_subjects names each recurring object and its identifying feature, "
+            "viewpoint fixes spatial relationships, color_key pairs names with swatches. "
+            "Keep spoken descriptions independent of decorative colors."
+        )
     if feedback:
         # Keep the same user brief. Never feed the rejected answer back as an example.
         parts.append(
@@ -237,6 +253,10 @@ def _spoken_fields(request: LessonRequest) -> list[str]:
     return [f"line_{index + 1}_about_{round(words / count)}_words" for index in range(count)]
 
 
+def _scene_keys(request: LessonRequest) -> list[str]:
+    return [f"s{index:02}" for index in range(1, request.scene_count + 1)]
+
+
 def request_body(request: LessonRequest, *, feedback: str = "") -> dict:
     schema = LessonPlan.model_json_schema()
     # A level is a classification, never another paragraph of the lesson.
@@ -275,6 +295,35 @@ def request_body(request: LessonRequest, *, feedback: str = "") -> dict:
     )
     definitions = schema.pop("$defs")
     schema = _inline(schema, definitions)
+    if provider(request.model) == "cerebras":
+        # Cerebras strict decoding supports required object fields but ignores
+        # array length hints. One shared definition keeps long plans compact.
+        keys = _scene_keys(request)
+        board = schema["properties"]["scenes"]["items"]
+        # Anchor the visual outline to the finished speech, before a verbose
+        # art description can crowd out the lesson itself.
+        fields = board["properties"]
+        fields["visual_topology"] = fields.pop("visual_topology")
+        board["required"] = list(fields)
+        schema["$defs"] = {"Scene": board}
+        schema["properties"]["scenes"] = {
+            "type": "object",
+            "description": f"Exactly {len(keys)} items. Teach them in numeric order.",
+            "properties": {key: {"$ref": "#/$defs/Scene"} for key in keys},
+            "required": keys,
+            "additionalProperties": False,
+        }
+        # Reserve the shared art notes for last. A free-form list could expand
+        # into a scene-by-scene art inventory before the first spoken line.
+        root = schema["properties"]
+        del root["visual_conventions"]
+        root["visual_conventions"] = {
+            "type": "object",
+            "properties": {key: {"type": "string"} for key in _VISUAL_KEYS},
+            "required": list(_VISUAL_KEYS),
+            "additionalProperties": False,
+        }
+        schema["required"] = list(root)
 
     task = lesson_brief(request)
     body = sarvam_body(
@@ -285,9 +334,13 @@ def request_body(request: LessonRequest, *, feedback: str = "") -> dict:
         plan_instructions=_plan_instructions(request, task, feedback),
         correction=bool(feedback),
     )
-    # Keep the planning turn's sampling settings. Long, unconstrained text fields
-    # can otherwise repeat the same sentence instead of moving to the next field.
-    body.update(temperature=0.65, frequency_penalty=0.025)
+    # Inkling must reuse the same JSON punctuation, labels and spoken fields
+    # in every scene. A cumulative penalty can trap it in a single long string.
+    body["temperature"] = 0.65
+    if request.model == "inkling-2-small":
+        body.pop("frequency_penalty", None)
+    else:
+        body["frequency_penalty"] = 0.025
     return apply_model(body, request.model, guided=not feedback)
 
 
@@ -405,6 +458,22 @@ def read_reply(
 ) -> tuple[LessonPlan, dict]:
     parsed, receipt = read_completion(raw, streaming=streaming)
     try:
+        # Keep the durable plan and historical array responses unchanged.
+        scenes = parsed.get("scenes")
+        if isinstance(scenes, dict) and provider(request.model) == "cerebras":
+            keys = _scene_keys(request)
+            if scenes.keys() != set(keys):
+                raise ReplyError(
+                    "invalid_plan",
+                    feedback=f"Supply exactly these scene keys: {', '.join(keys)}.",
+                    metadata=receipt,
+                )
+            parsed["scenes"] = [scenes[key] for key in keys]
+            notes = parsed.get("visual_conventions")
+            if isinstance(notes, dict) and notes.keys() == set(_VISUAL_KEYS):
+                parsed["visual_conventions"] = [
+                    notes[key] for key in _VISUAL_KEYS if notes[key] != ""
+                ]
         # Named fields let the teacher budget one visual beat at a time. The
         # durable plan keeps its ordered speech list and the response stays raw.
         if isinstance(parsed.get("scenes"), list):

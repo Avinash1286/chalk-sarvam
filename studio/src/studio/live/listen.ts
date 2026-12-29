@@ -48,6 +48,7 @@ export function listen(
   );
   const finished = new Set<string>();
   const pending = new Set<string>();
+  let hasWords = false;
   function close(reason = "", complete = false) {
     if (closed) return;
     closed = true;
@@ -78,9 +79,7 @@ export function listen(
         () =>
           close(
             "",
-            finished.size > 0 &&
-              !pending.size &&
-              ws.readyState === WebSocket.OPEN,
+            hasWords && !pending.size && ws.readyState === WebSocket.OPEN,
           ),
         1500,
       );
@@ -112,15 +111,18 @@ export function listen(
           onReady();
         }
       } else if (ready && !finished.has(event.id)) {
-        if (event.type === "start" || event.type === "partial")
+        if (event.type === "start") pending.add(event.id);
+        if (event.type === "partial" && event.text.trim()) {
           pending.add(event.id);
-        if (event.type === "partial" || event.type === "final") {
-          if (!event.text.trim()) return;
-          if (event.type === "final") {
-            pending.delete(event.id);
-            finished.add(event.id);
-          }
-          onTranscript(event.text, event.type === "final", event.id);
+          onTranscript(event.text, false, event.id);
+        } else if (event.type === "final") {
+          // A noise-only utterance can finish with no words. Clear its
+          // draft without counting it as an answer or blocking later speech.
+          const open = pending.delete(event.id);
+          finished.add(event.id);
+          const text = event.text.trim();
+          if (text) hasWords = true;
+          if (text || open) onTranscript(text, true, event.id);
         }
       }
     } catch {

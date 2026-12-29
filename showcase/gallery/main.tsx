@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -484,7 +485,7 @@ function Popup({
   label: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = dialog.current!;
     d.showModal();
     return () => d.close();
@@ -582,7 +583,7 @@ function Welcome({
         </h2>
         <p>
           {showDemo
-            ? "Watch a question turn into a whiteboard lesson. Pause at the tricky part and see Live tutor draw the answer."
+            ? "Turn a question into a whiteboard lesson. Pause anywhere and ask Live tutor to draw the answer."
             : "Follow a signal between neurons, then explain it back in English or Hindi."}
         </p>
         <div className="welcome-actions">
@@ -646,6 +647,8 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
   >(null);
   const [toast, setToast] = useState(0);
   const main = useRef<HTMLElement>(null);
+  const demoVideo = useRef<HTMLVideoElement>(null);
+  const jumpToLessons = useRef(false);
   const guided = path === guidedPath;
   const exploring = path === explorePath;
   const selected = lessons.find((l) => urlFor(l) === path.split("#")[0]);
@@ -679,12 +682,20 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
     window.addEventListener("popstate", read);
     return () => window.removeEventListener("popstate", read);
   }, []);
-  useEffect(() => {
+  function showLessons() {
+    const heading =
+      main.current?.querySelector<HTMLElement>(".library-head h1");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+  }
+  useLayoutEffect(() => {
     document.title =
       (exploring
         ? "Explore Chalk"
         : (selected?.title ?? (chat ? "New chat" : "Gallery"))) + " · Chalk AI";
-    main.current?.scrollTo(0, 0);
+    if (path === "/" && jumpToLessons.current) showLessons();
+    else main.current?.scrollTo(0, 0);
+    jumpToLessons.current = false;
     if (chat) main.current?.querySelector("textarea")?.focus();
   }, [path, selected, chat, exploring]);
   useEffect(() => {
@@ -718,6 +729,8 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
     )
       return;
     e.preventDefault();
+    // Let the menu return focus before moving it into the selected page.
+    a.closest("dialog")?.close();
     const to = a.pathname + a.hash;
     setStart(
       to.startsWith("/lesson/") &&
@@ -729,11 +742,14 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
     setPopup(null);
     setToast(0);
     setPath(to);
+    if (to !== "/#ask") main.current?.focus({ preventScroll: true });
     if (to === "/") {
       clear();
-      main.current?.scrollTo(0, 0);
+      // The logo opens the introduction. Gallery actions go straight to the cards.
+      if (a.classList.contains("brand")) main.current?.scrollTo(0, 0);
+      else if (path === "/") showLessons();
+      else jumpToLessons.current = true;
     }
-    if (to !== "/#ask") main.current?.focus({ preventScroll: true });
   }
   const nav = (
     <>
@@ -818,6 +834,11 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
       </aside>
       <header className="mobile">
         {brand}
+        {path === "/" && (
+          <a className="browse-lessons" href="/" aria-label="Browse lessons">
+            <Images /> Gallery
+          </a>
+        )}
         <button
           className="icon"
           aria-label="Open navigation"
@@ -880,7 +901,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
             />
             <header className="library-head">
               <div>
-                <h1>Gallery</h1>
+                <h1 tabIndex={-1}>Gallery</h1>
                 <p>
                   {lessons.length} whiteboard lessons in {languages.length}{" "}
                   languages
@@ -951,9 +972,12 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
             <strong>
               Video generation is currently unavailable to the public.
             </strong>
-            <a href="/">
-              Explore Gallery <ArrowRight />
-            </a>
+            <div className="toast-actions">
+              <a href="/">
+                Explore Gallery <ArrowRight />
+              </a>
+              {judgeUrl && <JudgeLink />}
+            </div>
           </div>
           <button
             className="icon"
@@ -982,6 +1006,7 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
             <div className="tour feature-film">
               <h2>Chalk AI in action</h2>
               <video
+                ref={demoVideo}
                 aria-label="Chalk AI demo"
                 controls
                 autoPlay
@@ -999,7 +1024,15 @@ function StudioGallery({ lessons }: { lessons: Lesson[] }) {
               </video>
               <div className="demo-info">
                 <p>Hindi narration · English subtitles</p>
-                <a href="/demo.mp4" target="_blank" rel="noopener noreferrer">
+                <a
+                  href="/demo.mp4"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => demoVideo.current?.pause()}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) demoVideo.current?.pause();
+                  }}
+                >
                   Open video <ArrowUpRight />
                 </a>
               </div>

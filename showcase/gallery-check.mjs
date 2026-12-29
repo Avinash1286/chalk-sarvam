@@ -200,7 +200,29 @@ async function checkJudgeExpiry(browser) {
   }
 }
 
+async function checkGalleryJump(page) {
+  const heading = page.locator(".library-head h1:focus");
+  await heading.waitFor();
+  assert(
+    await heading.evaluate((element) => {
+      const main = element.closest("main").getBoundingClientRect();
+      const cards = document.querySelector(".cards").getBoundingClientRect();
+      return (
+        element.getBoundingClientRect().top >= main.top &&
+        cards.top < main.bottom
+      );
+    }),
+    "Gallery navigation should put the lessons in view",
+  );
+}
+
 async function checkLanding(page, width) {
+  if (width <= 880) {
+    await page.getByRole("link", { name: "Browse lessons" }).click();
+    await checkGalleryJump(page);
+    await page.locator(".mobile .brand").click();
+    assert.equal(await page.locator("main").evaluate((el) => el.scrollTop), 0);
+  }
   const judge = page.locator(".judge-link");
   if (Date.now() >= Date.parse(process.env.VITE_JUDGE_END)) {
     assert.equal(await judge.count(), 0);
@@ -241,10 +263,17 @@ async function checkLanding(page, width) {
     ),
   );
   await checkLayout(page, "showcase-demo", width);
+  const [tab] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("link", { name: "Open video" }).click(),
+  ]);
+  assert.equal(await player.evaluate((video) => video.paused), true);
+  await tab.close();
   await page.keyboard.press("Escape");
   await page.waitForFunction((v) => !v.isConnected && v.paused, player);
   await player.dispose();
   assert.equal(await page.locator("video").count(), 0);
+  assert(await demo.evaluate((button) => document.activeElement === button));
   console.log(
     width + "px demo plays with English subtitles and stops on close",
   );
@@ -452,10 +481,14 @@ async function checkToast(page, width) {
     else await button(action).click();
     await toast.waitFor();
     assert.equal(await toast.count(), 1);
+    assert.equal(
+      await toast.locator(".judge-link").count(),
+      await page.locator(".welcome .judge-link").count(),
+    );
     if (action === "Generate video") await checkLayout(page, "toast", width);
     await toast.getByText("Explore Gallery", { exact: true }).click();
     await toast.waitFor({ state: "hidden" });
-    await page.locator("a[data-lesson]").first().waitFor();
+    await checkGalleryJump(page);
   }
 }
 

@@ -190,6 +190,9 @@ export default function DrawTutor(
   function send(raw: string, handsFree = false) {
     const text = raw.trim();
     if (!active || !ready || !text) return;
+    // Free the board from the on-screen keyboard while the answer is drawn.
+    if (!handsFree && window.matchMedia("(pointer: coarse)").matches)
+      input.current?.blur();
     if (isVideoCommand(text)) {
       if (!handsFree) board.setDraft("");
       return returnToVideo(true);
@@ -332,6 +335,7 @@ export default function DrawTutor(
             type="button"
             className="dl-full"
             aria-label={full ? "Exit fullscreen" : "Fullscreen classroom"}
+            title={full ? "Exit fullscreen" : "Fullscreen classroom"}
             onClick={() => void toggle()}
           >
             {full ? <Minimize /> : <Maximize />}
@@ -584,6 +588,7 @@ export default function DrawTutor(
             type="button"
             className="dl-voice"
             aria-label={listening ? "Stop listening" : "Start voice"}
+            title={listening ? "Stop listening" : "Start voice"}
             aria-pressed={listening}
             disabled={!ready}
             onClick={() => {

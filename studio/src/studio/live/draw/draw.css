@@ -56,6 +56,11 @@
   width: clamp(34px, 4.45cqh, 42px);
   height: auto;
 }
+.dl-brand,
+.dl-full {
+  min-width: 40px;
+  min-height: 40px;
+}
 .dl-tools {
   position: relative;
   margin-right: auto;
@@ -63,7 +68,7 @@
   padding-left: clamp(16px, 1.65cqw, 28px);
 }
 .dl-title {
-  height: clamp(32px, 4cqh, 40px);
+  min-height: 40px;
   color: #111c3d;
   font-weight: 750;
   font-size: clamp(17px, 1.3cqw, 22px);
@@ -134,7 +139,7 @@
   white-space: nowrap;
 }
 .dl-bar .dl-continue {
-  height: clamp(38px, 5cqh, 48px);
+  height: clamp(40px, 5cqh, 48px);
   gap: clamp(8px, 0.8cqw, 14px);
   padding: 0 clamp(15px, 1.4cqw, 24px);
   font-size: clamp(15px, 1.16cqw, 20px);
@@ -146,7 +151,6 @@
 }
 .dl-full {
   color: #434866;
-  min-height: 40px;
 }
 .dl-full svg {
   width: clamp(22px, 2cqw, 34px);
@@ -297,6 +301,7 @@
 }
 .dl-ask input {
   min-width: 0;
+  text-overflow: ellipsis;
   flex: 1;
   height: 100%;
   padding: 0;
@@ -343,7 +348,8 @@
   background: linear-gradient(145deg, #684bfa, #6036e7);
 }
 .dl-send:disabled {
-  opacity: 0.95;
+  color: #727790;
+  background: #f0eff7;
   cursor: default;
 }
 .dl-send:enabled:hover {
@@ -435,8 +441,8 @@
     display: none;
   }
   .dl-bar {
-    padding: 0 8px;
-    gap: 7px;
+    padding: 0 5px;
+    gap: 4px;
   }
   .dl-bar .dl-continue {
     font-size: 13px;
@@ -444,6 +450,10 @@
   }
   .dl-brand img {
     width: 29px;
+  }
+  .dl-ask {
+    padding-left: 12px;
+    gap: 5px;
   }
 }
 @container classroom (height < 490px) {

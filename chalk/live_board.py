@@ -556,6 +556,12 @@ def request_body(turn: Turn):
     followup = (
         req.intent != "ask" or pointing or "previous" in words or (len(words) <= 3 and (why or how))
     )
+    if req.canvas and prediction and not followup:
+        # A learner can name the changed object instead of saying "this".
+        # Use the current drawing's heading, never a prior scene after a seek.
+        heading = req.board.title if req.board else cue.get("heading", "")
+        named = set(words).difference(_IF, _WHY, _HOW, {"what", "if", "the", "and"})
+        followup = any(len(word) > 2 and word in named for word in spoken_words(heading))
     # Canvas taps target the next question, even if the learner says only
     # "why?". The older player keeps a selection across unrelated questions.
     region = (
@@ -848,6 +854,8 @@ async def answer(client, key, turn: Turn):
             if not line.startswith("data:"):
                 continue
             payload = line[5:].strip()
+            if not payload:
+                continue
             if payload == "[DONE]":
                 if not stopped:
                     break
@@ -875,7 +883,7 @@ async def answer(client, key, turn: Turn):
                     k: int(row["usage"].get(k, 0)) for k in ("prompt_tokens", "completion_tokens")
                 }
             for choice in row.get("choices") or []:
-                text = choice.get("delta", {}).get("content") or ""
+                text = (choice.get("delta") or {}).get("content") or ""
                 # Blank deltas can keep a broken connection alive indefinitely.
                 # Apply the transport's read timeout to progress after output
                 # starts. Do not count reasoning before the first answer token.

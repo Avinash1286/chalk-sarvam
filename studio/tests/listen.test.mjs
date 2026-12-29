@@ -107,6 +107,28 @@ for (const state of ["final", "empty", "partial", "start", "cancel", "error"]) {
   });
 }
 
+for (const withSpeech of [true, false]) {
+  test(
+    "blank finals retract partial words, subsequent speech " + withSpeech,
+    async (t) => {
+      const { close, event, transcripts } = await microphone(t);
+      await event("start", "0");
+      await event("partial", "0", "discard this");
+      await event("final", "0", "   ");
+      await event("final", "0", "late correction");
+      if (withSpeech) await event("final", "1", "हवा में");
+      const result = close.finish();
+      t.mock.timers.tick(1500);
+      assert.equal(await result, withSpeech);
+      assert.deepEqual(transcripts, [
+        ["discard this", false, "0"],
+        ["", true, "0"],
+        ...(withSpeech ? [["हवा में", true, "1"]] : []),
+      ]);
+    },
+  );
+}
+
 test("ordinary voice close never sends pending samples or waits for a transcript", async (t) => {
   const { close, event, frames, release, stopped } = await microphone(t);
   await event("partial", "0", "Wait");

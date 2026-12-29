@@ -1,6 +1,7 @@
 """Private, same-origin Studio API and progressive playback."""
 
 import hashlib
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +33,8 @@ from .wake import notify_workers
 STUDIO = Path(__file__).resolve().parents[1] / "studio" / "dist"
 PLAYER = Path(__file__).parent / "player"
 HLS = PLAYER.parents[1] / "node_modules" / "hls.js" / "dist" / "hls.min.js"
+# Vite embeds a new content hash in the filename when a Studio bundle changes.
+_BUNDLE = re.compile(r"/assets/[\w.-]+-[a-zA-Z0-9_-]{8}\.(?:js|mjs|css|woff2)")
 
 
 def playlist(row):
@@ -100,7 +103,16 @@ def create_app(env=None, *, control=None):
         response = await call_next(request)
         if request.method == "POST" and response.status_code == 202:
             notify_workers(env)
-        response.headers["Cache-Control"] = "private, no-store"
+        # Reuse the whiteboard editor across visits. Never cache the entry point,
+        # errors, account state, lesson media or user uploads.
+        immutable = (
+            request.method in {"GET", "HEAD"}
+            and response.status_code == 200
+            and _BUNDLE.fullmatch(request.url.path)
+        )
+        response.headers["Cache-Control"] = (
+            "private, max-age=31536000, immutable" if immutable else "private, no-store"
+        )
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         if request.url.path == "/" or request.url.path.startswith(("/watch/", "/open/")):

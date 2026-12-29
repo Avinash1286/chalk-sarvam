@@ -2,38 +2,54 @@
 
 **Learn a New Skill · Sarvam Year-End Hackathon**
 
-A diagram can show two neurons and still leave a learner wondering how a message crosses the gap. Chalk lets you follow the signal, interrupt the explanation, test a different condition and explain it back.
+Chalk turns a question or selected PDF pages into a narrated whiteboard lesson. Pause at a confusing drawing, ask a question by voice or text, then watch the tutor sketch an explanation. Resume the lesson at the same moment.
 
 **[Watch the Hindi demo](https://chalk-sarvam.vercel.app/demo.mp4)** · **[Try the interactive lesson](https://chalk-sarvam.vercel.app/lesson/neurons#explore)** · **[Read the judge guide](JUDGES.md)**
 
-The [public gallery](https://chalk-sarvam.vercel.app/) works without an account. During the judging window, invited reviewers can use the sign-in link there to enter a separate Studio with generation and Live tutor. The test account shares its history across sessions. Use sample notes and avoid personal data.
+## Try it now
 
-### A private study session
+| Where | What to try |
+|---|---|
+| [Public gallery](https://chalk-sarvam.vercel.app/) · No account | Open **Explore Chalk**. Trace a signal to the end of a neuron. Choose **What if calcium can’t get in?** on the guided board and compare the two outcomes. |
+| Private Studio · Invited reviewers | Choose **Judge sign in** on the gallery, then **Continue to sign in**. Open **The Gap Puzzle** and select **Live tutor** at **0:16**. Ask “Why can’t the signal jump across this gap?” Choose **Resume** to pick up at the same point. |
+| Private Studio · New lesson | Select **New chat**, choose a language and a one-minute lesson, then ask “Why does a straight pencil look bent in water?” Watch how the drawing changes as the narrator describes the waterline. |
 
-Signed-in learners can use the [Sarvam Cowork learning coach](COACH.md) under **My learning** when the private gateway is configured. Try “I have ten minutes a day for three days. Help me understand household budgeting.” The coach can schedule practice, return to a saved drawing, or explain an explicitly selected page from your notes. You review a proposed video in the editor before starting it. The public gallery has no live agent or generation endpoint.
+The gallery uses prepared examples. It cannot generate lessons, record speech or accept private uploads. The review account shares its library across sessions. **Use sample material only.** The [judge walkthrough](JUDGES.md#private-studio-walkthrough) includes a follow-up question and a quiz.
 
 ### Start with the question
 
-1. Choose the axon in the sample notes. Follow the arrow to the end of the cell.
-2. Trace the route on the diagram. Try a wrong answer to see the hint.
-3. Compare the drawings with the calcium channel open and closed. Can you explain what crosses the gap?
+In the public example, choose the axon in the [companion notes](https://chalk-sarvam.vercel.app/lesson/neurons#notes). Follow the hint on a missed question, switch between English and Hindi and compare the drawings on the [guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided). Explain what crosses the gap, then use the checklist to review your answer.
 
-The public example works without sign-in. You can switch between Hindi and English while you practice. It uses prepared answers and a self-check. [Browse seven recorded lessons in six languages](https://chalk-sarvam.vercel.app/), compare bilingual captions and transcripts, and replay the exact passage behind a missed practice question. [New chat](https://chalk-sarvam.vercel.app/#ask) previews 14 languages. Public generation, recording and personal uploads are disabled.
-
-Jump directly to the [companion notes](https://chalk-sarvam.vercel.app/lesson/neurons#notes), the [guided board](https://chalk-sarvam.vercel.app/lesson/neurons#guided) or a [Bengali lesson with English captions](https://chalk-sarvam.vercel.app/lesson/blue-sky).
+[Browse seven recorded lessons in six languages](https://chalk-sarvam.vercel.app/) or try a [Bengali lesson with English captions](https://chalk-sarvam.vercel.app/lesson/blue-sky). The public [New chat](https://chalk-sarvam.vercel.app/#ask) menu previews 14 languages. Private Studio supports [eleven lesson languages](LANGUAGES.md).
 
 ### Take it further in private Studio
 
-- [Plan a learning path](STUDIO.md#learning-paths) from a goal. Try a prediction, generate the next chapter and apply it to a new situation.
+- [Plan a learning path](STUDIO.md#learning-paths) from a goal. Make a prediction, generate the next chapter and apply it to a new situation.
 - [Learn from notes](STUDIO.md#read-key-concepts) by connecting PDF pages to narrated scenes and practice questions.
-- Switch from **Video** to [**Live tutor**](STUDIO.md#ask-chalk-on-the-live-board) in the same chat. Ask by text or voice, expand the whiteboard to fullscreen and return to the same point in the lesson.
-- Explain it back by voice or text, revisit the supporting scene and return to a due review. [Eleven lesson languages and known limitations](LANGUAGES.md).
+- In [Live tutor](STUDIO.md#ask-chalk-on-the-live-board), ask about a visible label or sketch. Use **Teach back** on a completed lesson to explain the idea yourself and get feedback.
+- In **My learning**, try the [Sarvam Cowork coach](COACH.md) when enabled. Ask “I have ten minutes a day for three days. Help me understand household budgeting.” Review any proposed lesson before starting generation.
 
-New videos default to **Inkling 2 Small on Cerebras**. [Choose a different Cerebras or Sarvam Token Factory model](STUDIO.md#explainer-model) for planning and scene direction in **Settings → Director**. The live tutor uses Inkling 2 Small regardless of the video model. Sarvam handles voice input and narration. For video, Saaras times each phrase so Chalk can reveal the corresponding pixels of each Pruna board. Playback can begin while later scenes are still rendering.
+## How Chalk works
+
+```mermaid
+flowchart TD
+    A["Question or selected PDF concepts"] --> B["Lesson plan and scene directions"]
+    B --> C["Pruna draws one complete board"]
+    B --> D["Sarvam Bulbul narrates the scene"]
+    C --> E["Locate text and group painted pixels"]
+    D --> F["Sarvam Saaras measures word times"]
+    E --> G["Reveal each region on its spoken cue"]
+    F --> G
+    G --> H["Stream scenes in order and export MP4"]
+```
+
+The picture and narration branches run in parallel for each scene. In the neuron lesson, the renderer can reveal a whole label when the narrator names it, then trace the signal as the explanation continues. The [renderer](chalk/animation/production.py) uses the original board pixels. [Live tutor](JUDGES.md#lesson-architecture) draws on a separate canvas.
+
+New lessons default to **Inkling 2 Small on Cerebras** unless a model preference is saved. In **Settings → Director**, [choose a Cerebras or Sarvam Token Factory model](STUDIO.md#explainer-model) for planning and scene direction. Live tutor uses Inkling 2 Small independently of this setting. Sarvam handles speech recognition, narration and lesson timing.
 
 [Chrome results for 20 generation attempts](BENCHMARKS.md) · [Two-minute lesson review](TWO_MINUTE_REVIEW.md) · [Historical quality checks](QUALITY_REPORT.md) · [Release notes](RELEASE.md)
 
-### Run locally
+## Run locally
 
 Use Python 3.12, uv, Node 24, npm and Chrome. Put both FFmpeg and ffprobe on the worker’s PATH. Run `uv sync --locked`, `npm ci` and `npm run build` from the repository root. Follow [Run Studio](STUDIO.md#run-studio) for local Convex, an account, the gateway and a worker. Paid operations are disabled by default. Start with the offline planner below to check the setup without credentials.
 

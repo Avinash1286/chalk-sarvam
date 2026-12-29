@@ -94,6 +94,23 @@ async def studio(anyio_backend, session_store):
 
 
 @pytest.mark.anyio
+async def test_cache_only_successful_versioned_studio_bundles(tmp_path, monkeypatch):
+    monkeypatch.setattr("chalk.gateway.STUDIO", tmp_path)
+    (tmp_path / "assets").mkdir()
+    for name in ("index.html", "assets/board-F1a_b-2Q.js", "assets/plain.js"):
+        (tmp_path / name).write_text("studio", encoding="utf-8")
+    app = create_app(ENV)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        bundle = await client.get("/assets/board-F1a_b-2Q.js")
+        assert bundle.headers["cache-control"] == "private, max-age=31536000, immutable"
+        for path in ("/", "/assets/plain.js", "/assets/missing-aabbccdd.js", "/v1/auth/config"):
+            assert (await client.get(path)).headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.anyio
 async def test_opting_out_and_private_upload(studio):
     client, _, calls = studio
     assert (await client.get(JOB)).status_code == 401

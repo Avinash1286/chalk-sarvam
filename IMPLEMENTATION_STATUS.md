@@ -1,5 +1,12 @@
 # Implementation status
 
+## Judge experience and generation reliability
+
+- [x] Reproduced a one-minute shadow lesson planning failure on the hosted worker. The initial response was truncated and the correction contained zero scenes. Cerebras now supplies ordered scene fields before the shared art notes. The Inkling planner no longer penalizes repeated JSON tokens. Legacy receipts and PDF selections still replay.
+- [x] Tested the revised planner with the same prompt. It produced three scenes on the first request. Two HLS segments can upload concurrently while ordered commits and worker lease checks remain in effect.
+- [x] Fixed cut-off tutor narration and empty voice results. A live Chrome question on the saved neuron lesson produced three drawn and spoken steps and returned to 0:16. A second Chrome visit reused all 12 hashed Studio assets. Lesson media, account details and HTML remain uncached.
+- [x] Corrected phone player sizing and gallery navigation, tested the public demo on multiple viewport sizes and updated the judge walkthrough and architecture diagrams.
+
 ## Judge preview and public film
 
 - [x] Published the Hindi launch film and English captions on the public gallery. The optional Studio link expires automatically. The public deployment has no generation gateway.
