@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..accounts import Key
 from ..control import ControlError
+from ..live_context import context_at
+from ..live_gateway import enabled as tutor_enabled
 from .client import AgentClient, AgentError
 from .memory import Goal, ground
 from .tools import Tools
@@ -37,7 +39,7 @@ async def answer(client, session, message, key, delta, tools):
             await asyncio.sleep(0.5)
             turn = await client.poll(session, turn.id)
             continue
-        outputs = tools.results(turn.calls)
+        outputs = await asyncio.to_thread(tools.results, turn.calls)
         rid = turn.calls[0].request_id
         if rid in seen:
             raise AgentError()
@@ -105,7 +107,12 @@ def install_coach(app, service, env, auth):
         request_key = digest(f"{owner}:{key}")
         params = dict(owner=owner, key=request_key)
         state = await call("coachBegin", **params, digest=digest(message), reset=False)
-        tools = Tools(snapshot, question.today)
+        tools = Tools(
+            snapshot,
+            question.today,
+            context=lambda job, at: context_at(service, owner, job, at),
+            tutor=tutor_enabled(env),
+        )
         events = asyncio.Queue()
         parts = []
 

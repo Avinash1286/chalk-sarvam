@@ -29,3 +29,7 @@ In one live Chrome test with a new learner, the agent called both progress and l
 Ask for a timetable with a topic and a time budget. The coach first uses an existing learning path when possible. The scheduler orders prerequisites, diagnostics, lessons and practice, includes relevant revision, and flags an infeasible deadline. A new outline uses estimated lesson lengths. The learner decides whether to save the goal or separately confirm a paid full path in a generation-enabled private Studio. Refresh the agent configuration after updating its tools.
 
 A first Chrome test of a household budget plan searched an empty library twice. Passing the current path index with the question removed those searches in the retest. First text arrived at 5.869 s and the timetable at 7.228 s. It flagged that 35 minutes of work exceeded the available 30 and suggested increasing the daily budget from 10 to 12 minutes. Timing depends on the provider.
+
+## 26E · Return to the drawing
+
+Ask about a saved doubt or request teach-back practice. The coach can read the heading and up to three phrases at a saved revision point. The same owner and timestamp checks as the player apply. Sources and grading keys stay on the gateway. The learner chooses when to open a suggested activity. Studio waits for the decoded frame before opening the question or practice panel. With the tutor off, the learner can still revisit the recording. Opening a recommendation never starts a paid question or microphone capture.

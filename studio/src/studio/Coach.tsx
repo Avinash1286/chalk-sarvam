@@ -6,10 +6,16 @@ import { StudyGoal, type Goal } from "./StudyGoal";
 
 type Action =
   | Plan
-  | { kind: "watch"; job: string; atMs: number; title: string }
+  | {
+      kind: "watch" | "ask" | "teach";
+      job: string;
+      atMs: number;
+      title: string;
+    }
   | { kind: "path"; path: string; title: string };
 type Props = {
-  openLesson: (job: string, atMs: number) => void;
+  tutorEnabled?: boolean;
+  openLesson: (job: string, atMs: number, mode?: "ask" | "teach") => void;
   openPath: (id: string | null) => void;
 };
 type Message = { role: "user" | "assistant"; text: string };
@@ -64,7 +70,7 @@ async function stream(
   }
 }
 
-export function Coach({ openLesson, openPath }: Props) {
+export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
   const [actions, offer] = useState<Action[]>([]);
   const [state, show] = useState<State>();
   const [message, setMessage] = useState("");
@@ -219,10 +225,22 @@ export function Coach({ openLesson, openPath }: Props) {
               onClick={() =>
                 act.kind === "path"
                   ? openPath(act.path)
-                  : openLesson(act.job, act.atMs)
+                  : openLesson(
+                      act.job,
+                      act.atMs,
+                      tutorEnabled && act.kind !== "watch"
+                        ? act.kind
+                        : undefined,
+                    )
               }
             >
-              {act.kind === "path" ? "Open path" : "Watch"} · {act.title}
+              {tutorEnabled && act.kind === "ask"
+                ? "Ask about this moment"
+                : tutorEnabled && act.kind === "teach"
+                  ? "Teach this back"
+                  : (act.kind === "path" ? "Open path" : "Watch") +
+                    " · " +
+                    act.title}
             </button>
           ),
         )}

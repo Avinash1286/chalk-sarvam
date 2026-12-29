@@ -927,9 +927,10 @@ function Workspace({
           {view === "progress" ? (
             <Progress
               jobs={jobs}
-              openLesson={(job, atMs) => {
+              tutorEnabled={config.tutor_enabled}
+              openLesson={(job, atMs, mode) => {
                 openJob(job);
-                setJump({ job, atMs });
+                setJump({ job, atMs, mode });
               }}
               openPath={(id) => {
                 setPathId(id);

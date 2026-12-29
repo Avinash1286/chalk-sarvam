@@ -26,7 +26,11 @@ export function clock(seconds: number) {
     String(Math.floor(seconds % 60)).padStart(2, "0")
   );
 }
-export function hold(video: HTMLVideoElement, published: number) {
+export function hold(
+  video: HTMLVideoElement,
+  published: number,
+  requestedMs?: number,
+) {
   video.pause();
   const time = video.currentTime;
   const rate = video.playbackRate;
@@ -34,7 +38,7 @@ export function hold(video: HTMLVideoElement, published: number) {
   video.controls = false;
   const atMs = Math.max(
     0,
-    Math.min(Math.floor(published * 1000) - 1, Math.floor(time * 1000)),
+    Math.min(Math.floor(published * 1000) - 1, requestedMs ?? Math.floor(time * 1000)),
   );
   function restore() {
     video.pause();

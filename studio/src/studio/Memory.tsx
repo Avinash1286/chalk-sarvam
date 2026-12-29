@@ -10,7 +10,8 @@ import { Bookmark, Layers } from "lucide-react";
 import { request } from "./api";
 import type { Activity } from "./revision";
 
-export type Jump = { job: string; atMs: number };
+export type { Jump } from "./coachJump";
+import type { Jump } from "./coachJump";
 const Memory = createContext<{
   jump: Jump | null;
   save: (job: string, event: Activity) => Promise<boolean>;

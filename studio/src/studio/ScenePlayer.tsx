@@ -17,6 +17,7 @@ import { fileUrl, mediaUrl } from "./api";
 import type { VideoJob } from "./api";
 import { isActive } from "./jobPresentation";
 import { SaveForReview, useMemory } from "./Memory";
+import { frameAt, reviewTarget } from "./coachJump";
 import {
   alignOpeningFrame,
   observePublication,
@@ -46,6 +47,7 @@ export function ScenePlayer({
   const pendingManifest = useRef<(() => void) | null>(null);
   const connection = useRef<AbortSignal | null>(null);
   const memory = useMemory();
+  const target = useRef(reviewTarget(memory.jump, job, tutorEnabled));
   const bookmark = useRef({
     time: memory.jump?.job === job.id ? memory.jump.atMs / 1000 : 0,
     playing: false,
@@ -55,11 +57,11 @@ export function ScenePlayer({
   const replaying = useRef(false);
   const [review, setReview] = useState<Pause | null>(null);
   const [teaching, setTeaching] = useState(false);
-  function pauseHere(teach = false) {
+  function pauseHere(teach = false, requestedMs?: number) {
     const video = videoRef.current!;
     if (playback && video.readyState < video.HAVE_CURRENT_DATA) return;
     playback?.claim();
-    held.current = hold(video, job.published_seconds);
+    held.current = hold(video, job.published_seconds, requestedMs);
     setTeaching(teach);
     setOpening(false);
     setReview(held.current);
@@ -111,7 +113,7 @@ export function ScenePlayer({
       "aria-label",
       `Whiteboard explainer: ${job.title || job.topic}`,
     );
-    video.preload = playback || live ? "auto" : "metadata";
+    video.preload = playback || live || target.current ? "auto" : "metadata";
   }, [job.title, job.topic, playback, live]);
 
   const isCurrent = useEffectEvent(
@@ -124,6 +126,22 @@ export function ScenePlayer({
   const tryStart = useEffectEvent(() => {
     const video = videoRef.current!;
     const signal = connection.current;
+    // A coach link opens once, only after the requested drawing has decoded.
+    const request = target.current;
+    if (
+      request &&
+      !held.current &&
+      !playback &&
+      !live &&
+      signal &&
+      !signal.aborted &&
+      !document.hidden &&
+      frameAt(video, request.atMs)
+    ) {
+      target.current = null;
+      pauseHere(request.mode === "teach", request.atMs);
+      return;
+    }
     firstBatch.current = observePublication(firstBatch.current, job);
     if (
       held.current ||
@@ -159,6 +177,7 @@ export function ScenePlayer({
   ]);
 
   const onPlay = useEffectEvent(() => {
+    target.current = null;
     if (held.current && !replaying.current) return videoRef.current!.pause();
     positioned.current = true;
     setOpening(false);

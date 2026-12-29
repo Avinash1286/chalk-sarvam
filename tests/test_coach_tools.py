@@ -33,6 +33,34 @@ def test_tool_references_are_scoped_to_owner():
     assert tools.actions[-1]["path"] == "path"
 
 
+def test_inspect_and_revisit_the_same_moment():
+    from chalk.learning_agent.tools import ref
+
+    calls = []
+
+    def cue(job, at):
+        calls.append((job, at))
+        return {"scene": 2, "phrase": "The light bends.", "source": "private", "answer": 3}
+
+    snapshot = {
+        "lessons": [{"id": "owned", "title": "Refraction"}],
+        "concepts": [{"id": "card", "job": "owned", "atMs": 3200}],
+    }
+    tools = Tools(snapshot, context=cue, tutor=True)
+    assert "error" in tools.run("inspect_moment", {"ref": ref("someone_else")})
+    args = {"ref": ref("card")}
+    result = tools.run("inspect_moment", args)
+    assert calls == [("owned", 3200)]
+    assert (
+        result["phrase"] == "The light bends." and "source" not in result and "answer" not in result
+    )
+    for mode in ("ask", "teach"):
+        request = {**args, "activity": mode}
+        assert "error" in Tools(snapshot).run("recommend_activity", request)
+        assert tools.run("recommend_activity", request)["offered"]
+        assert tools.actions[-1] == dict(kind=mode, title="Refraction", job="owned", atMs=3200)
+
+
 def test_keep_deny_policy_with_platform_control_warning():
     import pytest
 

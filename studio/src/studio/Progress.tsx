@@ -30,7 +30,8 @@ type Snapshot = Awaited<ReturnType<typeof loadProgress>>;
 type Props = {
   jobs: VideoJob[];
   openPath: (id: string | null) => void;
-  openLesson: (job: string, atMs: number) => void;
+  tutorEnabled?: boolean;
+  openLesson: (job: string, atMs: number, mode?: "ask" | "teach") => void;
 };
 const stamp = (time: number) =>
   new Date(time).toLocaleString(undefined, {
@@ -40,7 +41,7 @@ const stamp = (time: number) =>
     minute: "2-digit",
   });
 
-export function Progress({ jobs, openPath, openLesson }: Props) {
+export function Progress({ jobs, openPath, openLesson, tutorEnabled }: Props) {
   const { settled } = useMemory();
   const [data, setData] = useState<Snapshot>();
   const [selection, select] = useState<string>();
@@ -181,7 +182,11 @@ export function Progress({ jobs, openPath, openLesson }: Props) {
           Return to the ideas that need another look.
         </p>
       </header>
-      <Coach openLesson={openLesson} openPath={openPath} />
+      <Coach
+        tutorEnabled={tutorEnabled}
+        openLesson={openLesson}
+        openPath={openPath}
+      />
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         {stats.map(([label, value]) => (
           <div
