@@ -100,6 +100,13 @@ export const activity = v.union(
 export const grade = v.union(v.literal("again"), v.literal("known"));
 
 export default defineSchema({
+  learningGoals: defineTable({
+    owner: v.string(),
+    goal: v.string(),
+    dailyMinutes: v.number(),
+    deadline: v.optional(v.string()),
+    timezone: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
   coachSessions: defineTable({
     owner: v.string(), session: v.optional(v.string()), epoch: v.number(),
     key: v.optional(v.string()), busyUntil: v.optional(v.number()),
@@ -156,6 +163,7 @@ export default defineSchema({
     })),
   })
     .index("by_owner", ["owner"])
+    .index("by_owner_due", ["owner", "due"])
     .index("by_source", ["job", "kind", "ref"])
     .index("by_document", ["document"]),
   tutorRequests: defineTable({
@@ -233,6 +241,7 @@ export default defineSchema({
   })
     .index("by_owner", ["owner"])
     .index("by_owner_key", ["owner", "key"])
+    .index("by_owner_status", ["owner", "status"])
     .index("by_ready", ["ready"])
     .index("by_expiry", ["status", "expires"])
     .index("by_due", ["status", "ready", "due"]),

@@ -88,6 +88,9 @@ function route(name: string, role: Role, target: Target) {
 }
 
 route("upload", "either", { mutation: internal.storage.upload });
+route("learningSnapshot", "gateway", { query: internal.learning.learningSnapshot });
+route("saveLearningGoal", "gateway", { mutation: internal.learning.saveLearningGoal });
+route("forgetLearning", "gateway", { mutation: internal.learning.forgetLearning });
 route("coachRead", "gateway", { query: internal.coach.read });
 route("coachBegin", "gateway", { mutation: internal.coach.begin });
 route("coachBind", "gateway", { mutation: internal.coach.bind });

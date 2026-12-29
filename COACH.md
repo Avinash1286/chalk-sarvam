@@ -13,3 +13,7 @@ The signed-in **My learning** view can host a Sarvam Managed Agent. The public g
 Each learner has a pseudonymous remote session and the last eight exchanges in Convex. The same-origin API streams answer text and never returns keys or provider session IDs. Reset deletes the remote conversation and clears local history. A minimal usage receipt survives reset for deduplication. A lost request cannot automatically start a second billed turn. If a session needs recovery after an interruption, reopen My learning and check its history before asking again.
 
 [Managed Agents documentation](https://docs.sarvam.ai/managed-agents/overview)
+
+## 26B · Learner memory
+
+A learner can give the coach a study goal, time per day and optional deadline. At question time the gateway reads current path checks and revision outcomes. Self-reported recall is distinguished from assessed practice. A bounded summary goes to the private agent, without recordings, raw answers or permanent media links. Reset also clears the goal. Existing lesson, practice and revision records are preserved. Previous messages can still mention older material until reset.

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..accounts import Key
 from ..control import ControlError
 from .client import AgentClient, AgentError
+from .memory import Goal, ground
 
 
 class Question(BaseModel):
@@ -45,7 +46,15 @@ def install_coach(app, service, env, auth):
         if not enabled:
             return {"enabled": False, "history": []}
         state = service.call("coachRead", owner=owner)
-        return {"enabled": True, "history": state["history"]}
+        snapshot = service.call("learningSnapshot", owner=owner)
+        return {"enabled": True, "history": state["history"], "profile": snapshot.get("profile")}
+
+    @app.put("/v1/coach/goal")
+    def save_goal(goal: Goal, owner: str = Depends(auth)):
+        check()
+        return service.call(
+            "saveLearningGoal", owner=owner, **goal.model_dump(mode="json", exclude_none=True)
+        )
 
     async def call(op, **kwargs):
         return await asyncio.to_thread(service.call, op, **kwargs)
@@ -64,6 +73,7 @@ def install_coach(app, service, env, auth):
             if state["session"]:
                 async with AgentClient(secret) as client:
                     await client.delete_session(state["session"])
+            await call("forgetLearning", owner=owner)
             ok = True
         except AgentError:
             raise HTTPException(503, "Could not confirm remote deletion.") from None
@@ -74,6 +84,7 @@ def install_coach(app, service, env, auth):
     async def ask(question: Question, key: Key, owner: str = Depends(auth)):
         check()
         message = question.message
+        snapshot = await call("learningSnapshot", owner=owner)
         request_key = digest(f"{owner}:{key}")
         params = dict(owner=owner, key=request_key)
         state = await call("coachBegin", **params, digest=digest(message), reset=False)
@@ -98,7 +109,9 @@ def install_coach(app, service, env, auth):
                                     agent, user, digest(f"{user}:{state['epoch']}")
                                 )
                                 await call("coachBind", **params, session=session)
-                            turn = await answer(client, session, message, request_key, delta)
+                            turn = await answer(
+                                client, session, ground(message, snapshot), request_key, delta
+                            )
                             if not parts:
                                 await delta(turn.text)
                             elif turn.text.startswith("".join(parts)) and len(turn.text) > len(

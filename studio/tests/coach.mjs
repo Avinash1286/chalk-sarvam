@@ -9,14 +9,20 @@ export async function coachFlow(page, button) {
   const answer = parts.join("");
   const history = [];
   const writes = [];
+  let profile = null;
   const routeCoach = async (route) => {
     const request = route.request();
     if (request.url() === url && request.method() === "GET") {
-      return route.fulfill({ json: { enabled: true, history } });
+      return route.fulfill({ json: { enabled: true, history, profile } });
+    }
+    if (request.url() === url + "/goal" && request.method() === "PUT") {
+      profile = request.postDataJSON();
+      return route.fulfill({ json: profile });
     }
     writes.push(request);
     if (request.url() === url && request.method() === "DELETE") {
       history.length = 0;
+      profile = null;
       return route.fulfill({ status: 204 });
     }
     if (request.url() !== url + "/turn" || request.method() !== "POST")
@@ -33,11 +39,18 @@ export async function coachFlow(page, button) {
         .join(""),
     });
   };
-  const pattern = ({ href }) => href === url || href === url + "/turn";
+  const pattern = ({ href }) =>
+    href === url || href === url + "/turn" || href === url + "/goal";
   await page.route(pattern, routeCoach);
   try {
     await button("My learning").click();
     const ask = page.getByLabel("Ask your learning coach", { exact: true });
+    await button("Set a study goal").click();
+    await page.getByLabel("My goal", { exact: true }).fill("Understand halves");
+    await page.getByLabel("Minutes per day").fill("18");
+    await button("Save goal").click();
+    await button("Understand halves · 18 min/day").waitFor();
+    assert.equal(profile.dailyMinutes, 18);
     await ask.fill(prompt);
     assert.equal(writes.length, 0);
     await button("Send to coach").click();
@@ -51,6 +64,7 @@ export async function coachFlow(page, button) {
     await button("My learning").click();
     await response.waitFor();
     assert.equal(writes.length, 1, "Reopening must not issue another turn");
+    await button("Understand halves · 18 min/day").waitFor();
     page.once("dialog", (dialog) => dialog.dismiss());
     await button("Reset coach").click();
     assert.equal(writes.length, 1);

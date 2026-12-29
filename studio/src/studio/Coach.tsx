@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
 import { request } from "./api";
+import { StudyGoal, type Goal } from "./StudyGoal";
 
 type Message = { role: "user" | "assistant"; text: string };
-type State = { enabled: boolean; history: Message[] };
+type State = { enabled: boolean; history: Message[]; profile?: Goal | null };
 
 async function stream(
   message: string,
@@ -79,6 +80,7 @@ export function Coach() {
       });
       show({
         enabled: true,
+        profile: state?.profile,
         history: [
           ...history.slice(-14),
           { role: "user", text },
@@ -102,7 +104,7 @@ export function Coach() {
     if (
       busy ||
       !confirm(
-        "Clear this coach conversation? Your lessons and revision cards will stay.",
+        "Clear this coach conversation and your study goal? Your lessons and revision cards will stay.",
       )
     )
       return;
@@ -126,7 +128,7 @@ export function Coach() {
       <header className="flex items-center gap-2">
         <BookOpenCheck size={19} />
         <h2 className="font-semibold">Learning coach</h2>
-        {history.length > 0 && (
+        {(history.length > 0 || state.profile) && (
           <button
             type="button"
             className="ml-auto rounded-xl p-2 hover:bg-muted"
@@ -139,6 +141,12 @@ export function Coach() {
           </button>
         )}
       </header>
+      {!busy && (
+        <StudyGoal
+          value={state.profile}
+          onChange={(profile) => show({ ...state, profile })}
+        />
+      )}
       {history.length > 2 && (
         <details>
           <summary className="text-xs text-muted-foreground cursor-pointer">
@@ -216,8 +224,8 @@ export function Coach() {
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Your question goes to Sarvam. Check important answers against your
-        course materials.
+        Your question, goal and selected learning progress go to Sarvam. Check
+        important answers against your course materials.
       </p>
     </section>
   );
