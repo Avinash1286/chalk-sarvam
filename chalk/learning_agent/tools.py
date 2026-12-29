@@ -1,9 +1,12 @@
 """Read-only, owner-bound function tools. Only the learner opens an action."""
 
 import json
+from datetime import date
 from hashlib import sha256
 
+from ..languages import LANGUAGES
 from .client import AgentError
+from .plan import plan
 
 
 def function(name, description, fields, *required):
@@ -20,6 +23,22 @@ def function(name, description, fields, *required):
 
 
 FUNCTIONS = [
+    function(
+        "plan_study",
+        "Build an adaptive schedule for a study request. Supply a pathRef from find_lessons or generate 3-6 ordered, specific chapter names. Daily minutes default to saved goal or 15. Use deadline only if known.",
+        {
+            "goal": {"type": "string"},
+            "level": {"type": "string", "enum": ["beginner", "intermediate", "advanced"]},
+            "dailyMinutes": {"type": "integer"},
+            "language": {"type": "string", "enum": list(LANGUAGES)},
+            "deadline": {"type": "string", "description": "Last possible day, YYYY-MM-DD."},
+            "pathRef": {"type": "string"},
+            "chapters": {"type": "array", "items": {"type": "string"}},
+        },
+        "goal",
+        "dailyMinutes",
+        "language",
+    ),
     function(
         "find_lessons",
         "Find saved lessons and learning paths. Empty query lists the library. Return only references in the current result.",
@@ -45,14 +64,23 @@ def ref(identifier):
 
 
 class Tools:
-    def __init__(self, snapshot):
+    def __init__(self, snapshot, today=None):
+        self.today = today or date.today()
         self.data = snapshot
         self.lessons = {ref(lesson["id"]): lesson for lesson in snapshot.get("lessons", [])}
         self.paths = {ref(p["id"]): p for p in snapshot.get("paths", [])}
         self.cards = {ref(c["id"]): c for c in snapshot.get("concepts", [])}
         self.actions = []
 
+    def index(self):
+        return json.dumps(
+            [{"title": path["title"], "ref": k} for k, path in self.paths.items()],
+            ensure_ascii=False,
+        )
+
     def run(self, name, args):
+        if name == "plan_study":
+            return plan(self, args)
         if name == "find_lessons":
             query = str(args.get("query", "")).strip().casefold()
 

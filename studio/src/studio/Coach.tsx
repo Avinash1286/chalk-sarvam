@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
 import { request } from "./api";
+import { CoachPlan, type Plan } from "./CoachPlan";
 import { StudyGoal, type Goal } from "./StudyGoal";
 
 type Action =
+  | Plan
   | { kind: "watch"; job: string; atMs: number; title: string }
   | { kind: "path"; path: string; title: string };
 type Props = {
@@ -11,7 +13,12 @@ type Props = {
   openPath: (id: string | null) => void;
 };
 type Message = { role: "user" | "assistant"; text: string };
-type State = { enabled: boolean; history: Message[]; profile?: Goal | null };
+type State = {
+  canCreate?: boolean;
+  enabled: boolean;
+  history: Message[];
+  profile?: Goal | null;
+};
 
 async function stream(
   message: string,
@@ -19,6 +26,10 @@ async function stream(
   onText: (text: string) => void,
   onAction: (action: Action) => void,
 ) {
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
   const response = await fetch("/v1/coach/turn", {
     method: "POST",
     credentials: "same-origin",
@@ -29,7 +40,7 @@ async function stream(
       "X-Chalk-Request": "studio-v1",
       "Idempotency-Key": crypto.randomUUID(),
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, today }),
   });
   if (!response.ok || !response.body) throw Error();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -97,6 +108,7 @@ export function Coach({ openLesson, openPath }: Props) {
       show({
         enabled: true,
         profile: state?.profile,
+        canCreate: state?.canCreate,
         history: [
           ...history.slice(-14),
           { role: "user", text },
@@ -129,7 +141,7 @@ export function Coach({ openLesson, openPath }: Props) {
     try {
       await request("coach", "DELETE");
       offer([]);
-      show({ enabled: true, history: [] });
+      show({ enabled: true, history: [], canCreate: state?.canCreate });
       setMessage("");
     } catch {
       report("Couldn’t confirm deletion. Please try again.");
@@ -189,20 +201,31 @@ export function Coach({ openLesson, openPath }: Props) {
         </p>
       ))}
       {!busy &&
-        actions.map((act, i) => (
-          <button
-            className="rounded-xl border px-4 py-2 text-sm font-medium hover:bg-muted mr-2"
-            key={i}
-            type="button"
-            onClick={() =>
-              act.kind === "path"
-                ? openPath(act.path)
-                : openLesson(act.job, act.atMs)
-            }
-          >
-            {act.kind === "path" ? "Open path" : "Watch"} · {act.title}
-          </button>
-        ))}
+        actions.map((act, i) =>
+          act.kind === "plan" ? (
+            <CoachPlan
+              key={i}
+              plan={act}
+              openPath={openPath}
+              openLesson={openLesson}
+              canCreate={!!state.canCreate}
+              onGoal={(profile) => show({ ...state, profile })}
+            />
+          ) : (
+            <button
+              className="rounded-xl border px-4 py-2 text-sm font-medium hover:bg-muted mr-2"
+              key={i}
+              type="button"
+              onClick={() =>
+                act.kind === "path"
+                  ? openPath(act.path)
+                  : openLesson(act.job, act.atMs)
+              }
+            >
+              {act.kind === "path" ? "Open path" : "Watch"} · {act.title}
+            </button>
+          ),
+        )}
       {busy && (
         <p role="status" className="text-sm whitespace-pre-wrap">
           {partial || "One moment…"}

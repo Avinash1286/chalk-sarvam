@@ -23,3 +23,9 @@ A learner can give the coach a study goal, time per day and optional deadline. A
 Re-run the configuration command with the private agent ID to publish this version. The coach can check progress, search saved lessons and suggest an existing lesson or path. Compact references resolve against a fresh owner-filtered snapshot. The agent receives no media URLs or generic execution tools. It can propose an activity but cannot submit an answer or create a paid job. Sarvam reserves platform control tools even under the default-deny policy. All configurable built-ins stay off.
 
 In one live Chrome test with a new learner, the agent called both progress and library tools in one round. First response text arrived in 4.074 s and the turn finished in 4.914 s. These are single developer-machine observations, not a service guarantee.
+
+## 26D · Adaptive study plans
+
+Ask for a timetable with a topic and a time budget. The coach first uses an existing learning path when possible. The scheduler orders prerequisites, diagnostics, lessons and practice, includes relevant revision, and flags an infeasible deadline. A new outline uses estimated lesson lengths. The learner decides whether to save the goal or separately confirm a paid full path in a generation-enabled private Studio. Refresh the agent configuration after updating its tools.
+
+A first Chrome test of a household budget plan searched an empty library twice. Passing the current path index with the question removed those searches in the retest. First text arrived at 5.869 s and the timetable at 7.228 s. It flagged that 35 minutes of work exceeded the available 30 and suggested increasing the daily budget from 10 to 12 minutes. Timing depends on the provider.

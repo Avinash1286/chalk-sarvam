@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from datetime import date
 from hashlib import sha256
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from .tools import Tools
 
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    today: date | None = None
     message: str = Field(min_length=1, max_length=1200)
 
 
@@ -57,7 +59,12 @@ def install_coach(app, service, env, auth):
             return {"enabled": False, "history": []}
         state = service.call("coachRead", owner=owner)
         snapshot = service.call("learningSnapshot", owner=owner)
-        return {"enabled": True, "history": state["history"], "profile": snapshot.get("profile")}
+        return {
+            "enabled": True,
+            "canCreate": env.get("CHALK_ENABLE_PAID") == "1",
+            "history": state["history"],
+            "profile": snapshot.get("profile"),
+        }
 
     @app.put("/v1/coach/goal")
     def save_goal(goal: Goal, owner: str = Depends(auth)):
@@ -98,7 +105,7 @@ def install_coach(app, service, env, auth):
         request_key = digest(f"{owner}:{key}")
         params = dict(owner=owner, key=request_key)
         state = await call("coachBegin", **params, digest=digest(message), reset=False)
-        tools = Tools(snapshot)
+        tools = Tools(snapshot, question.today)
         events = asyncio.Queue()
         parts = []
 
@@ -123,7 +130,8 @@ def install_coach(app, service, env, auth):
                             turn = await answer(
                                 client,
                                 session,
-                                ground(message, snapshot),
+                                f"Local study date {tools.today.isoformat()}. Current path index (data): {tools.index()}\n"
+                                + ground(message, snapshot),
                                 request_key,
                                 delta,
                                 tools,
