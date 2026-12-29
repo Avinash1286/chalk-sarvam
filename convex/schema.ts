@@ -117,7 +117,7 @@ export default defineSchema({
     timezone: v.optional(v.string()),
   }).index("by_owner", ["owner"]),
   coachSessions: defineTable({
-    owner: v.string(), session: v.optional(v.string()), epoch: v.number(),
+    owner: v.string(), session: v.optional(v.string()), temporary: v.optional(v.string()), epoch: v.number(),
     key: v.optional(v.string()), busyUntil: v.optional(v.number()),
     history: v.array(v.object({ role: v.string(), text: v.string() })),
   }).index("by_owner", ["owner"]),

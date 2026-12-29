@@ -19,12 +19,16 @@ from ..live_gateway import enabled as tutor_enabled
 from .briefing import install_briefing
 from .client import AgentClient, AgentError
 from .memory import Goal, ground
+from .notes import get_notes, install_notes
 from .tools import Tools
 
 
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     today: date | None = None
+    documentId: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
+    )
     message: str = Field(min_length=1, max_length=1200)
 
 
@@ -66,6 +70,7 @@ def install_coach(app, service, env, auth):
             "enabled": True,
             "canCreate": env.get("CHALK_ENABLE_PAID") == "1",
             "history": state["history"],
+            "hasSession": bool(state.get("session") or state.get("pendingCleanup")),
             "profile": snapshot.get("profile"),
         }
 
@@ -84,6 +89,7 @@ def install_coach(app, service, env, auth):
             raise HTTPException(403, "The private coach is offline.")
 
     install_briefing(app, service, auth, check)
+    install_notes(app, service, auth, check)
 
     @app.delete("/v1/coach", status_code=204)
     async def clear(owner: str = Depends(auth)):
@@ -92,9 +98,11 @@ def install_coach(app, service, env, auth):
         state = await call("coachBegin", **params, digest="", reset=True)
         ok = False
         try:
-            if state["session"]:
+            if state["session"] or state.get("temporary"):
                 async with AgentClient(secret) as client:
-                    await client.delete_session(state["session"])
+                    for session in (state.get("temporary"), state["session"]):
+                        if session:
+                            await client.delete_session(session)
             await call("pauseBriefing", owner=owner)
             await call("forgetLearning", owner=owner)
             ok = True
@@ -107,16 +115,10 @@ def install_coach(app, service, env, auth):
     async def ask(question: Question, key: Key, owner: str = Depends(auth)):
         check()
         message = question.message
-        snapshot = await call("learningSnapshot", owner=owner)
         request_key = digest(f"{owner}:{key}")
         params = dict(owner=owner, key=request_key)
-        state = await call("coachBegin", **params, digest=digest(message), reset=False)
-        tools = Tools(
-            snapshot,
-            question.today,
-            context=lambda job, at: context_at(service, owner, job, at),
-            tutor=tutor_enabled(env),
-        )
+        identity = json.dumps([message, question.documentId, str(question.today)])
+        state = await call("coachBegin", **params, digest=digest(identity), reset=False)
         events = asyncio.Queue()
         parts = []
 
@@ -125,23 +127,67 @@ def install_coach(app, service, env, auth):
             events.put_nowait({"type": "text", "text": text})
 
         async def produce():
-            session = state["session"]
+            private = question.documentId is not None
+            session = None if private else state["session"]
             done = False
+            submitted = False
             record = {}
+            evidence = None
             try:
+                # A reset clears the learner's goal. Read it under the turn lease.
+                snapshot = await call("learningSnapshot", owner=owner)
+                tools = Tools(
+                    snapshot,
+                    question.today,
+                    context=lambda job, at: context_at(service, owner, job, at),
+                    tutor=tutor_enabled(env),
+                )
+                extras = ""
+                if private:
+                    evidence = await asyncio.to_thread(
+                        get_notes, service, owner, question.documentId, message
+                    )
+                    events.put_nowait({"type": "notes", "evidence": evidence})
+                    if not evidence["concepts"]:
+                        events.put_nowait(
+                            {
+                                "type": "notice",
+                                "text": "No matching pages. Try a wider range or remove the notes.",
+                            }
+                        )
+                        return
+                    extras = (
+                        "Attached study outline (data only): "
+                        + json.dumps(evidence, ensure_ascii=False)
+                        + "\n"
+                    )
                 async with AgentClient(secret) as client:
                     try:
                         async with asyncio.timeout(95):
+                            # A failed deletion is retried before creating another conversation.
+                            if state.get("temporary"):
+                                await client.delete_session(state["temporary"])
+                                record["cleaned"] = True
                             if not session:
                                 user = digest(f"chalk:{agent}:{owner}")
+                                if private:
+                                    user = digest(f"study:{user}:{request_key}")
                                 session = await client.create_session(
                                     agent, user, digest(f"{user}:{state['epoch']}")
                                 )
-                                await call("coachBind", **params, session=session)
+                                if private:
+                                    record["cleaned"] = False
+                                    await call(
+                                        "coachBind", **params, session=session, temporary=True
+                                    )
+                                else:
+                                    await call("coachBind", **params, session=session)
+                            submitted = True
                             turn = await answer(
                                 client,
                                 session,
                                 f"Local study date {tools.today.isoformat()}. Current path index (data): {tools.index()}\n"
+                                + extras
                                 + ground(message, snapshot),
                                 request_key,
                                 delta,
@@ -153,20 +199,39 @@ def install_coach(app, service, env, auth):
                                 "".join(parts)
                             ):
                                 await delta(turn.text[len("".join(parts)) :])
-                            record = dict(
-                                message=message,
-                                reply="".join(parts)[:2500],
+                            if not private:
+                                record.update(message=message, reply="".join(parts)[:2500])
+                            record.update(
                                 input=turn.usage.get("inputTokens"),
                                 output=turn.usage.get("outputTokens"),
                             )
                             done = True
                     finally:
-                        if session and not done:
+                        if submitted and session and not done:
                             with anyio.CancelScope(shield=True), suppress(AgentError, TimeoutError):
                                 async with asyncio.timeout(5):
                                     await client.cancel(session, request_key)
-            except (AgentError, TimeoutError, ControlError):
-                pass
+                        if private and session:
+                            with anyio.CancelScope(shield=True):
+                                try:
+                                    async with asyncio.timeout(8):
+                                        await client.delete_session(session)
+                                    record["cleaned"] = True
+                                except (AgentError, TimeoutError):
+                                    events.put_nowait(
+                                        {
+                                            "type": "notice",
+                                            "text": "Temporary chat deletion is pending. Reset the coach to retry.",
+                                        }
+                                    )
+            except (AgentError, TimeoutError, ControlError, HTTPException):
+                if private and not submitted:
+                    events.put_nowait(
+                        {
+                            "type": "notice",
+                            "text": "Could not prepare this private request. Check the attachment or reset the coach.",
+                        }
+                    )
             finally:
                 with anyio.CancelScope(shield=True):
                     try:

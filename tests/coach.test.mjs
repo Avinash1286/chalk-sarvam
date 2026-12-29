@@ -34,5 +34,35 @@ test("coach locks a turn once, isolates learners and invalidates reset sessions"
     history: [],
     session: null,
     epoch: 1,
+    pendingCleanup: false,
   });
+});
+
+test("temporary note sessions survive a failed cleanup without replacing normal chat", async () => {
+  const db = createTest(),
+    api = internal.coach,
+    owner = "student";
+  const first = { owner, key: "first" };
+  await db.mutation(api.begin, { ...first, digest: "hash", reset: false });
+  await db.mutation(api.bind, { ...first, session: "regular" });
+  await db.mutation(api.bind, {
+    ...first,
+    session: "outline",
+    temporary: true,
+  });
+  await db.mutation(api.finish, { ...first, success: true, cleaned: false });
+  assert.equal((await db.query(api.read, { owner })).pendingCleanup, true);
+  const second = { owner, key: "second" };
+  const state = await db.mutation(api.begin, {
+    ...second,
+    digest: "hash2",
+    reset: false,
+  });
+  assert.equal(state.temporary, "outline");
+  assert.equal(state.session, "regular");
+  await db.mutation(api.finish, { ...second, success: true, cleaned: true });
+  const final = await db.query(api.read, { owner });
+  assert.equal(final.pendingCleanup, false);
+  assert.equal(final.session, "regular");
+  assert.deepEqual(final.history, []);
 });

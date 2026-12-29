@@ -73,7 +73,7 @@ export const documents = internalQuery({
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .order("desc")
       .take(100);
-    return rows.map(summary);
+    return rows.map((row) => row.status === "ready" ? { ...summary(row), status: "ready" } : summary(row));
   },
 });
 

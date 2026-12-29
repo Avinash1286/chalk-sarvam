@@ -51,6 +51,10 @@ def test_inspect_and_revisit_the_same_moment():
     args = {"ref": ref("card")}
     result = tools.run("inspect_moment", args)
     assert calls == [("owned", 3200)]
+    assert result["offered"] == "watch"
+    assert tools.actions[0]["atMs"] == 3200
+    assert tools.run("recommend_activity", {**args, "activity": "watch"})["offered"]
+    assert len(tools.actions) == 1
     assert (
         result["phrase"] == "The light bends." and "source" not in result and "answer" not in result
     )

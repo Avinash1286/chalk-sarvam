@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
 import { request } from "./api";
+import { CoachNotes, type CoachEvidence } from "./CoachNotes";
 import { Briefing } from "./Briefing";
 import { CoachPlan, type Plan } from "./CoachPlan";
 import { StudyGoal, type Goal } from "./StudyGoal";
@@ -22,6 +23,7 @@ type Props = {
 type Message = { role: "user" | "assistant"; text: string };
 type State = {
   canCreate?: boolean;
+  hasSession?: boolean;
   enabled: boolean;
   history: Message[];
   profile?: Goal | null;
@@ -32,6 +34,9 @@ async function stream(
   signal: AbortSignal,
   onText: (text: string) => void,
   onAction: (action: Action) => void,
+  documentId: string,
+  onNotes: (data: CoachEvidence) => void,
+  notice: (message: string) => void,
 ) {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
@@ -47,7 +52,11 @@ async function stream(
       "X-Chalk-Request": "studio-v1",
       "Idempotency-Key": crypto.randomUUID(),
     },
-    body: JSON.stringify({ message, today }),
+    body: JSON.stringify({
+      message,
+      today,
+      documentId: documentId || undefined,
+    }),
   });
   if (!response.ok || !response.body) throw Error();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -60,6 +69,8 @@ async function stream(
       buffer = lines.pop()!;
       for (const line of lines) {
         const event = JSON.parse(line);
+        if (event.type === "notes") onNotes(event.evidence);
+        if (event.type === "notice") notice(event.text);
         if (event.type === "text") onText(event.text);
         if (event.type === "action") onAction(event);
         if (event.type === "done") return;
@@ -73,6 +84,8 @@ async function stream(
 
 export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
   const [resetCount, setResetCount] = useState(0);
+  const [documentId, setDocumentId] = useState("");
+  const [evidence, setEvidence] = useState<CoachEvidence>();
   const [actions, offer] = useState<Action[]>([]);
   const [state, show] = useState<State>();
   const [message, setMessage] = useState("");
@@ -103,6 +116,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
     update("");
     offer([]);
     let answer = "";
+    setEvidence(undefined);
     try {
       await stream(
         text,
@@ -112,9 +126,13 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
           update(answer);
         },
         (action) => offer((prev) => [...prev, action]),
+        documentId,
+        setEvidence,
+        report,
       );
       show({
         enabled: true,
+        hasSession: true,
         profile: state?.profile,
         canCreate: state?.canCreate,
         history: [
@@ -126,9 +144,11 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
       setMessage("");
     } catch {
       report(
-        controller.signal.aborted
-          ? "Stopped."
-          : "The coach couldn’t finish. Your saved lessons are still available.",
+        (previous) =>
+          previous ||
+          (controller.signal.aborted
+            ? "Stopped."
+            : "The coach couldn’t finish. Your saved lessons are still available."),
       );
     } finally {
       running.current = null;
@@ -149,6 +169,8 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
     try {
       await request("coach", "DELETE");
       setResetCount((n) => n + 1);
+      setDocumentId("");
+      setEvidence(undefined);
       offer([]);
       show({ enabled: true, history: [], canCreate: state?.canCreate });
       setMessage("");
@@ -166,7 +188,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
       <header className="flex items-center gap-2">
         <BookOpenCheck size={19} />
         <h2 className="font-semibold">Learning coach</h2>
-        {(history.length > 0 || state.profile) && (
+        {(history.length > 0 || state.profile || state.hasSession || error) && (
           <button
             type="button"
             className="ml-auto rounded-xl p-2 hover:bg-muted"
@@ -257,6 +279,15 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
           {error}
         </p>
       )}
+      <CoachNotes
+        value={documentId}
+        onChange={(id) => {
+          setDocumentId(id);
+          setEvidence(undefined);
+        }}
+        disabled={busy}
+        evidence={evidence}
+      />
       <div className="flex items-end gap-2 rounded-2xl border p-2">
         <textarea
           className="flex-1 min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none focus-visible:ring-1 rounded-lg"

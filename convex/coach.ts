@@ -19,6 +19,7 @@ export const read = internalQuery({
       history: row?.history ?? [],
       session: row?.session ?? null,
       epoch: row?.epoch ?? 0,
+      pendingCleanup: !!row?.temporary,
     };
   },
 });
@@ -56,17 +57,31 @@ export const begin = internalMutation({
       state: "pending",
       at: now,
     });
-    return { session: row?.session ?? null, epoch: row?.epoch ?? 0 };
+    return {
+      session: row?.session ?? null,
+      epoch: row?.epoch ?? 0,
+      temporary: row?.temporary ?? null,
+    };
   },
 });
 
 export const bind = internalMutation({
-  args: { owner: v.string(), key: v.string(), session: v.string() },
-  handler: async (ctx, { owner, key, session }) => {
+  args: {
+    owner: v.string(),
+    key: v.string(),
+    session: v.string(),
+    temporary: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { owner, key, session, temporary }) => {
     const row = await find(ctx, owner);
-    if (!row || row.key !== key || (row.session && row.session !== session))
-      throw new ConvexError(409);
-    await ctx.db.patch(row._id, { session });
+    if (!row || row.key !== key) throw new ConvexError(409);
+    if (temporary) {
+      if (!session) throw new ConvexError(400);
+      await ctx.db.patch(row._id, { temporary: session });
+    } else {
+      if (row.session && row.session !== session) throw new ConvexError(409);
+      await ctx.db.patch(row._id, { session });
+    }
   },
 });
 
@@ -75,6 +90,7 @@ export const finish = internalMutation({
     owner: v.string(),
     key: v.string(),
     success: v.boolean(),
+    cleaned: v.optional(v.boolean()),
     message: v.optional(v.string()),
     reply: v.optional(v.string()),
     input: v.optional(v.number()),
@@ -82,7 +98,7 @@ export const finish = internalMutation({
   },
   handler: async (
     ctx,
-    { owner, key, success, message, reply, input, output },
+    { owner, key, success, cleaned, message, reply, input, output },
   ) => {
     const row = await find(ctx, owner);
     const usage = await ctx.db
@@ -90,13 +106,18 @@ export const finish = internalMutation({
       .withIndex("by_key", (q) => q.eq("owner", owner).eq("key", key))
       .unique();
     if (!usage || !row || row.key !== key) throw new ConvexError(409);
-    const release = { key: undefined, busyUntil: undefined };
+    const release = {
+      key: undefined,
+      busyUntil: undefined,
+      ...(cleaned ? { temporary: undefined } : {}),
+    };
     if (usage.reset && success) {
       await ctx.db.patch(row._id, {
         ...release,
         epoch: row.epoch + 1,
         history: [],
         session: undefined,
+        temporary: undefined,
       });
     } else {
       const history =

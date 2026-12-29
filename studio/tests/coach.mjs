@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { notesFlow } from "./coachNotes.mjs";
 import { briefingFixture } from "./briefing.mjs";
 
 // Run on the isolated Studio account, after reload and before reviewing cards.
@@ -115,6 +116,7 @@ export async function coachFlow(page, button) {
     for (const request of writes)
       assert.equal(request.headers()["x-chalk-request"], "studio-v1");
     assert.equal(history.length, 0);
+    await notesFlow(page, button);
     console.log("Chrome coach reply, history, cancellation and reset passed.");
   } finally {
     await daily.stop();

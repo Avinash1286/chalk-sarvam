@@ -37,3 +37,11 @@ Ask about a saved doubt or request teach-back practice. The coach can read the h
 ## 26F · Daily practice
 
 Daily review is opt-in. Choose a local time under My learning. Studio sends thirty calendar days and an expiry time, including daylight saving transitions. Convex schedules the next wake and prioritises up to three due items, including work that needed practice. Opening a review checks the current lesson and owner, so a deleted lesson or a card already rescheduled is omitted. Pause at any time, or reset the coach to stop the schedule. Nothing is emailed, no external calendar is changed, and the scheduler never spends model or video credits.
+
+## 26G · Study from selected notes
+
+Use my notes lists the signed-in learner's analysed PDFs. An outline preview is local to the application. A question shares only relevant concept summaries and page numbers, plus titles and timings of related lessons. The coach never receives a file URL, raw pages or grading keys. If a requested page range has no matching concept the request stops before any model call.
+
+An attached question uses an isolated remote conversation with a separate pseudonym. The gateway requests deletion when that turn finishes and omits its messages from durable coach history. If deletion fails after binding, the session reference stays on the server for cleanup at reset or before the next paid turn. This is a conversation deletion request, not a guarantee about the provider's log retention. Remove the attachment to return to ordinary conversation memory.
+
+A mobile Chrome check used a sample activity and a two-page sample outline with live Cowork calls. A three-step tool sequence ran out of turns before offering the replay. Combining inspection and the action fixed the missing button. The retest returned the correct 3.2-second position in 5.964 s. A Hindi question grounded in the second page finished in 8.053 s, cited the source and disappeared on reload.

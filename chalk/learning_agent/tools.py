@@ -52,8 +52,11 @@ FUNCTIONS = [
     ),
     function(
         "inspect_moment",
-        "Read the heading and narration near a saved activity from review_progress. Use only the exact activity ref.",
-        {"ref": {"type": "string"}},
+        "Read a saved activity and offer its exact frame in one call. Use watch to replay, ask for tutoring or teach for teach-back. Falls back to watch when the tutor is off.",
+        {
+            "ref": {"type": "string"},
+            "activity": {"type": "string", "enum": ["watch", "ask", "teach"]},
+        },
         "ref",
     ),
     function(
@@ -81,7 +84,10 @@ class Tools:
         self.data = snapshot
         self.lessons = {ref(lesson["id"]): lesson for lesson in snapshot.get("lessons", [])}
         self.paths = {ref(p["id"]): p for p in snapshot.get("paths", [])}
-        self.cards = {ref(c["id"]): c for c in snapshot.get("concepts", [])}
+        recent = sorted(
+            snapshot.get("concepts", []), key=lambda c: c.get("updatedAt", 0), reverse=True
+        )
+        self.cards = {ref(c["id"]): c for c in recent}
         self.actions = []
 
     def index(self):
@@ -129,7 +135,12 @@ class Tools:
                 cue = self.context(card["job"], card["atMs"])
             except ControlError:
                 return {"error": "Saved moment unavailable."}
+            mode = args.get("activity", "watch")
+            if not self.tutor or mode not in ("ask", "teach"):
+                mode = "watch"
+            self.run("recommend_activity", {"ref": key, "activity": mode})
             return {
+                "offered": mode,
                 "scene": cue["scene"],
                 "heading": cue.get("heading", "")[:120],
                 "phrase": cue.get("phrase", "")[:400],
@@ -149,6 +160,13 @@ class Tools:
                 row = self.lessons.get(ref(card["job"]) if card else key)
                 if not row:
                     return {"error": "Lesson unavailable."}
+                if any(
+                    a.get("job") == row["id"]
+                    and a["kind"] == kind
+                    and a["atMs"] == (card["atMs"] if card else 0)
+                    for a in self.actions
+                ):
+                    return {"offered": True, "title": row["title"]}
                 self.actions.append(
                     {
                         "kind": kind,
