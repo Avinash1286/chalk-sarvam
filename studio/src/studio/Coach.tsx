@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
 import { request } from "./api";
+import { Briefing } from "./Briefing";
 import { CoachPlan, type Plan } from "./CoachPlan";
 import { StudyGoal, type Goal } from "./StudyGoal";
 
@@ -71,6 +72,7 @@ async function stream(
 }
 
 export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
+  const [resetCount, setResetCount] = useState(0);
   const [actions, offer] = useState<Action[]>([]);
   const [state, show] = useState<State>();
   const [message, setMessage] = useState("");
@@ -138,7 +140,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
     if (
       busy ||
       !confirm(
-        "Clear this coach conversation and your study goal? Your lessons and revision cards will stay.",
+        "Clear this conversation and study goal, and stop daily review? Your lessons and revision cards will stay.",
       )
     )
       return;
@@ -146,6 +148,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
     report("");
     try {
       await request("coach", "DELETE");
+      setResetCount((n) => n + 1);
       offer([]);
       show({ enabled: true, history: [], canCreate: state?.canCreate });
       setMessage("");
@@ -300,6 +303,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
         Your question, goal and selected learning progress go to Sarvam. Check
         important answers against your course materials.
       </p>
+      <Briefing key={resetCount} openLesson={openLesson} />
     </section>
   );
 }

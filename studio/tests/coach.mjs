@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { briefingFixture } from "./briefing.mjs";
 
 // Run on the isolated Studio account, after reload and before reviewing cards.
 // Only the coach transport is intercepted. Login and progress still use Convex.
@@ -69,9 +70,11 @@ export async function coachFlow(page, button) {
   };
   const pattern = ({ href }) =>
     href === url || href === url + "/turn" || href === url + "/goal";
+  const daily = await briefingFixture(page, button);
   await page.route(pattern, routeCoach);
   try {
     await button("My learning").click();
+    await daily.exercise();
     const ask = page.getByLabel("Ask your learning coach", { exact: true });
     await button("Set a study goal").click();
     await page.getByLabel("My goal", { exact: true }).fill("Understand halves");
@@ -114,6 +117,7 @@ export async function coachFlow(page, button) {
     assert.equal(history.length, 0);
     console.log("Chrome coach reply, history, cancellation and reset passed.");
   } finally {
+    await daily.stop();
     await page.unroute(pattern, routeCoach);
   }
 }

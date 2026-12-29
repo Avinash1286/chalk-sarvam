@@ -16,6 +16,7 @@ from ..accounts import Key
 from ..control import ControlError
 from ..live_context import context_at
 from ..live_gateway import enabled as tutor_enabled
+from .briefing import install_briefing
 from .client import AgentClient, AgentError
 from .memory import Goal, ground
 from .tools import Tools
@@ -82,6 +83,8 @@ def install_coach(app, service, env, auth):
         if not enabled:
             raise HTTPException(403, "The private coach is offline.")
 
+    install_briefing(app, service, auth, check)
+
     @app.delete("/v1/coach", status_code=204)
     async def clear(owner: str = Depends(auth)):
         check()
@@ -92,6 +95,7 @@ def install_coach(app, service, env, auth):
             if state["session"]:
                 async with AgentClient(secret) as client:
                     await client.delete_session(state["session"])
+            await call("pauseBriefing", owner=owner)
             await call("forgetLearning", owner=owner)
             ok = True
         except AgentError:

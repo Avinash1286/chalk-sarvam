@@ -100,6 +100,15 @@ export const activity = v.union(
 export const grade = v.union(v.literal("again"), v.literal("known"));
 
 export default defineSchema({
+  dailyBriefings: defineTable({
+    owner: v.string(),
+    minute: v.number(),
+    timezone: v.string(),
+    slots: v.array(v.number()),
+    scheduled: v.id("_scheduled_functions"),
+    preparedAt: v.optional(v.number()),
+    cards: v.array(v.id("revisionCards")),
+  }).index("by_owner", ["owner"]),
   learningGoals: defineTable({
     owner: v.string(),
     goal: v.string(),

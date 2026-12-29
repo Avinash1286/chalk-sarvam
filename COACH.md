@@ -33,3 +33,7 @@ A first Chrome test of a household budget plan searched an empty library twice. 
 ## 26E · Return to the drawing
 
 Ask about a saved doubt or request teach-back practice. The coach can read the heading and up to three phrases at a saved revision point. The same owner and timestamp checks as the player apply. Sources and grading keys stay on the gateway. The learner chooses when to open a suggested activity. Studio waits for the decoded frame before opening the question or practice panel. With the tutor off, the learner can still revisit the recording. Opening a recommendation never starts a paid question or microphone capture.
+
+## 26F · Daily practice
+
+Daily review is opt-in. Choose a local time under My learning. Studio sends thirty calendar days and an expiry time, including daylight saving transitions. Convex schedules the next wake and prioritises up to three due items, including work that needed practice. Opening a review checks the current lesson and owner, so a deleted lesson or a card already rescheduled is omitted. Pause at any time, or reset the coach to stop the schedule. Nothing is emailed, no external calendar is changed, and the scheduler never spends model or video credits.
