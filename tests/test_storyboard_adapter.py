@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from hashlib import sha256
 
 import pytest
 
@@ -217,6 +218,29 @@ def _grouped_subject(opening="The amber transmitters", name="transmitters"):
     return job, scene, design
 
 
+def test_v7_paired_views_preserve_cast_shadows_and_landmarks(tmp_path):
+    job, scene, design = _lesson()
+    design["graphics"][0]["description"] = "A nearby ball and its cast shadow on a screen."
+    design["graphics"][1]["description"] = "The same ball farther from the screen."
+    _, prompt = adapter.freeze_direction(job, scene, design, tmp_path)
+    assert "No decorative drop shadows" in prompt
+    assert "projected silhouette" in prompt
+    assert "shared landmarks and scale fixed" in prompt
+    assert "specified distinct positions" in prompt
+    assert "No shadows," not in prompt
+
+
+def test_v6_paid_artist_bytes_replay_unchanged(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "ILLUSTRATION_VERSION", 6)
+        _, prior = adapter.freeze_direction(*_lesson(), tmp_path)
+    _, replay = adapter.freeze_direction(*_lesson(), tmp_path)
+    assert replay == prior
+    assert sha256(replay.encode()).hexdigest() == (
+        "c11e840fe9882ff43be05175f156499b0bd016e842e02758c79433c0ce287c5a"
+    )
+
+
 def test_grouped_opening_draws_the_spoken_subject_on_its_name(tmp_path):
     from chalk.animation.timing import _beat_timing
     from chalk.assets import _timing
@@ -227,7 +251,7 @@ def test_grouped_opening_draws_the_spoken_subject_on_its_name(tmp_path):
     board = json.loads((tmp_path / "board.json").read_bytes())
     scene = board["scene"]
     assert args == original
-    assert scene["illustration_version"] == 6
+    assert scene["illustration_version"] == 7
     assert [b["graphic_ids"] for b in scene["beats"]] == [["transmitters"], ["part1"], ["part2"]]
     assert [b["phrase"] for b in scene["beats"]] == [
         "transmitters",

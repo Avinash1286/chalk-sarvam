@@ -514,9 +514,22 @@ def compact_board(prompt: dict) -> dict:
             )
             if focus and "|" not in focus:
                 structure = f"{structure} Focal relationship: {focus.rstrip('.')}."
+    finish = "No shadows, frames or watermark."
+    if prompt.get("visual_style", {}).get("illustration_version", 0) >= 7:
+        finish = "No decorative drop shadows, frames or watermark."
+        if any(re.search(r"\bshadows?\b", g["description"], re.I) for g in illustrations):
+            finish += (
+                " Draw each specified cast shadow as the object's projected silhouette "
+                "on the receiving surface, consistent with the light source."
+            )
+        if len(illustrations) > 1:
+            spacing += (
+                " In paired views keep shared landmarks and scale fixed. Show motion by "
+                "placing the changing object at its specified distinct positions."
+            )
     lines = [
         "One flat 2D landscape whiteboard, pure white, thick rounded black marker lines, pastel fills. "
-        f"{_named_colors(structure) if structure else _TEXTBOOK} {spacing} No shadows, frames or watermark. "
+        f"{_named_colors(structure) if structure else _TEXTBOOK} {spacing} {finish} "
         f"{lettering_rule} "
         "Omit quotation marks and all other words.",
         f"Large title at {_named_colors(heading['position'])} “{heading['text']}”.",

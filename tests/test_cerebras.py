@@ -15,6 +15,14 @@ from tests.plan_stream import plan_response
 from tests.test_source_planner import cited, material
 
 
+@pytest.mark.parametrize("model", ["inkling-2-small", "sarvam-105b"])
+def test_shared_planner_describes_visible_changes_without_nested_reveals(model):
+    lesson = LessonRequest(topic="How does a lever work?", seconds=60, model=model)
+    prompt = " ".join(request_body(lesson)["messages"][0]["content"].split())
+    assert "both gaps in each view" in prompt and "opposite anchor" in prompt
+    assert "neither enclose an earlier one nor sit inside it" in prompt
+
+
 @pytest.mark.parametrize("model", sorted(CEREBRAS_MODELS))
 def test_cerebras_schema_keeps_strict_structure_without_provider_incompatible_rules(model):
     lesson = LessonRequest(topic="Why does a shadow grow?", seconds=60, model=model)

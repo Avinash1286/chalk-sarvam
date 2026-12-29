@@ -4,7 +4,7 @@ import re
 
 from ..brief import neuron_pair
 
-ILLUSTRATION_VERSION = 6
+ILLUSTRATION_VERSION = 7
 
 _PHYSICAL = (
     "Draw a textbook plate in marker. Preserve natural proportions, characteristic contours, "

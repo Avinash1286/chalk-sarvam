@@ -70,7 +70,8 @@ name the view and evidence to add for EACH spoken step. Hold the viewpoint. Keep
 object on its correct side of a boundary. Show what crosses and in which direction.
 A diagram color or zoom is never a physical change. Preserve natural contrast including
 dark shadows. No coordinates. Each mark appears once and stays fixed. Reserve outcomes
-until explained. Use separate views for changes and brief labels in clear white space.
+until explained. Brief labels on white. Each new mark must neither enclose an earlier
+one nor sit inside it. Reveal container and contents together. Show changes beside it.
 Omit decoration, full sentences in art and repetitive recaps.
 
 Use visual_conventions as shared memory. For each recurring subject fix a literal
@@ -89,9 +90,9 @@ Apply only the relevant evidence:
   then the effect. Keep distinct quantities separate. Use a separate close-up for detail.
   Show the state before any action and the resulting state with the same orientation.
   Give the viewer the causal link. Do not assume they can infer it from a picture.
-- Comparisons: name both sides of more or less. Trace the source, destination
-  and cause of each change. A small effect is different from zero. State what
-  stays fixed. Use the same names and units in speech, drawing and conclusion.
+- Comparisons: name both sides and show cause and effect at one scale. Align fixed
+  landmarks. For position changes specify both gaps in each view: visibly nearer
+  one anchor then the opposite anchor where apt. Preserve small effects, names and units.
 - Quantities: use one scale and baseline. Identify invented examples as hypothetical.
   Prefer a few countable marks or a trend line to dozens of exact repeated marks.
   Count before giving a ratio. Check arithmetic, labels and units. For equivalent partitions show the
