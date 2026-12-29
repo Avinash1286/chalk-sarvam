@@ -65,6 +65,17 @@ def test_inspect_and_revisit_the_same_moment():
         assert tools.actions[-1] == dict(kind=mode, title="Refraction", job="owned", atMs=3200)
 
 
+def test_a_lesson_draft_never_submits_work_or_selects_an_unsupported_language():
+    args = {"topic": "Why is the shadow larger near a lamp?", "language": "hi-IN"}
+    assert "error" in Tools({}).run("draft_lesson", args)
+    tools = Tools({}, drafts=True)
+    for value in ([], "unknown"):
+        assert "error" in tools.run("draft_lesson", {**args, "language": value})
+    for _ in range(2):
+        assert tools.run("draft_lesson", args) == {"offered": True, "generated": False}
+    assert tools.actions == [{"kind": "draft", **args}]
+
+
 def test_keep_deny_policy_with_platform_control_warning():
     import pytest
 

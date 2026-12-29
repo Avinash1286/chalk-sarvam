@@ -45,3 +45,9 @@ Use my notes lists the signed-in learner's analysed PDFs. An outline preview is 
 An attached question uses an isolated remote conversation with a separate pseudonym. The gateway requests deletion when that turn finishes and omits its messages from durable coach history. If deletion fails after binding, the session reference stays on the server for cleanup at reset or before the next paid turn. This is a conversation deletion request, not a guarantee about the provider's log retention. Remove the attachment to return to ordinary conversation memory.
 
 A mobile Chrome check used a sample activity and a two-page sample outline with live Cowork calls. A three-step tool sequence ran out of turns before offering the replay. Combining inspection and the action fixed the missing button. The retest returned the correct 3.2-second position in 5.964 s. A Hindi question grounded in the second page finished in 8.053 s, cited the source and disappeared on reload.
+
+## 26H · Voice and editable lesson drafts
+
+The coach uses private Studio dictation when the existing paid worker and private generation are enabled. Tap the microphone to speak in the current lesson language, then review the transcript. A canceled recording stays local. Sending text is a separate action. Explicit video requests can produce an editable draft in the composer. Replacing unsent work asks first. Drafts are unavailable for attached PDFs, while a lesson request is pending or when generation is disabled. Creating a video still requires the ordinary Generate video action.
+
+A real Chrome check used 6.2 seconds of existing synthetic Hindi narration as the input device. Saaras returned a transcript 965 ms after stopping capture. A separate edited request produced a Hindi draft in 10.612 s. The test verified the language in the editor and zero video requests. This measures one interaction and does not establish transcription accuracy.

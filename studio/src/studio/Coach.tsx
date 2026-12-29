@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpenCheck, Square, Trash2 } from "lucide-react";
-import { request } from "./api";
+import { request, type Config } from "./api";
+import { Dictation, useDictation } from "./Dictation";
+import { voiceLimit } from "./voice";
 import { CoachNotes, type CoachEvidence } from "./CoachNotes";
 import { Briefing } from "./Briefing";
 import { CoachPlan, type Plan } from "./CoachPlan";
@@ -8,6 +10,7 @@ import { StudyGoal, type Goal } from "./StudyGoal";
 
 type Action =
   | Plan
+  | { kind: "draft"; topic: string; language: string }
   | {
       kind: "watch" | "ask" | "teach";
       job: string;
@@ -15,7 +18,10 @@ type Action =
       title: string;
     }
   | { kind: "path"; path: string; title: string };
+export type CoachLanguage = Pick<Config["languages"][number], "code" | "name">;
 type Props = {
+  draftLesson?: (topic: string, language: string) => void;
+  voiceLanguage?: CoachLanguage;
   tutorEnabled?: boolean;
   openLesson: (job: string, atMs: number, mode?: "ask" | "teach") => void;
   openPath: (id: string | null) => void;
@@ -82,13 +88,27 @@ async function stream(
   }
 }
 
-export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
+export function Coach({
+  draftLesson,
+  voiceLanguage,
+  openLesson,
+  openPath,
+  tutorEnabled,
+}: Props) {
   const [resetCount, setResetCount] = useState(0);
   const [documentId, setDocumentId] = useState("");
   const [evidence, setEvidence] = useState<CoachEvidence>();
   const [actions, offer] = useState<Action[]>([]);
   const [state, show] = useState<State>();
   const [message, setMessage] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const microphone = useDictation(voiceLanguage?.code ?? "", (text) => {
+    setMessage(
+      (draft) => draft + (draft && !/\s$/.test(draft) ? " " : "") + text,
+    );
+    requestAnimationFrame(() => field.current?.focus());
+  });
+  const tooLong = message.trim().length > 1200;
   const [partial, update] = useState("");
   const [busy, working] = useState(false);
   const [error, report] = useState("");
@@ -109,7 +129,9 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
   const history = state.history;
   async function send() {
     const text = message.trim();
-    if (!text || running.current || busy) return;
+    if (!text || running.current || busy || microphone.active || tooLong)
+      return;
+    microphone.cancel();
     const controller = (running.current = new AbortController());
     working(true);
     report("");
@@ -159,6 +181,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
   async function reset() {
     if (
       busy ||
+      microphone.active ||
       !confirm(
         "Clear this conversation and study goal, and stop daily review? Your lessons and revision cards will stay.",
       )
@@ -167,6 +190,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
     working(true);
     report("");
     try {
+      microphone.cancel();
       await request("coach", "DELETE");
       setResetCount((n) => n + 1);
       setDocumentId("");
@@ -195,7 +219,7 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
             aria-label="Reset coach"
             title="Reset coach"
             onClick={reset}
-            disabled={busy}
+            disabled={busy || microphone.active}
           >
             <Trash2 size={16} />
           </button>
@@ -233,7 +257,28 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
       ))}
       {!busy &&
         actions.map((act, i) =>
-          act.kind === "plan" ? (
+          act.kind === "draft" ? (
+            state.canCreate &&
+            draftLesson &&
+            !documentId && (
+              <div key={i} className="rounded-xl border p-3 text-sm space-y-2">
+                <p lang={act.language} dir="auto">
+                  {act.topic}
+                </p>
+                <button
+                  type="button"
+                  disabled={microphone.active}
+                  onClick={() => draftLesson(act.topic, act.language)}
+                  className="rounded-xl bg-primary px-3 py-2 text-primary-foreground"
+                >
+                  Edit lesson draft
+                </button>
+                <p className="text-xs text-muted-foreground">
+                  You can review the topic and settings before generating.
+                </p>
+              </div>
+            )
+          ) : act.kind === "plan" ? (
             <CoachPlan
               key={i}
               plan={act}
@@ -288,16 +333,21 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
         disabled={busy}
         evidence={evidence}
       />
-      <div className="flex items-end gap-2 rounded-2xl border p-2">
+      <div className="flex flex-wrap items-end gap-2 rounded-2xl border p-2">
         <textarea
+          ref={field}
           className="flex-1 min-w-0 resize-none bg-transparent px-2 py-1 text-sm outline-none focus-visible:ring-1 rounded-lg"
           rows={2}
           maxLength={1200}
-          disabled={busy}
+          aria-invalid={tooLong}
+          disabled={busy || microphone.active}
           value={message}
           aria-label="Ask your learning coach"
           placeholder="What would you like to learn, and how much time do you have?"
-          onChange={(e) => setMessage(e.target.value)}
+          onChange={(e) => {
+            if (microphone.error || microphone.review) microphone.cancel();
+            setMessage(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (
               e.key === "Enter" &&
@@ -309,6 +359,13 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
             }
           }}
         />
+        {state.canCreate && voiceLanguage && !busy && (
+          <Dictation
+            input={microphone}
+            language={voiceLanguage.name}
+            disabled={tooLong}
+          />
+        )}
         {busy ? (
           <button
             type="button"
@@ -319,18 +376,38 @@ export function Coach({ openLesson, openPath, tutorEnabled }: Props) {
             <Square size={16} />
           </button>
         ) : (
-          <button
-            type="button"
-            aria-label="Send to coach"
-            disabled={!message.trim()}
-            onClick={send}
-            className="rounded-full bg-primary text-primary-foreground p-3 disabled:opacity-40"
-          >
-            <ArrowUp size={18} />
-          </button>
+          !microphone.active && (
+            <button
+              type="button"
+              aria-label="Send to coach"
+              disabled={!message.trim() || tooLong}
+              onClick={send}
+              className="rounded-full bg-primary text-primary-foreground p-3 disabled:opacity-40"
+            >
+              <ArrowUp size={18} />
+            </button>
+          )
         )}
       </div>
+      {(tooLong || microphone.error) && (
+        <p role="alert" className="text-xs text-destructive">
+          {tooLong
+            ? "Shorten your question to 1,200 characters before sending."
+            : microphone.error}
+        </p>
+      )}
+      {microphone.review && !tooLong && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Review your transcript before sending.
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
+        {state.canCreate && voiceLanguage && (
+          <>
+            Sarvam transcribes up to {voiceLimit} seconds in{" "}
+            {voiceLanguage.name}.{" "}
+          </>
+        )}
         Your question, goal and selected learning progress go to Sarvam. Check
         important answers against your course materials.
       </p>

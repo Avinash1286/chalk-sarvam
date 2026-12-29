@@ -25,6 +25,13 @@ def function(name, description, fields, *required):
 
 FUNCTIONS = [
     function(
+        "draft_lesson",
+        "Offer a short editable video lesson topic if the learner requests a video. No job is submitted. Use a concrete intuition, mechanism and prediction.",
+        {"topic": {"type": "string"}, "language": {"type": "string", "enum": list(LANGUAGES)}},
+        "topic",
+        "language",
+    ),
+    function(
         "plan_study",
         "Build an adaptive schedule for a study request. Supply a pathRef from find_lessons or generate 3-6 ordered, specific chapter names. Daily minutes default to saved goal or 15. Use deadline only if known.",
         {
@@ -77,7 +84,8 @@ def ref(identifier):
 
 
 class Tools:
-    def __init__(self, snapshot, today=None, *, context=None, tutor=False):
+    def __init__(self, snapshot, today=None, *, context=None, tutor=False, drafts=False):
+        self.drafts = drafts
         self.context = context
         self.tutor = tutor
         self.today = today or date.today()
@@ -97,6 +105,20 @@ class Tools:
         )
 
     def run(self, name, args):
+        if name == "draft_lesson":
+            if not self.drafts:
+                return {"error": "Drafts are off. Explain the idea here instead."}
+            topic, language = args.get("topic"), args.get("language")
+            if (
+                not isinstance(topic, str)
+                or not 8 <= len(topic.strip()) <= 2000
+                or not isinstance(language, str)
+                or language not in LANGUAGES
+            ):
+                return {"error": "Use a clear topic and a supported lesson language."}
+            if not any(a["kind"] == "draft" for a in self.actions):
+                self.actions.append({"kind": "draft", "topic": topic.strip(), "language": language})
+            return {"offered": True, "generated": False}
         if name == "plan_study":
             return plan(self, args)
         if name == "find_lessons":

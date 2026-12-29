@@ -141,6 +141,7 @@ def install_coach(app, service, env, auth):
                     question.today,
                     context=lambda job, at: context_at(service, owner, job, at),
                     tutor=tutor_enabled(env),
+                    drafts=not private and env.get("CHALK_ENABLE_PAID") == "1",
                 )
                 extras = ""
                 if private:
@@ -186,7 +187,7 @@ def install_coach(app, service, env, auth):
                             turn = await answer(
                                 client,
                                 session,
-                                f"Local study date {tools.today.isoformat()}. Current path index (data): {tools.index()}\n"
+                                f"Lesson drafts enabled: {tools.drafts}. Local study date {tools.today.isoformat()}. Current path index (data): {tools.index()}\n"
                                 + extras
                                 + ground(message, snapshot),
                                 request_key,

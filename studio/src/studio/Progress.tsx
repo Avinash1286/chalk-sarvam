@@ -1,4 +1,4 @@
-import { Coach } from "./Coach";
+import { Coach, type CoachLanguage } from "./Coach";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -28,6 +28,8 @@ const primary =
   button + " !bg-primary !text-primary-foreground hover:opacity-90";
 type Snapshot = Awaited<ReturnType<typeof loadProgress>>;
 type Props = {
+  draftLesson?: (topic: string, language: string) => void;
+  voiceLanguage?: CoachLanguage;
   jobs: VideoJob[];
   openPath: (id: string | null) => void;
   tutorEnabled?: boolean;
@@ -41,7 +43,14 @@ const stamp = (time: number) =>
     minute: "2-digit",
   });
 
-export function Progress({ jobs, openPath, openLesson, tutorEnabled }: Props) {
+export function Progress({
+  draftLesson,
+  voiceLanguage,
+  jobs,
+  openPath,
+  openLesson,
+  tutorEnabled,
+}: Props) {
   const { settled } = useMemory();
   const [data, setData] = useState<Snapshot>();
   const [selection, select] = useState<string>();
@@ -183,6 +192,8 @@ export function Progress({ jobs, openPath, openLesson, tutorEnabled }: Props) {
         </p>
       </header>
       <Coach
+        draftLesson={draftLesson}
+        voiceLanguage={voiceLanguage}
         tutorEnabled={tutorEnabled}
         openLesson={openLesson}
         openPath={openPath}

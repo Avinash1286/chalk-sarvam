@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coachVoice } from "./coachVoice.mjs";
 
 // Chrome supplies a synthetic input device. The API server is stubbed.
 export async function checkDictation(page, session) {
@@ -152,6 +153,7 @@ export async function checkDictation(page, session) {
   assert.equal(jobs[0].topic, transcript.normalize("NFC"));
   assert.equal(jobs[0].language, "hi-IN");
   assert.equal(jobs[0].voice, "guide");
+  await coachVoice(page, recordings, transcript);
   await start.click();
   await stop.waitFor();
 }

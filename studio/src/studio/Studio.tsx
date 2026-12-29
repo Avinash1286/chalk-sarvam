@@ -926,8 +926,20 @@ function Workspace({
         >
           {view === "progress" ? (
             <Progress
+              voiceLanguage={config.generation_enabled ? language : undefined}
               jobs={jobs}
               tutorEnabled={config.tutor_enabled}
+              draftLesson={
+                config.generation_enabled && !pending
+                  ? (prompt, language) => {
+                      if ((topic.trim() || notes) && !confirm("Replace the unsent lesson draft with this suggestion?")) return;
+                      newChat();
+                      setDraft(changePreference(config, defaults, "language", language));
+                      setTopic(prompt);
+                      requestAnimationFrame(() => topicRef.current?.focus());
+                    }
+                  : undefined
+              }
               openLesson={(job, atMs, mode) => {
                 openJob(job);
                 setJump({ job, atMs, mode });
