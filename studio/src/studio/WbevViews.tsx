@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   Download,
   Film,
@@ -227,6 +228,7 @@ function JobResponse({
 }
 
 export function ChatView({
+  backToPath,
   tutorEnabled,
   onEnterTutor,
   job,
@@ -238,6 +240,7 @@ export function ChatView({
   onDelete,
   locked,
 }: {
+  backToPath?: () => void;
   tutorEnabled: boolean;
   onEnterTutor: () => void;
   job?: VideoJob;
@@ -306,6 +309,15 @@ export function ChatView({
           }
         >
           <div className="mx-auto w-full max-w-2xl space-y-4 px-3 py-4 sm:px-4 sm:py-5">
+            {backToPath && (
+              <button
+                type="button"
+                onClick={backToPath}
+                className="inline-flex min-h-9 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-medium hover:bg-accent"
+              >
+                <ArrowLeft size={15} /> Back to learning path
+              </button>
+            )}
             <div className="flex justify-end">
               <div className="max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-primary-foreground">
                 {job.topic}

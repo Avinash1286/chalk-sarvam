@@ -46,8 +46,12 @@ export async function checkComposerPickers(page) {
   await duration.press("Enter");
   assert.equal(await duration.innerText(), "2 min");
   await duration.click();
-  await page.getByLabel("Lesson question").click();
+  // The open menu may cover the center of the textarea. Exercise a real
+  // outside click in its exposed upper-left corner.
+  const question = page.getByLabel("Lesson question");
+  await question.click({ position: { x: 12, y: 12 } });
   assert.equal(await menu.count(), 0);
+  assert(await question.evaluate((field) => field === document.activeElement));
   await chooseComposerOption(language, "en-IN");
   await chooseComposerOption(duration, 60);
 }

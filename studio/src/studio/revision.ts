@@ -81,6 +81,15 @@ type ChapterResult = {
   diagnostic?: { correct?: boolean };
   practice?: { correct?: boolean };
 };
+export const needsReview = (c: ChapterResult) =>
+  !c.completed && (c.practice?.correct ?? c.diagnostic?.correct) === false;
+
+// Return an index, since two chapters can have the same learner-facing title.
+export function suggestedChapter(chapters: ChapterResult[]) {
+  const review = chapters.findIndex(needsReview);
+  return review < 0 ? chapters.findIndex((c) => !c.completed) : review;
+}
+
 export function pathProgress(chapters: ChapterResult[]) {
   const paired = chapters.filter(
     (c) =>
@@ -88,11 +97,7 @@ export function pathProgress(chapters: ChapterResult[]) {
   );
   return {
     next: chapters.find((c) => !c.completed)?.title,
-    revisit: chapters.find(
-      (c) =>
-        !c.completed &&
-        (c.practice?.correct ?? c.diagnostic?.correct) === false,
-    )?.title,
+    revisit: chapters.find(needsReview)?.title,
     count: paired.length,
     initial: paired.filter((c) => c.diagnostic?.correct).length,
     practiced: paired.filter((c) => c.practice?.correct).length,

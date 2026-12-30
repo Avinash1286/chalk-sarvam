@@ -1,15 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Circle,
-  CircleCheck,
-  Loader2,
-  Plus,
-  Route,
-  Trash2,
-} from "lucide-react";
+import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
 import {
   ApiError,
   request,
@@ -19,20 +9,14 @@ import {
   type Preferences,
   type VideoJob,
 } from "./api";
-import {
-  changePreference,
-  languageLabel,
-  lengthLabel,
-  unavailable,
-} from "./SettingsPage";
+import { changePreference, unavailable } from "./SettingsPage";
 import { preparePlayback, type SubmittedPlayback } from "./playback";
-
-import {
-  Placement,
-  ChapterChecks,
-  type KnowledgeCheck,
-  type Answer,
-} from "./PathChecks";
+import type { KnowledgeCheck, Answer } from "./PathChecks";
+import { PathCreator, PathLibrary, PathArtwork, planning } from "./PathLibrary";
+import { PathStudy } from "./PathStudy";
+import "@fontsource-variable/dm-sans";
+import "./learning.css";
+import "./paths.css";
 
 type Level = "beginner" | "intermediate" | "advanced";
 export type LearningPath = {
@@ -56,113 +40,52 @@ export type LearningPath = {
     practice?: KnowledgeCheck;
   }[];
 };
+export type PathDraft = Pick<LearningPath, "goal" | "language" | "level">;
 type Props = {
   config: Config;
   defaults: Preferences;
   model: string;
   selected: string | null;
-  select: (id: string | null) => void;
-  open: (job: VideoJob, intent: SubmittedPlayback | null) => void;
+  initialChapter?: number;
+  select: (id: string | null, chapter?: number) => void;
+  open: (
+    job: VideoJob,
+    intent: SubmittedPlayback | null,
+    chapter: number,
+  ) => void;
   locked: boolean;
 };
-const small = "text-sm text-muted-foreground leading-relaxed";
-const button =
-  "inline-flex items-center justify-center gap-2 rounded-xl border bg-card px-4 py-2.5 text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed";
-const primary =
-  button + " !bg-primary !text-primary-foreground hover:opacity-90";
-const field = "mt-2 block w-full rounded-xl bg-card px-3 py-3 border text-base";
-const url = (id: string) => "paths/" + encodeURIComponent(id);
-const planning = (p: LearningPath) =>
-  p.status === "queued" || p.status === "running";
-type List = { items: LearningPath[]; cursor: string | null };
 
-function ChapterFailure({
-  chapter,
-  disabled,
-  retry,
-  refresh,
-}: {
-  chapter: LearningPath["chapters"][number];
-  disabled: boolean;
-  retry: (jobId: string, onError: (message: string) => void) => void;
-  refresh: () => void;
-}) {
-  const [confirm, setConfirm] = useState(false);
-  const [error, setError] = useState("");
-  const { jobId, jobStatus, jobError, canRetry } = chapter;
-  if (!jobId || jobStatus !== "failed") return null;
-  return (
-    <div className="mt-4 space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-      <p role="alert" className="font-medium text-destructive">
-        {jobError === "plan_invalid"
-          ? "The chapter plan failed validation before any scenes were created."
-          : canRetry
-            ? "Generation stopped before any scenes were created."
-            : "Generation stopped. Open the lesson for details."}
-      </p>
-      {canRetry &&
-        (error ? (
-          <>
-            <p role="alert">{error}</p>
-            <button className={button} onClick={refresh}>
-              Check chapter status
-            </button>
-          </>
-        ) : confirm ? (
-          <>
-            <p>
-              Retrying uses the original model and settings. This is a new paid
-              request and may incur additional charges.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                className={button}
-                disabled={disabled}
-                onClick={() => setConfirm(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className={primary}
-                disabled={disabled}
-                onClick={() => retry(jobId, setError)}
-              >
-                Confirm paid retry
-              </button>
-            </div>
-          </>
-        ) : (
-          <button
-            className={button}
-            disabled={disabled}
-            onClick={() => setConfirm(true)}
-          >
-            Retry chapter
-          </button>
-        ))}
-    </div>
-  );
-}
+const url = (id: string) => "paths/" + encodeURIComponent(id);
+type List = { items: LearningPath[]; cursor: string | null };
 
 export function Paths({
   config,
   defaults,
   model,
   selected,
+  initialChapter,
   select,
   open,
   locked,
 }: Props) {
   const [creating, setCreating] = useState(false);
-  const [goal, setGoal] = useState("");
-  const [language, setLanguage] = useState(defaults.language);
-  const [level, setLevel] = useState<Level>("beginner");
+  const blank: PathDraft = {
+    goal: "",
+    language: defaults.language,
+    level: "beginner",
+  };
+  const [draft, setDraft] = useState<PathDraft>(blank);
+  // Editing a failed outline leaves an unsent new path intact.
+  const [edit, setEdit] = useState<PathDraft>();
   const [seconds, setSeconds] = useState(defaults.seconds);
   const [list, setList] = useState<List>();
   const [current, setCurrent] = useState<LearningPath>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const remove = useRef<HTMLDialogElement>(null);
+  const top = useRef<HTMLElement>(null);
+  const version = useRef(0);
   const [revision, refresh] = useState(0);
   const active = useRef(false);
   const intent = useRef<{ body: string; key: string } | null>(null);
@@ -175,10 +98,9 @@ export function Paths({
     };
   }, []);
   useEffect(() => {
-    let stale = false,
-      timer = 0;
+    let stale = false;
+    top.current?.parentElement?.scrollTo({ top: 0 });
     setError("");
-    setConfirm(false);
     setCurrent(undefined);
     setList(undefined);
     if (creating) return;
@@ -188,7 +110,6 @@ export function Paths({
           const result = await request<LearningPath>(url(selected));
           if (stale) return;
           setCurrent(result);
-          if (planning(result)) timer = window.setTimeout(read, 1500);
         } else {
           const data = await request<List>("paths");
           if (!stale) setList(data);
@@ -201,12 +122,67 @@ export function Paths({
     void read();
     return () => {
       stale = true;
-      clearTimeout(timer);
     };
   }, [selected, revision, creating]);
+  // Re-read only pending work. A response from before a grade or a chapter
+  // launch must not overwrite the newer state, even if it arrives last.
+  useEffect(() => {
+    if (creating || busy || error) return;
+    const items = selected
+      ? current?.id === selected
+        ? [current]
+        : []
+      : (list?.items ?? []);
+    const pending = items.filter(
+      (p) =>
+        planning(p) ||
+        p.chapters.some(
+          (c) => c.jobStatus === "queued" || c.jobStatus === "running",
+        ),
+    );
+    if (!pending.length) return;
+    const epoch = version.current;
+    let stale = false;
+    const timer = window.setTimeout(
+      async () => {
+        const updates = await Promise.all(
+          pending.map((p) =>
+            request<LearningPath>(url(p.id)).catch(() => null),
+          ),
+        );
+        if (stale || version.current !== epoch) return;
+        const fresh = new Map(
+          updates.flatMap((p) => (p ? [[p.id, p] as const] : [])),
+        );
+        if (selected) {
+          if (fresh.has(selected)) setCurrent(fresh.get(selected));
+          else
+            setError(
+              "Couldn’t update this path. Refresh to see the latest changes.",
+            );
+        } else {
+          setList(
+            (old) =>
+              old && {
+                ...old,
+                items: old.items.map((p) => fresh.get(p.id) ?? p),
+              },
+          );
+          if (!fresh.size) setError("Couldn’t refresh your paths.");
+        }
+      },
+      selected && planning(items[0]) ? 1500 : 5000,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [creating, busy, error, selected, current, list]);
+
   function action(run: () => Promise<void>) {
     if (gate.current) return;
     gate.current = true;
+    version.current++;
     setBusy(true);
     setError("");
     void run()
@@ -224,6 +200,7 @@ export function Paths({
       });
   }
   function add() {
+    const { goal, language, level } = edit ?? draft;
     const data = { goal: goal.trim().normalize(), language, level };
     const body = JSON.stringify(data);
     if (intent.current?.body !== body)
@@ -233,7 +210,8 @@ export function Paths({
       const result = await request<{ id: string }>("paths", "POST", data, key);
       if (!active.current) return;
       intent.current = null;
-      setGoal("");
+      if (!edit) setDraft(blank);
+      setEdit(undefined);
       setCreating(false);
       select(result.id);
     });
@@ -243,10 +221,15 @@ export function Paths({
     config,
     { ...defaults, seconds },
     "language",
-    path?.language ?? language,
+    path?.language ?? defaults.language,
   );
   function lesson(path: LearningPath, i: number) {
     const { jobId } = path.chapters[i];
+    if (
+      gate.current ||
+      (!jobId && (!canGenerate || unavailable(config, prefs)))
+    )
+      return;
     const key = crypto.randomUUID();
     const playback = jobId ? null : preparePlayback(key);
     action(async () => {
@@ -262,7 +245,7 @@ export function Paths({
           )
         ).id;
       const job = await detail(id);
-      if (active.current) open(job, playback);
+      if (active.current) open(job, playback, i);
     });
   }
   function retryChapter(
@@ -286,7 +269,7 @@ export function Paths({
         );
         accepted = true;
         const job = await detail(id);
-        if (active.current) open(job, playback);
+        if (active.current) open(job, playback, i);
       } catch (err) {
         if (active.current)
           onError(
@@ -320,53 +303,71 @@ export function Paths({
       if (active.current) setCurrent(updated);
     });
   };
-  const done = path?.chapters.filter((c) => c.completed).length ?? 0;
-  const next = path?.chapters.findIndex((c) => !c.completed) ?? -1;
+  function back() {
+    setEdit(undefined);
+    setCreating(false);
+    select(null);
+  }
+  function start(existing?: PathDraft) {
+    setEdit(existing);
+    setCreating(true);
+    setError("");
+  }
+  const newPath = (
+    <button
+      className="learn-primary"
+      disabled={!canGenerate || busy}
+      onClick={() => start()}
+    >
+      <Plus size={17} /> New path
+    </button>
+  );
+  const title = path?.title || path?.goal;
   return (
     <section
-      className="mx-auto w-full max-w-3xl px-4 py-7 sm:p-9"
+      className="learning paths"
       aria-label="Learning paths"
+      ref={top}
       aria-busy={busy}
     >
       {selected || creating ? (
-        <button
-          className={button}
-          disabled={busy}
-          onClick={() => {
-            setCreating(false);
-            select(null);
-          }}
-        >
-          <ArrowLeft size={16} /> All paths
-        </button>
-      ) : (
-        <header className="flex flex-wrap justify-between gap-4 items-center">
-          <h1 className="text-2xl font-bold">Learning paths</h1>
-          <button
-            className={primary}
-            disabled={!canGenerate || busy}
-            onClick={() => setCreating(true)}
-          >
-            <Plus size={17} />
-            New path
+        <div className="path-breadcrumb">
+          <button disabled={busy} onClick={back}>
+            <ArrowLeft size={16} /> All paths
           </button>
+          {path && (
+            <button
+              className="path-delete"
+              disabled={busy}
+              aria-label="Delete path"
+              title="Delete path"
+              onClick={() => remove.current?.showModal()}
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      ) : (
+        <header className="path-header">
+          <h1>
+            <span className="hidden md:inline">Learning paths</span>
+            <span className="md:hidden">Your paths</span>
+          </h1>
+          {!!list?.items.length && newPath}
         </header>
       )}
       {!canGenerate && (
-        <p className={small + " mt-4"}>
+        <p className="path-notice">
           {locked
             ? "Finish your pending submission before starting another."
-            : "Generation is currently disabled."}
+            : "Generation is currently disabled. You can still study saved lessons."}
         </p>
       )}
       {error && (
-        <div
-          role="alert"
-          className="mt-4 flex items-center gap-3 text-sm text-destructive"
-        >
+        <div role="alert" className="path-notice is-error">
           {error}
           <button
-            className={button}
+            className="learn-more"
             disabled={busy}
             onClick={() => {
               setCreating(false);
@@ -378,329 +379,133 @@ export function Paths({
         </div>
       )}
       {creating ? (
-        <form
-          className="mt-8 space-y-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (canGenerate && goal.trim().length >= 3) add();
-          }}
-        >
-          <h1 className="text-3xl font-semibold tracking-tight">
-            What would you like to learn?
-          </h1>
-          <label className="block text-sm font-medium">
-            Learning goal
-            <textarea
-              className={field + " resize-none"}
-              rows={3}
-              placeholder="I want to build my first machine learning model."
-              minLength={3}
-              maxLength={350}
-              value={goal}
-              required
-              onChange={(e) => setGoal(e.target.value)}
-              disabled={busy}
-            />
-          </label>
-          <fieldset disabled={busy}>
-            <legend className="text-sm font-medium">Your experience</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {(["beginner", "intermediate", "advanced"] as const).map(
-                (value, i) => (
-                  <label
-                    key={value}
-                    className={
-                      "rounded-xl border p-4 text-sm cursor-pointer focus-within:ring-2 " +
-                      (level === value ? "border-primary bg-accent" : "bg-card")
-                    }
-                  >
-                    <input
-                      type="radio"
-                      name="level"
-                      className="sr-only"
-                      value={value}
-                      checked={level === value}
-                      onChange={() => setLevel(value)}
-                    />
-                    <span className="flex justify-between font-medium capitalize">
-                      {value}
-                      {level === value && <Check size={16} />}
-                    </span>
-                    <span className="mt-2 block text-xs text-muted-foreground">
-                      {
-                        [
-                          "Start with the basics",
-                          "Connect what I know",
-                          "Apply and refine my skills",
-                        ][i]
-                      }
-                    </span>
-                  </label>
-                ),
-              )}
-            </div>
-          </fieldset>
-          <label className="block text-sm font-medium">
-            Path language
-            <select
-              className={field}
-              value={language}
-              disabled={busy}
-              onChange={(e) => setLanguage(e.target.value)}
-            >
-              {config.languages.map((l) => (
-                <option value={l.code} key={l.code}>
-                  {languageLabel(l)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className={small}>
-            Sarvam will plan the chapters. You choose which videos to generate,
-            one at a time.
-          </p>
-          <button
-            className={primary}
-            disabled={busy || !canGenerate || goal.trim().length < 3}
-          >
-            Plan my path <ArrowRight size={16} />
-          </button>
-        </form>
+        <PathCreator
+          config={config}
+          draft={edit ?? draft}
+          change={edit ? setEdit : setDraft}
+          editing={!!edit}
+          disabled={!canGenerate || busy}
+          busy={busy}
+          add={add}
+        />
       ) : !selected && list ? (
-        <>
-          {!list.items.length && (
-            <div className="mt-8 rounded-2xl border bg-card p-8 text-center">
-              <Route className="mx-auto mb-5" size={32} />
-              <h2 className="text-xl font-semibold">Start with a goal</h2>
-              <p className={small + " mt-2"}>
-                Create a path to break it into chapters you can revisit at your
-                own pace.
-              </p>
-            </div>
-          )}
-          <div className="mt-7 grid gap-3">
-            {list.items.map((item) => (
-              <button
-                key={item.id}
-                className="flex min-w-0 items-center justify-between gap-4 rounded-2xl border bg-card p-5 text-left hover:bg-accent"
-                onClick={() => select(item.id)}
-                disabled={busy}
-              >
-                <span className="min-w-0 break-words">
-                  <span className="block font-semibold">
-                    {item.title || item.goal}
-                  </span>
-                  <span className={small + " capitalize"}>
-                    {item.level} · {item.language} ·{" "}
-                    {item.status === "ready"
-                      ? item.chapters.filter((c) => c.completed).length +
-                        " of " +
-                        item.chapters.length +
-                        " complete"
-                      : item.status}
-                  </span>
-                </span>
-                <ArrowRight className="shrink-0" size={18} />
-              </button>
-            ))}
-          </div>
-          {list.cursor && (
-            <button
-              className={button + " mt-4"}
-              disabled={busy}
-              onClick={() =>
-                action(async () => {
-                  const more = await request<List>(
-                    "paths?cursor=" + encodeURIComponent(list.cursor!),
-                  );
-                  setList({
-                    items: [
-                      ...new Map(
-                        [...list.items, ...more.items].map((item) => [
-                          item.id,
-                          item,
-                        ]),
-                      ).values(),
-                    ],
-                    cursor: more.cursor,
-                  });
-                })
-              }
-            >
-              Show more
-            </button>
-          )}
-        </>
+        <PathLibrary
+          items={list.items}
+          config={config}
+          disabled={busy}
+          select={select}
+          newPath={newPath}
+          showMore={
+            list.cursor
+              ? () =>
+                  action(async () => {
+                    const more = await request<List>(
+                      "paths?cursor=" + encodeURIComponent(list.cursor!),
+                    );
+                    if (active.current)
+                      setList({
+                        items: [
+                          ...new Map(
+                            [...list.items, ...more.items].map((item) => [
+                              item.id,
+                              item,
+                            ]),
+                          ).values(),
+                        ],
+                        cursor: more.cursor,
+                      });
+                  })
+              : undefined
+          }
+        />
       ) : path ? (
         <>
-          <p className="mt-8 text-sm text-muted-foreground capitalize">
-            {path.level} ·{" "}
-            {config.languages.find((l) => l.code === path.language)?.name ||
-              path.language}
-          </p>
-          <h1 className="mt-2 break-words text-3xl font-semibold tracking-tight">
-            {path.title || path.goal}
-          </h1>
-          {path.title && path.title !== path.goal && (
-            <p className={small + " mt-2 break-words"}>{path.goal}</p>
-          )}
-          {path.status === "failed" ? (
-            <p role="alert" className="mt-6">
-              The curriculum could not be created. No videos were generated.
-            </p>
-          ) : planning(path) ? (
-            <p role="status" className="mt-6 flex items-center gap-2">
-              <Loader2 className="animate-spin" size={18} />
-              Planning your chapters… You can come back later.
-            </p>
+          {path.status === "ready" && path.chapters.length ? (
+            <PathStudy
+              key={path.id}
+              path={path}
+              initialChapter={initialChapter}
+              config={config}
+              busy={busy}
+              canGenerate={canGenerate}
+              seconds={seconds}
+              setSeconds={setSeconds}
+              unavailable={unavailable(config, prefs)}
+              answer={answer}
+              toggle={(i) => update(path, i)}
+              lesson={(i) => lesson(path, i)}
+              retry={(i, id, onError) => retryChapter(path, i, id, onError)}
+              refresh={(i) => {
+                select(path.id, i);
+                refresh((n) => n + 1);
+              }}
+            />
           ) : (
-            <>
-              <Placement
-                key={path.id}
-                path={path}
-                locked={busy}
-                answer={answer}
-              />
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                <p role="status" className="text-sm font-medium">
-                  {done} of {path.chapters.length} complete
-                  {next < 0 ? " · Path complete" : ""}
-                </p>
-                <label className="text-sm">
-                  Video length{" "}
-                  <select
-                    className="rounded-lg border bg-card px-2 py-2"
-                    disabled={busy}
-                    onChange={(e) => setSeconds(Number(e.target.value))}
-                    value={seconds}
-                  >
-                    {config.durations.map((n) => (
-                      <option value={n} key={n}>
-                        {lengthLabel(n)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <progress
-                className="mt-2 mb-6 h-1.5 w-full accent-emerald-600"
-                aria-label="Chapters completed"
-                value={done}
-                max={path.chapters.length}
-              />
-              {unavailable(config, prefs) && (
-                <p role="alert">{unavailable(config, prefs)}</p>
-              )}
-              <ol className="space-y-4">
-                {path.chapters.map((c, i) => (
-                  <li
-                    key={i}
-                    id={"chapter-" + i}
-                    className={
-                      "rounded-2xl border bg-card p-5 " +
-                      (i === next ? "border-primary" : "")
-                    }
-                  >
-                    <p className="mb-1 text-xs font-medium text-muted-foreground">
-                      Chapter {i + 1}
-                      {i === next
-                        ? " · Up next"
-                        : c.completed
-                          ? " · Complete"
-                          : ""}
+            <div className="path-banner path-message">
+              <div>
+                <h1 dir="auto">{title}</h1>
+                {planning(path) ? (
+                  <p role="status">
+                    <Loader2 size={18} className="animate-spin" /> Planning your
+                    chapters… You can come back later.
+                  </p>
+                ) : (
+                  <>
+                    <p role="alert">
+                      We couldn’t plan the chapters. No videos were generated.
                     </p>
-                    <h2 className="text-lg font-semibold break-words">
-                      {c.title}
-                    </h2>
-                    <p className={small + " mt-1 break-words"}>{c.objective}</p>
-                    <ChapterChecks
-                      path={path}
-                      locked={busy}
-                      answer={answer}
-                      index={i}
-                    />
-                    <ChapterFailure
-                      key={c.jobId}
-                      chapter={c}
+                    <button
+                      className="learn-more"
                       disabled={!canGenerate || busy}
-                      retry={(jobId, onError) =>
-                        retryChapter(path, i, jobId, onError)
+                      onClick={() =>
+                        start({
+                          goal: path.goal,
+                          language: path.language,
+                          level: path.level,
+                        })
                       }
-                      refresh={() => refresh((n) => n + 1)}
-                    />
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <button
-                        className={i === next ? primary : button}
-                        disabled={
-                          busy ||
-                          (!c.jobId &&
-                            (!canGenerate || !!unavailable(config, prefs)))
-                        }
-                        onClick={() => lesson(path, i)}
-                      >
-                        {c.jobId ? "Open lesson" : "Generate video"}{" "}
-                        <ArrowRight size={15} />
-                      </button>
-                      <button
-                        className={button}
-                        disabled={busy}
-                        onClick={() => update(path, i)}
-                      >
-                        {c.completed ? (
-                          <CircleCheck size={16} />
-                        ) : (
-                          <Circle size={16} />
-                        )}
-                        {c.completed ? "Mark incomplete" : "Mark complete"}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </>
+                    >
+                      Edit goal
+                    </button>
+                  </>
+                )}
+              </div>
+              <PathArtwork />
+            </div>
           )}
-          <div className="mt-9 flex items-center gap-3 flex-wrap">
-            {confirm ? (
-              <>
-                <p className={small}>
-                  Delete this path and its progress? Your videos will stay in
-                  the gallery.
-                </p>
-                <button
-                  className={button}
-                  disabled={busy}
-                  onClick={() => setConfirm(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={button + " text-destructive"}
-                  disabled={busy}
-                  onClick={() =>
-                    action(async () => {
-                      await request(url(path.id), "DELETE");
-                      if (active.current) select(null);
-                    })
-                  }
-                >
-                  Confirm deletion
-                </button>
-              </>
-            ) : (
+          <dialog
+            className="learn-confirm"
+            ref={remove}
+            aria-labelledby="path-remove-title"
+          >
+            <h2 id="path-remove-title">Delete this path and its progress?</h2>
+            <p>
+              <strong dir="auto">{title}</strong>
+            </p>
+            <p>Your videos and flashcards will stay in your library.</p>
+            <form method="dialog">
+              <button className="learn-more">Cancel</button>
               <button
-                className={button}
+                type="button"
+                className="learn-danger"
                 disabled={busy}
-                onClick={() => setConfirm(true)}
+                onClick={() => {
+                  remove.current?.close();
+                  action(async () => {
+                    await request(url(path.id), "DELETE");
+                    if (active.current) select(null);
+                  });
+                }}
               >
-                <Trash2 size={15} />
-                Delete path
+                Confirm deletion
               </button>
-            )}
-          </div>
+            </form>
+          </dialog>
         </>
       ) : (
         !error && (
-          <p role="status" className={small + " mt-4"}>
+          <p role="status" className="path-loading">
+            <Loader2 className="animate-spin" size={18} />
             Loading paths…
           </p>
         )

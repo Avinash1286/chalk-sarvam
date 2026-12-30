@@ -219,7 +219,11 @@ After a lesson finishes, choose **Practice** below the player. Answer questions,
 
 ## Learning paths
 
-Open **Learning paths → New path** in private Studio. Choose an experience level and language and describe one skill. Planning sends your goal to Sarvam once and saves a three to six chapter outline. No chapter video starts automatically. Choose the video length and select **Generate video** on a chapter. The path keeps a link back to the lesson, including an unfinished one. Use **Mark complete** to record your own progress and **Mark incomplete** to revisit it.
+Open **Learning paths → New path** in private Studio. Write a goal or choose a suggestion and edit it. Pick your experience level and language, then select **Plan my path**. Sarvam plans three to six chapters. You can leave while planning and return later. No chapter video starts automatically.
+
+The library highlights the most recently updated unfinished path among the paths loaded. **Continue path** takes you to an unfinished chapter you missed on a check, or the first unfinished chapter in order. A practice answer takes priority over an earlier prediction. You can jump to any chapter on the map. On a phone, open **All chapters** to see the map.
+
+Choose the video length and select **Generate video** for the selected chapter. **Open lesson** returns to its linked video, even while it is still generating. Use **Back to learning path** in the lesson to return to the same chapter. Generating a lesson does not mark a chapter complete. Use **Mark complete** to record your progress, **Next chapter** to move on and **Mark incomplete** to put a chapter back into your study plan.
 
 Deleting a path removes its outline and progress. Its generated videos are separate library entries. Deleting a video unlinks the chapter and permits a new explicit generation. A path is private to your signed-in account. Local generation requires the same worker and paid switch as a single Studio lesson.
 

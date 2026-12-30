@@ -273,7 +273,11 @@ function Workspace({
     review?: boolean;
   } | null>(null);
   const request = { ...draft, topic };
-  const [pathId, setPathId] = useState<string | null>(null);
+  const [pathVisit, setPathVisit] = useState<{
+    id: string;
+    chapter?: number;
+    job?: string;
+  }>();
   const [jump, setJump] = useState<Jump | null>(null);
   const [view, setView] = useState<StudioView>("chat"),
     [collapsed, setCollapsed] = useState(false),
@@ -936,7 +940,7 @@ function Workspace({
                 setJump({ job, atMs, mode });
               }}
               openPath={(id) => {
-                setPathId(id);
+                setPathVisit(id ? { id } : undefined);
                 openView("paths");
               }}
             />
@@ -946,9 +950,14 @@ function Workspace({
               model={model}
               config={config}
               locked={busy || !!pending}
-              selected={pathId}
-              select={setPathId}
-              open={(job, intent) => {
+              selected={pathVisit?.id ?? null}
+              initialChapter={pathVisit?.chapter}
+              select={(id, chapter) =>
+                setPathVisit(id ? { id, chapter } : undefined)
+              }
+              open={(job, intent, chapter) => {
+                if (pathVisit)
+                  setPathVisit({ id: pathVisit.id, job: job.id, chapter });
                 setJobs((prev) => [
                   job,
                   ...prev.filter((j) => j.id !== job.id),
@@ -979,6 +988,11 @@ function Workspace({
             />
           ) : (
             <ChatView
+              backToPath={
+                pathVisit?.job && pathVisit.job === selectedId
+                  ? () => openView("paths")
+                  : undefined
+              }
               tutorEnabled={config.tutor_enabled}
               onEnterTutor={microphone.cancel}
               job={selected}

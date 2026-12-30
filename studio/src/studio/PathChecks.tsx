@@ -1,5 +1,17 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  ArrowRight,
+  BookOpenCheck,
+  ChevronDown,
+  CircleCheck,
+  CircleHelp,
+  Compass,
+  Lightbulb,
+} from "lucide-react";
 import type { LearningPath } from "./Paths";
+import { needsReview } from "./revision";
+import "./pathChecks.css";
+
 export type KnowledgeCheck = {
   question: string;
   choices: string[];
@@ -13,11 +25,14 @@ export type Answer = (
   kind: "diagnostic" | "practice",
   choice: number,
 ) => void;
-const button =
-  "text-left rounded-lg px-3 py-2 border bg-card text-sm hover:bg-accent disabled:opacity-60";
-const panel = "my-4 rounded-xl border bg-muted/30 p-4 text-sm";
-const link =
-  "inline-block pt-2 text-sm font-medium underline underline-offset-4";
+
+type Shared = {
+  path: LearningPath;
+  locked: boolean;
+  answer: Answer;
+  navigate: (index: number) => void;
+};
+
 function Check({
   check,
   locked,
@@ -27,50 +42,89 @@ function Check({
   locked: boolean;
   submit: (option: number) => void;
 }) {
-  const options = [...check.choices, "I’m not sure"];
+  const title = useId();
+  const question = useRef<HTMLHeadingElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const submitted = check.answer !== undefined;
+  useEffect(() => {
+    // Keep the next keyboard action near the question when a choice disappears.
+    const target = submitted ? result.current : question.current;
+    target?.focus({ preventScroll: true });
+    target?.closest(".path-question")?.scrollIntoView({ block: "nearest" });
+  }, [submitted]);
   return (
-    <fieldset className="mt-3 space-y-2" disabled={locked}>
-      <legend className="mb-2 font-medium">{check.question}</legend>
+    <div className="path-question" role="group" aria-labelledby={title}>
+      <h3 id={title} tabIndex={-1} ref={question} dir="auto">
+        {check.question}
+      </h3>
       {check.answer === undefined ? (
-        <div className="grid gap-2">
-          {options.map((option, i) => (
+        <>
+          <small>Chalk saves your first answer.</small>
+          {check.choices.map((option, i) => (
             <button
-              className={button}
+              type="button"
+              className="path-choice"
               key={i}
-              onClick={() => submit(i === check.choices.length ? -1 : i)}
+              onClick={() => submit(i)}
+              disabled={locked}
             >
-              {option}
+              <span aria-hidden="true">{String.fromCharCode(65 + i)}</span>
+              <span dir="auto">{option}</span>
             </button>
           ))}
-        </div>
-      ) : (
-        <div role="status">
-          <p
-            className={
-              "mb-1 font-medium " +
-              (check.correct ? "text-emerald-700" : "text-amber-800")
-            }
+          <button
+            type="button"
+            className="path-unsure"
+            disabled={locked}
+            onClick={() => submit(-1)}
           >
+            <CircleHelp size={16} aria-hidden="true" /> I’m not sure
+          </button>
+        </>
+      ) : (
+        <div
+          className="path-feedback"
+          data-correct={check.correct}
+          tabIndex={-1}
+          ref={result}
+          role="status"
+        >
+          <strong>
+            {check.correct ? (
+              <CircleCheck size={17} />
+            ) : (
+              <Lightbulb size={17} />
+            )}
             {check.correct ? "Correct" : "Review this idea"}
-          </p>
+          </strong>
           {check.choice !== undefined &&
             check.choice >= 0 &&
             !check.correct && (
-              <p className="text-muted-foreground">
-                You chose {check.choices[check.choice]}
+              <p className="path-previous-choice">
+                You chose <bdi>{check.choices[check.choice]}</bdi>
               </p>
             )}
-          <p>
-            <strong>{check.choices[check.answer]}</strong> · {check.explanation}
+          <p dir="auto">
+            <b>{check.choices[check.answer]}</b>
           </p>
+          {check.explanation && <p dir="auto">{check.explanation}</p>}
         </div>
       )}
-    </fieldset>
+    </div>
   );
 }
 
-type Shared = { path: LearningPath; locked: boolean; answer: Answer };
-export function Placement({ path, locked, answer }: Shared) {
+export function Placement({
+  path,
+  locked,
+  answer,
+  navigate,
+  index,
+  show,
+}: Shared & {
+  index: number | null;
+  show: (index: number) => void;
+}) {
   const parts = path.chapters;
   const first = parts.findIndex(
     (c) =>
@@ -78,67 +132,101 @@ export function Placement({ path, locked, answer }: Shared) {
       c.diagnostic.choice === undefined &&
       c.practice?.choice === undefined,
   );
-  const [index, show] = useState<number | null>(null);
-  if (!parts.some((c) => c.diagnostic)) return null;
   const answered = parts.filter((c) => c.diagnostic?.correct !== undefined);
   const after = parts.filter((c) => c.practice?.correct !== undefined);
-  const i = index ?? first;
-  const weak = parts.findIndex(
-    (c) =>
-      (c.practice?.correct ?? c.diagnostic?.correct) === false && !c.completed,
-  );
+  const question = index === null ? undefined : parts[index].diagnostic;
+  const weak = parts.findIndex(needsReview);
+  if (first < 0 && !answered.length && !after.length) return null;
   return (
-    <aside className={panel} aria-label="Starting point">
-      <h2 className="font-semibold">Find your starting point</h2>
-      <p className="mt-1 text-muted-foreground">
-        Try a prediction for each available chapter. Your answers guide new
-        videos. You can study any chapter at any time.
-      </p>
-      {answered.length > 0 && (
-        <p className="mt-2">
-          Predictions · {answered.filter((c) => c.diagnostic?.correct).length}{" "}
-          of {answered.length} correct
-        </p>
-      )}
-      {after.length > 0 && (
-        <p>
-          Practice · {after.filter((c) => c.practice?.correct).length} of{" "}
-          {after.length} correct
-        </p>
-      )}
-      {index === null ? (
-        first >= 0 && (
-          <button className={button + " mt-3"} onClick={() => show(first)}>
+    <aside className="path-placement" aria-label="Starting point">
+      <div className="path-check-intro">
+        <span className="path-compass">
+          <Compass size={21} aria-hidden="true" />
+        </span>
+        <div>
+          <h2>
+            {first < 0 && !question
+              ? "Check results"
+              : "Find your starting point"}
+          </h2>
+          {first >= 0 && !question && (
+            <small>Use your answers to guide new videos.</small>
+          )}
+        </div>
+        {!question && first >= 0 && (
+          <button
+            className="path-check-button"
+            type="button"
+            disabled={locked}
+            onClick={() => show(first)}
+          >
             {answered.length ? "Continue check" : "Check what I know"}
+            <ArrowRight size={15} aria-hidden="true" />
           </button>
-        )
-      ) : (
-        <>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Chapter {i + 1} of {parts.length}
-          </p>
+        )}
+      </div>
+      {(answered.length > 0 || after.length > 0) && (
+        <div className="path-check-stats">
+          {answered.length > 0 && (
+            <p>
+              Predictions ·{" "}
+              {answered.filter((c) => c.diagnostic?.correct).length} of{" "}
+              {answered.length} correct
+            </p>
+          )}
+          {after.length > 0 && (
+            <p>
+              Practice · {after.filter((c) => c.practice?.correct).length} of{" "}
+              {after.length} correct
+            </p>
+          )}
+        </div>
+      )}
+      {index !== null && question && (
+        <div className="path-check-round">
+          <small>
+            Chapter {index + 1} of {parts.length} ·{" "}
+            <bdi>{parts[index].title}</bdi>
+          </small>
           <Check
             key={index}
-            check={parts[i].diagnostic!}
+            check={question}
             locked={locked}
-            submit={(choice) => answer(i, "diagnostic", choice)}
+            submit={(choice) => answer(index, "diagnostic", choice)}
           />
-          <div className="mt-3 flex gap-3">
-            {parts[i].diagnostic?.choice !== undefined && first >= 0 && (
-              <button className={button} onClick={() => show(first)}>
-                Next question
+          <div className="path-check-actions">
+            {question.choice !== undefined && first >= 0 && (
+              <button
+                type="button"
+                className="path-check-button"
+                disabled={locked}
+                onClick={() => show(first)}
+              >
+                Next question <ArrowRight size={15} aria-hidden="true" />
               </button>
             )}
-            <button className={button} onClick={() => show(null)}>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => navigate(index)}
+            >
               Back to chapters
             </button>
           </div>
-        </>
+        </div>
       )}
-      {weak >= 0 && (
-        <a className={link + " block"} href={"#chapter-" + weak}>
-          Review first · {parts[weak].title}
-        </a>
+      {weak >= 0 && !question && (
+        <button
+          type="button"
+          className="path-check-link"
+          disabled={locked}
+          onClick={() => navigate(weak)}
+        >
+          <span>
+            Review first · <bdi>{parts[weak].title}</bdi>
+          </span>
+          <ArrowRight size={15} aria-hidden="true" />
+        </button>
       )}
     </aside>
   );
@@ -148,12 +236,15 @@ export function ChapterChecks({
   path,
   locked,
   answer,
+  navigate,
   index: i,
 }: Shared & { index: number }) {
   const [expanded, set] = useState(false);
-  const c = path.chapters[i];
-  if (!c.diagnostic || !c.practice) return null;
-  const known = c.practice.correct ?? c.diagnostic.correct;
+  const { diagnostic, practice, completed, jobId } = path.chapters[i];
+  const known = practice?.correct ?? diagnostic?.correct;
+  const practiceCheck =
+    jobId || completed || practice?.choice !== undefined ? practice : undefined;
+  if (known === undefined && !practiceCheck) return null;
   const prereq = path.chapters
     .slice(0, i)
     .findIndex(
@@ -162,68 +253,92 @@ export function ChapterChecks({
         !(part.practice?.correct ?? part.diagnostic?.correct),
     );
   return (
-    <>
+    <div className="path-practice">
       {known !== undefined && (
-        <div className={panel}>
-          {known ? (
-            <p>
-              {c.completed
+        <>
+          <p className="path-check-hint">
+            {known ? <CircleCheck size={16} /> : <Lightbulb size={16} />}
+            {known
+              ? completed
                 ? "You’ve covered this idea."
-                : "You got this one right. Mark it complete to skip ahead, or try a challenge."}
-            </p>
-          ) : (
-            <>
-              <p>
-                {c.jobId
-                  ? "Revisit the lesson and try explaining it in your own words."
-                  : "We’ll start with a concrete example and build up the idea."}
-              </p>
-              {prereq >= 0 && (
-                <a className={link} href={"#chapter-" + prereq}>
-                  Prerequisite · {path.chapters[prereq].title}
-                </a>
-              )}
-            </>
+                : "You got this right. Mark it complete when you’re ready."
+              : jobId
+                ? "Revisit this lesson and explain it in your own words."
+                : "Start with a concrete example to build up this idea."}
+          </p>
+          {!known && prereq >= 0 && (
+            <button
+              type="button"
+              className="path-check-link"
+              disabled={locked}
+              onClick={() => navigate(prereq)}
+            >
+              <span>
+                Prerequisite · <bdi>{path.chapters[prereq].title}</bdi>
+              </span>
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
           )}
-          {c.diagnostic.answer !== undefined && (
-            <details className="mt-2">
-              <summary className="cursor-pointer">Your prediction</summary>
-              <p className="mt-2">
-                {c.diagnostic.question} ·{" "}
-                {c.diagnostic.choices[c.diagnostic.answer]}
-                <br />
-                {c.diagnostic.explanation}
+          {diagnostic?.answer !== undefined && (
+            <details>
+              <summary>Your prediction</summary>
+              <p dir="auto">{diagnostic.question}</p>
+              {diagnostic.choice !== undefined && (
+                <p>
+                  You chose{" "}
+                  <bdi>
+                    {diagnostic.choice === -1
+                      ? "I’m not sure"
+                      : diagnostic.choices[diagnostic.choice]}
+                  </bdi>
+                </p>
+              )}
+              <p>
+                Correct answer ·{" "}
+                <b>
+                  <bdi>{diagnostic.choices[diagnostic.answer]}</bdi>
+                </b>
               </p>
+              {diagnostic.explanation && (
+                <p dir="auto">{diagnostic.explanation}</p>
+              )}
             </details>
           )}
-        </div>
+        </>
       )}
-      {(c.jobId || c.completed || c.practice.choice !== undefined) && (
-        <div className="my-2">
+      {practiceCheck && (
+        <>
           <button
-            className={link}
+            type="button"
+            className="path-practice-toggle"
+            disabled={locked}
             aria-expanded={expanded}
             onClick={() => set(!expanded)}
           >
-            {c.practice.choice === undefined
+            <BookOpenCheck size={17} aria-hidden="true" />
+            {practiceCheck.choice === undefined
               ? "Try a new example"
               : "Review practice"}
+            <ChevronDown size={16} aria-hidden="true" />
           </button>
           {expanded && (
-            <div className={panel}>
-              {c.diagnostic.choice === undefined &&
-                c.practice.choice === undefined && (
-                  <p>Starting practice skips this chapter’s prediction.</p>
+            <div>
+              {diagnostic &&
+                diagnostic.choice === undefined &&
+                practiceCheck.choice === undefined && (
+                  <small>
+                    Answering this skips the prediction for this chapter.
+                  </small>
                 )}
               <Check
-                check={c.practice}
+                check={practiceCheck}
                 locked={locked}
                 submit={(choice) => answer(i, "practice", choice)}
               />
             </div>
           )}
-        </div>
+        </>
       )}
-    </>
+    </div>
   );
 }

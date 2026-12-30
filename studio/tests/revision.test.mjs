@@ -4,6 +4,7 @@ import {
   diagramCard,
   practiceCard,
   pathProgress,
+  suggestedChapter,
   practiceOutcome,
   prioritize,
   sceneCard,
@@ -28,6 +29,19 @@ test("path comparisons use completed pairs only and surface the outstanding gap"
     ]),
     { next: "First", revisit: "Third", count: 2, initial: 1, practiced: 2 },
   );
+});
+
+test("path resumes at a missed concept and honors practice, completion and duplicate titles", () => {
+  const start = { title: "Same", completed: false };
+  const review = { ...start, diagnostic: { correct: false } };
+  assert.equal(suggestedChapter([start, review]), 1);
+  assert.equal(
+    suggestedChapter([start, { ...review, practice: { correct: true } }]),
+    0,
+  );
+  assert.equal(suggestedChapter([start, { ...review, completed: true }]), 0);
+  assert.equal(suggestedChapter([{ ...review, completed: true }]), -1);
+  assert.equal(suggestedChapter([]), -1);
 });
 
 test("only typed outcomes cross the network, never the response or narration", () => {

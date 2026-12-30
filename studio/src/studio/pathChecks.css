@@ -1,0 +1,225 @@
+.path-placement,
+.path-practice {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  line-height: 1.5;
+  font-size: 14px;
+}
+.path-placement {
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 18px;
+}
+.path-practice {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 15px;
+}
+.path-check-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.path-check-intro h2 {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.3;
+  margin: 0;
+}
+.path-check-intro small {
+  margin-top: 3px;
+}
+.path-compass,
+.path-choice > span:first-child {
+  display: grid;
+  place-items: center;
+  color: var(--iris);
+  background: var(--lilac);
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+}
+.path-check-button,
+.path-practice-toggle,
+.path-check-link,
+.path-feedback > strong,
+.path-check-hint,
+.path-unsure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 620;
+  font-size: 13px;
+  text-align: start;
+  color: var(--iris);
+}
+.path-check-button,
+.path-practice-toggle {
+  justify-content: center;
+  border: 1px solid #e0dcfa;
+  padding: 8px 12px;
+  min-height: 40px;
+  background: #f6f5ff;
+  border-radius: 11px;
+}
+.path-check-button:hover:enabled,
+.path-practice-toggle:hover:enabled,
+.path-choice:hover:enabled {
+  background: var(--lilac);
+  border-color: #aca3ec;
+}
+.path-check-link {
+  justify-self: start;
+  min-height: 36px;
+}
+.path-check-link:hover:enabled span,
+.path-practice summary:hover,
+.path-unsure:hover:enabled,
+.path-check-actions button:last-child:hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.path-check-stats,
+.path-check-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.path-check-stats {
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.path-check-actions {
+  margin-top: 14px;
+  justify-content: space-between;
+}
+.path-check-actions button:last-child {
+  min-height: 40px;
+  color: var(--soft);
+}
+.path-check-round {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.path-question {
+  display: grid;
+  gap: 8px;
+  scroll-margin-block: 24px 76px;
+  margin-top: 6px;
+}
+.path-question h3 {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.45;
+  margin: 0;
+}
+.path-question h3:focus,
+.path-check-intro h2:focus,
+.path-feedback:focus {
+  outline: 0;
+}
+.path-question small {
+  margin: -4px 0 4px;
+}
+.path-choice {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 10px;
+  padding: 9px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.path-choice > span:first-child {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.path-unsure {
+  justify-self: start;
+  color: var(--soft);
+  font-weight: 540;
+  min-height: 40px;
+  padding-inline: 6px;
+}
+.path-feedback {
+  display: grid;
+  gap: 4px;
+  background: #fff8ea;
+  border-radius: 12px;
+  padding: 13px 15px;
+}
+.path-feedback > strong {
+  color: #875414;
+  margin-bottom: 3px;
+}
+.path-feedback[data-correct="true"] {
+  background: #ebfaf5;
+}
+.path-feedback[data-correct="true"] > strong {
+  color: var(--mint);
+}
+.path-previous-choice {
+  color: #675f56;
+  font-size: 13px;
+}
+.path-check-hint {
+  align-items: flex-start;
+  color: #505b70;
+  font-weight: 500;
+}
+.path-check-hint svg {
+  margin-top: 2px;
+  color: var(--iris);
+}
+.path-practice summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--iris);
+  font-weight: 580;
+  padding-block: 5px;
+}
+.path-practice details p {
+  margin-top: 5px;
+}
+.path-practice-toggle {
+  justify-self: start;
+}
+.path-practice-toggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+
+@container (max-width: 480px) {
+  .path-placement {
+    padding: 15px;
+  }
+  .path-check-intro {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+  }
+  .path-check-intro .path-check-button {
+    grid-column: 1 / -1;
+  }
+  .path-practice-toggle {
+    justify-self: stretch;
+  }
+  .path-check-actions {
+    gap: 5px 12px;
+  }
+}
+@container (max-width: 335px) {
+  .path-check-actions button {
+    width: 100%;
+  }
+}
