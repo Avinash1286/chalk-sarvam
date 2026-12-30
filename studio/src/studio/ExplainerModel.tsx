@@ -16,7 +16,7 @@ export function ExplainerModel({
   return (
     <SelectMenu
       label="Explainer model"
-      menuHeading={`${config.models.length} ${config.models.length === 1 ? "model" : "models"} · Based on Chalk AI lesson tests`}
+      menuHeading={`${config.models.length} ${config.models.length === 1 ? "model" : "models"} · Chalk AI recommendations`}
       value={model}
       options={explainerOptions(config.models, config.default_model)}
       onChange={onChange}

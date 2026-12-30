@@ -40,8 +40,8 @@ test("rank Sarvam lesson choices without losing IDs, defaults or saved preferenc
     [
       "Reliable",
       "Reliable",
-      undefined,
-      undefined,
+    "Reliable",
+    "Reliable",
       "May be less reliable",
       "May be less reliable",
     ],

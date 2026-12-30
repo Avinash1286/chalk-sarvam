@@ -6,7 +6,7 @@ Studio is a private React application served by FastAPI. Convex holds the lesson
 
 New videos default to **Inkling 2 Small on Cerebras** unless you have a saved model preference. Open **Settings → Director** to choose a Cerebras or Sarvam Token Factory model and the default video length. Select **Save preferences** to use them for new videos, including PDF explanations and learning path chapters. Saved lessons retain their original model. See the [two-minute comparison](TWO_MINUTE_REVIEW.md) and [benchmark limitations](MODEL_BENCHMARK.md).
 
-DeepSeek V4.1 Flash 1017 Interactive and Sarvam’s Qwen 3.8 27B appear first with a **Reliable** badge. The Cerebras choices follow, including the **Default** model. The other Sarvam options remain selectable below them with **May be less reliable** badges. These labels reflect limited Chalk AI lesson tests. Actual results depend on the topic and provider load.
+DeepSeek V4.1 Flash 1017 Interactive and Sarvam’s Qwen 3.8 27B appear first with a **Reliable** badge. All three Cerebras choices also carry that badge, with Inkling 2 Small marked **Default**. The other Sarvam options remain selectable below them with **May be less reliable** badges. These labels are Chalk AI recommendations. Actual results depend on the topic and provider load.
 
 The selected model plans the lesson, directs the scenes and handles any script review or corrections. Chalk never switches providers automatically. [Live tutor](#ask-chalk-on-the-live-board) always uses Inkling 2 Small for answers, quizzes and Teach back feedback. Sarvam handles voice input and narration for both video and tutoring.
 

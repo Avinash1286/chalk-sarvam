@@ -28,11 +28,9 @@ export function explainerOptions(models: Model[], defaultModel: string) {
       description:
         providerLabel(entry) + (entry.id === defaultModel ? " · Default" : ""),
       badge:
-        entry.provider === "cerebras"
-          ? undefined
-          : preferredSarvam.includes(entry.id)
-            ? { label: "Reliable", tone: "positive" as const }
-            : { label: "May be less reliable", tone: "caution" as const },
+        entry.provider === "cerebras" || preferredSarvam.includes(entry.id)
+          ? { label: "Reliable", tone: "positive" as const }
+          : { label: "May be less reliable", tone: "caution" as const },
     }));
 }
 

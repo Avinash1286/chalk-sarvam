@@ -94,7 +94,17 @@ export async function checkModels(studio, config) {
       await rows.nth(1).getAttribute("data-option-value"),
       "qwen38-27b",
     );
-    assert.equal(await menu.getByText("Reliable", { exact: true }).count(), 2);
+    assert.equal(await menu.getByText("Reliable", { exact: true }).count(), 5);
+    for (const { id, provider } of config.models) {
+      if (provider === "cerebras")
+        assert.equal(
+          await menu
+            .locator(`[data-option-value="${id}"]`)
+            .getByText("Reliable", { exact: true })
+            .count(),
+          1,
+        );
+    }
     assert.equal(
       await menu.getByText("May be less reliable", { exact: true }).count(),
       2,
