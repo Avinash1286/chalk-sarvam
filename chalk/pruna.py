@@ -115,15 +115,21 @@ def _restore_acceptance(record: dict, accepted: Path) -> None:
 
 
 def _poll(client: httpx.Client, headers: dict, pid: str, directory: Path) -> str:
-    deadline = time.monotonic() + 120
+    # Only bound consecutive status-service errors. A queued or processing
+    # prediction is healthy, and every status GET rechecks the worker lease.
+    error_deadline = None
     url = f"{ENDPOINT}/status/{pid}"
-    while time.monotonic() < deadline:
+    while True:
         with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
             if response.status_code == 429 or response.status_code >= 500:
+                if error_deadline is None:
+                    error_deadline = time.monotonic() + 120
                 delay = response.headers.get("retry-after", "2")
                 if not re.fullmatch(r"[0-9]{1,6}", delay):
                     break
                 wait = max(1, int(delay))
+                if time.monotonic() + wait >= error_deadline:
+                    break
             elif response.status_code != 200:
                 raise RunError(f"Pruna status HTTP {response.status_code}. Resume this run later.")
             else:
@@ -141,11 +147,10 @@ def _poll(client: httpx.Client, headers: dict, pid: str, directory: Path) -> str
                     if phase != "succeeded":
                         raise RunError("Unexpected Pruna prediction status.")
                     return _delivery(state.get("generation_url") or state.get("output"))
+                error_deadline = None
                 wait = 1
-        if time.monotonic() + wait >= deadline:
-            break
         time.sleep(wait)
-    raise RunError("Pruna is still processing. Resume this run later.")
+    raise RunError(f"Pruna status HTTP {response.status_code}. Resume this run later.")
 
 
 def _download(client: httpx.Client, headers: dict, delivery: str) -> bytes:

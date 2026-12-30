@@ -18,7 +18,7 @@ from .brief import (
 )
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
 from .lesson import Contract
-from .paid import digest, exchange, freeze
+from .paid import accepts_complete_length, digest, exchange, freeze
 from .planning import repeated_idea
 from .run import RunError, _encode
 from .sarvam import ENDPOINT, MODEL, ReplyError, _inline, read_completion
@@ -895,7 +895,9 @@ def direct(*, client: httpx.Client, key: str, job: dict, directory: Path) -> tup
             body=body,
         )
         try:
-            data, metadata = read_completion(raw, streaming=False)
+            data, metadata = read_completion(
+                raw, streaming=False, allow_complete_length=accepts_complete_length(turn)
+            )
         except ReplyError as exc:
             if str(exc) not in ("truncated", "invalid_answer"):
                 raise RunError(f"Direction failed ({exc}). No additional request sent.") from None

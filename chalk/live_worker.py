@@ -20,6 +20,27 @@ from .sarvam import ReplyError
 from .semantic_notes import SemanticUnavailable, retrieve
 
 
+async def _keepalive(events):
+    # Provider reads and speech already detect stalls. A full drawing step may
+    # take longer than the loopback read timeout even as tokens keep arriving.
+    async with aclosing(events):
+        while True:
+            pending = asyncio.create_task(anext(events, None))
+            try:
+                while not pending.done():
+                    await asyncio.wait({pending}, timeout=15)
+                    if not pending.done():
+                        yield "\n"
+                line = pending.result()
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+            if line is None:
+                return
+            yield line
+
+
 def worker(secret: str, sarvam_key: str, *, cerebras_key: str, transport=None):
     if not sarvam_key or len(secret) < 32:
         raise ValueError("Missing tutor worker configuration.")
@@ -67,45 +88,44 @@ def worker(secret: str, sarvam_key: str, *, cerebras_key: str, transport=None):
 
         async def events():
             try:
-                async with asyncio.timeout(90):
-                    clock = asyncio.get_running_loop().time
-                    start = clock()
-                    timings = {}
-                    attribution = {}
-                    if turn.cue.get("hasNotes"):
-                        mode, excerpts = "unavailable", []
-                        if turn.search is not None:
-                            try:
-                                excerpts = await retrieve(
-                                    turn.search, turn.request.question, app.state.client, sarvam_key
-                                )
-                                mode = "semantic" if turn.search["large"] else "local"
-                            except SemanticUnavailable as exc:
-                                mode, excerpts = "fallback", exc.matches
-                        turn.cue["notes"] = excerpts
-                        attribution = {
-                            "noteSearch": mode,
-                            "notePages": [e["page"] for e in excerpts],
-                        }
-                    source = answer(app.state.client, cerebras_key, turn)
-                    if turn.request.spoken:
-                        source = speak(
-                            source, sarvam_key, turn.request.language or turn.cue["language"]
-                        )
-                    async with aclosing(source):
-                        async for event in source:
-                            elapsed = round((clock() - start) * 1000)
-                            if event["type"] == "step":
-                                timings.setdefault("firstStepMs", elapsed)
-                            elif event["type"] == "audio" and event.get("pcm"):
-                                timings.setdefault("firstAudioMs", elapsed)
-                            elif event["type"] == "done":
-                                event = {**event, "timings": timings, **attribution}
-                            yield json.dumps(event, ensure_ascii=False) + "\n"
+                clock = asyncio.get_running_loop().time
+                start = clock()
+                timings = {}
+                attribution = {}
+                if turn.cue.get("hasNotes"):
+                    mode, excerpts = "unavailable", []
+                    if turn.search is not None:
+                        try:
+                            excerpts = await retrieve(
+                                turn.search, turn.request.question, app.state.client, sarvam_key
+                            )
+                            mode = "semantic" if turn.search["large"] else "local"
+                        except SemanticUnavailable as exc:
+                            mode, excerpts = "fallback", exc.matches
+                    turn.cue["notes"] = excerpts
+                    attribution = {
+                        "noteSearch": mode,
+                        "notePages": [e["page"] for e in excerpts],
+                    }
+                source = answer(app.state.client, cerebras_key, turn)
+                if turn.request.spoken:
+                    source = speak(
+                        source, sarvam_key, turn.request.language or turn.cue["language"]
+                    )
+                async with aclosing(source):
+                    async for event in source:
+                        elapsed = round((clock() - start) * 1000)
+                        if event["type"] == "step":
+                            timings.setdefault("firstStepMs", elapsed)
+                        elif event["type"] == "audio" and event.get("pcm"):
+                            timings.setdefault("firstAudioMs", elapsed)
+                        elif event["type"] == "done":
+                            event = {**event, "timings": timings, **attribution}
+                        yield json.dumps(event, ensure_ascii=False) + "\n"
             except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, TimeoutError):
                 yield '{"type":"error"}\n'
 
-        return TurnResponse(events(), media_type="application/x-ndjson")
+        return TurnResponse(_keepalive(events()), media_type="application/x-ndjson")
 
     return app
 

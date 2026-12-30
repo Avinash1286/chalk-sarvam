@@ -204,6 +204,11 @@ def install_live(app, service, env, auth, *, transport=None):
                 ):
                     res.raise_for_status()
                     async for line in res.aiter_lines():
+                        if not line:
+                            # A worker heartbeat keeps the proxy open, without adding a
+                            # browser event or breaking an outstanding step/audio pair.
+                            yield " "
+                            continue
                         event = json.loads(line)
                         kind = event["type"]
                         if pending:
@@ -221,7 +226,7 @@ def install_live(app, service, env, auth, *, transport=None):
                                 for k, v in event.get("timings", {}).items()
                                 if k in ("firstStepMs", "firstAudioMs")
                                 and type(v) in (int, float)
-                                and 0 <= v <= 90000
+                                and 0 <= v < float("inf")
                             }
                             result = {"type": "done", "timings": times}
                             if teaching:

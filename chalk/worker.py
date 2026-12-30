@@ -3,6 +3,7 @@
 import argparse
 import json
 import secrets
+import socket
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +24,7 @@ from .control import Control, ControlError, settings
 from .dictation import start_dictation
 from .document_worker import process_document
 from .encode import GOP
+from .models import CEREBRAS_ENDPOINT, SARVAM_ENDPOINT
 from .options import Generation
 from .path_worker import process_path
 from .render import render
@@ -31,6 +33,8 @@ from .stream_progress import SceneSlots
 from .wake import IdlePoll
 
 _PAID_LEASE_AGE = 0.25
+_CHAT_URLS = (httpx.URL(SARVAM_ENDPOINT), httpx.URL(CEREBRAS_ENDPOINT))
+_CHAT_HOSTS = {url.host for url in _CHAT_URLS}
 
 
 class _LostLease(ControlError):
@@ -43,9 +47,16 @@ def renewing(service, lease):
     lost = Event()
     lock = Lock()
     renewed = float("-inf")
+    connections = set()
 
-    def check(*, max_age=None):
+    def check(*, max_age=None, connection=None):
         nonlocal renewed
+        # A client belongs to one lesson. Keep pooled TLS sockets cancellable
+        # even while waiting for the first provider response header.
+        if connection is not None:
+            with lock:
+                if not lost.is_set():
+                    connections.add(connection)
         # Share one lease proof across a burst of concurrent scene requests.
         # Rendering and publication only need the local cancellation flag.
         if max_age is not None:
@@ -55,6 +66,12 @@ def renewing(service, lease):
                         service.call("heartbeat", **lease)
                     except ControlError as exc:
                         lost.set()
+                        for stream in connections:
+                            with suppress(OSError):
+                                stream.shutdown(socket.SHUT_RDWR)
+                            # Windows can keep recv blocked after shutdown.
+                            with suppress(OSError):
+                                stream.close()
                         if exc.status in (409, 503):
                             raise _LostLease(exc.status) from exc
                         raise
@@ -74,6 +91,10 @@ def renewing(service, lease):
 
     try:
         yield check
+    except RunError:
+        # A read interrupted by deletion is a lost lease, not a new job failure.
+        check()
+        raise
     finally:
         stop.set()
         thread.join()
@@ -113,10 +134,24 @@ def generate(env, raw, root, run_id, check, start_stream):
         if live_slots and (response.status_code in (408, 429) or response.status_code >= 500):
             live_slots.mark(None, "pressure")
 
+    def track_connection(event, info):
+        if event == "connection.start_tls.complete":
+            stream = info["return_value"].get_extra_info("socket")
+            if stream is not None:
+                with suppress(OSError):
+                    stream.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                check(connection=stream)
+
     def before_request(request):
         # Stop new charges promptly. Status and delivery GETs can share a
         # longer window while already accepted predictions are still running.
         check(max_age=_PAID_LEASE_AGE if request.method == "POST" else 1)
+        # The same Sarvam TLS connection can serve speech and later a model.
+        # Only leased video chat calls may wait on a slow model indefinitely.
+        if request.url.host in _CHAT_HOSTS:
+            request.extensions["trace"] = track_connection
+        if request.url in _CHAT_URLS:
+            request.extensions["timeout"] = {**request.extensions["timeout"], "read": None}
 
     with httpx.Client(
         trust_env=False,

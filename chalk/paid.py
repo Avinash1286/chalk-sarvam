@@ -21,6 +21,12 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def accepts_complete_length(directory: Path) -> bool:
+    """Honor the original parser on replay, including a correction it already bought."""
+    receipt = json.loads((directory / "receipt.json").read_bytes())
+    return receipt.get("allow_complete_length") is True
+
+
 def freeze(path: Path, data: bytes) -> None:
     """Only the process holding the asset run lock can publish derived files."""
     if path.exists():
@@ -118,8 +124,12 @@ def exchange(
                 raise RunError(f"Cerebras response unusable ({exc}). No retry was sent.") from None
         _save(directory / "response.bin", raw)
         receipt.update(response_sha256=digest(raw), status="complete")
+        if url in (ENDPOINT, CEREBRAS_ENDPOINT):
+            receipt["allow_complete_length"] = True
         return raw
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        if isinstance(exc, (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)):
+            receipt["failure"] = "read_interrupted"
         raise RunError(
             f"{provider} transport failed. Check usage before any further submission."
         ) from None

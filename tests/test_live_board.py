@@ -1,5 +1,6 @@
 """No network. Exercise the full gateway-to-worker streaming contract."""
 
+import asyncio
 import json
 
 import httpx
@@ -273,6 +274,73 @@ async def test_proxy_and_stream(ending, count):
         assert service.calls[-1][1]["outcome"] == (
             "complete" if ending == "stop" else "interrupted"
         )
+
+
+@pytest.mark.anyio
+async def test_long_active_turn_survives_between_steps_and_settles_once(monkeypatch):
+    from chalk import live_worker
+
+    loop = asyncio.get_running_loop()
+    original = loop.time
+    elapsed = 0
+    monkeypatch.setattr(loop, "time", lambda: original() + elapsed)
+
+    async def slow_answer(*args):
+        nonlocal elapsed
+        # Advance virtual time in chunks smaller than provider inactivity.
+        # Both the initial wait and the audio wait exceed the loopback timeout.
+        for event in (
+            {"type": "step", "step": step(1), "audioPending": True},
+            {"type": "audio", "pcm": "AAAA"},
+        ):
+            for _ in range(6):
+                elapsed += 20
+                await asyncio.sleep(0)
+            yield event
+        yield {"type": "done", "usage": {"prompt_tokens": 4, "completion_tokens": 8}}
+
+    monkeypatch.setattr(live_worker, "answer", slow_answer)
+    inference = worker(ENV["CHALK_LIVE_SECRET"], "private", cerebras_key="private-ink")
+    service = Control()
+    app = FastAPI()
+    install_live(app, service, ENV, lambda: "me", transport=httpx.ASGITransport(app=inference))
+    async with (
+        inference.router.lifespan_context(inference),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://studio"
+        ) as client,
+    ):
+        response = await client.post(ENDPOINT, json=BODY, headers=HEADERS)
+    lines = response.text.splitlines()
+    assert lines[0].startswith(" ") and lines[1].startswith(" ")
+    events = list(map(json.loads, lines))
+    assert [item["type"] for item in events] == ["step", "audio", "done"]
+    assert events[-1]["timings"]["firstStepMs"] >= 120000
+    assert events[-1]["timings"]["firstAudioMs"] >= 240000
+    assert [op for op, _ in service.calls] == ["context", "admitTutor", "finishTutor"]
+    assert service.calls[-1][1]["outcome"] == "complete"
+
+
+@pytest.mark.anyio
+async def test_disconnect_during_heartbeat_closes_the_single_pending_read(monkeypatch):
+    from chalk.live_worker import _keepalive
+
+    loop = asyncio.get_running_loop()
+    original = loop.time
+    closed = asyncio.Event()
+
+    async def events():
+        try:
+            monkeypatch.setattr(loop, "time", lambda: original() + 20)
+            await asyncio.Event().wait()
+            yield "unreachable"
+        finally:
+            closed.set()
+
+    stream = _keepalive(events())
+    assert await anext(stream) == "\n"
+    await stream.aclose()
+    assert closed.is_set()
 
 
 def test_question_points_only_at_trusted_parts_and_retains_the_original_language():

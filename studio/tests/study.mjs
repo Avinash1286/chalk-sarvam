@@ -69,9 +69,22 @@ export async function checkStudy(studio, settings) {
     let files = 0;
     let practiceReads = 0;
     let translations = 0;
+    let statusReads = 0;
     await page.route("**/v1/documents", (r) => r.fulfill({ json: [note] }));
+    await page.route("**/v1/documents/notes/status", (r) => {
+      assert.equal(r.request().method(), "GET");
+      if (++statusReads === 1) return r.abort("connectionreset");
+      return r.fulfill({ json: { status: "ready" } });
+    });
     await page.route("**/v1/documents/notes", (r) =>
-      r.fulfill({ json: { ...note, status: "ready", pages, concepts } }),
+      r.fulfill({
+        json: {
+          ...note,
+          status: statusReads ? "ready" : "running",
+          pages,
+          concepts: statusReads ? concepts : [],
+        },
+      }),
     );
     await page.route("**/v1/documents/notes/file", (r) => {
       files++;
@@ -163,6 +176,7 @@ export async function checkStudy(studio, settings) {
     const outline = page.locator('dialog div[tabindex="0"]');
     assert(await fits(outline));
     await button("Page 6").click();
+    assert.equal(statusReads, 2);
     await rendered(6).waitFor();
     await button("Key concepts").click();
     assert(await outline.evaluate((el) => el.scrollTop > 0));

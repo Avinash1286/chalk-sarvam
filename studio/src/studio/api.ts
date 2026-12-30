@@ -208,6 +208,55 @@ export function request<T>(
   });
 }
 
+// Only read the state of accepted work. A transport failure here says nothing
+// about whether the worker finished, and must never replay a submission.
+export function transientRead(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ApiError &&
+      (error.status === 408 || error.status === 429 || error.status >= 500))
+  );
+}
+
+export function watchProgress(
+  initialDelay: number,
+  check: (
+    read: <T>(path: string) => Promise<T>,
+    signal: AbortSignal,
+  ) => Promise<number | void>,
+  failure: () => void,
+) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let retryDelay = 1000;
+  let timer = window.setTimeout(poll, initialDelay);
+  function read<T>(path: string) {
+    return fetchStudio<T>(path, {
+      method: "GET",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    });
+  }
+  async function poll() {
+    if (signal.aborted) return;
+    try {
+      const delay = await check(read, signal);
+      retryDelay = 1000;
+      if (!signal.aborted && delay !== undefined)
+        timer = window.setTimeout(poll, delay);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (!transientRead(error)) return failure();
+      timer = window.setTimeout(poll, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 8000);
+    }
+  }
+  return () => {
+    controller.abort();
+    window.clearTimeout(timer);
+  };
+}
+
 export function uploadNotes(file: File) {
   return fetchStudio<Notes>("documents", {
     method: "POST",

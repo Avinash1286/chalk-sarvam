@@ -16,7 +16,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { ApiError, request, uploadNotes } from "./api";
+import { ApiError, request, uploadNotes, watchProgress } from "./api";
 import { PdfPage, PdfZoom } from "./PdfPage";
 import {
   NoteConcepts,
@@ -181,37 +181,24 @@ export function useAnalysisProgress(
   useEffect(() => {
     if (!id || (status !== "running" && status !== "queued")) return;
     const base = "documents/" + encodeURIComponent(id);
-    let closed = false,
-      timer = 0;
-    async function check() {
-      if (closed) return;
-      if (document.hidden) {
-        timer = window.setTimeout(check, 2500);
-        return;
-      }
-      try {
-        const update = await request<{ status: AnalysisStatus }>(
-          base + "/status",
-        );
-        if (closed) return;
+    return watchProgress(
+      1200,
+      async (read, signal) => {
+        if (document.hidden) return 2500;
+        const update = await read<{ status: AnalysisStatus }>(base + "/status");
+        if (signal.aborted) return;
         if (update.status === "ready") {
-          const result = await request<DocumentText>(base);
-          if (!closed) changed(result.status, result);
+          const result = await read<DocumentText>(base);
+          if (!signal.aborted) changed(result.status, result);
         } else if (update.status !== status) {
           changed(update.status);
         } else {
-          timer = window.setTimeout(check, 1800);
+          return 1800;
         }
-      } catch {
-        if (!closed)
-          report("Couldn’t check analysis. Refresh to check your saved work.");
-      }
-    }
-    timer = window.setTimeout(check, 1200);
-    return () => {
-      closed = true;
-      window.clearTimeout(timer);
-    };
+      },
+      () =>
+        report("Couldn’t check analysis. Refresh to check your saved work."),
+    );
   }, [status, id]);
 }
 

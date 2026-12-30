@@ -144,6 +144,11 @@ def _repair_draft(plan: dict, *, from_notes: bool) -> None:
     if isinstance(plan.get("visual_conventions"), list):
         plan["visual_conventions"] = [_without_loop(x) for x in plan["visual_conventions"]]
     for scene in plan["scenes"]:
+        # Some planners repeat a citation for every clause. Count distinct
+        # sources before checking the selection limit, preserving their order.
+        sources = scene.get("source_ids")
+        if from_notes and isinstance(sources, list) and all(isinstance(s, str) for s in sources):
+            scene["source_ids"] = list(dict.fromkeys(s.strip() for s in sources))
         for name in ("visual_topology", "micro_idea", "opens_on", "handoff_question"):
             if name in scene and not from_notes:
                 scene[name] = _without_loop(scene[name])

@@ -19,7 +19,7 @@ from .brief import (
     wrong_synapse_path,
 )
 from .languages import DEFAULT_LANGUAGE, LANGUAGES
-from .paid import exchange, freeze
+from .paid import accepts_complete_length, exchange, freeze
 from .planning import PACE_ADJUSTMENT, repeated_idea
 from .pronunciation import spoken_notation
 from .run import RunError, _encode
@@ -782,7 +782,9 @@ def write_script(
         body = _request(jobs, repair, **profile)
         raw = exchange(turn, client=client, key=key, url=ENDPOINT, body=body)
         try:
-            data, meta = read_completion(raw, streaming=False)
+            data, meta = read_completion(
+                raw, streaming=False, allow_complete_length=accepts_complete_length(turn)
+            )
         except ReplyError as exc:
             if str(exc) not in ("invalid_answer", "truncated"):
                 raise RunError(f"Voiceover failed ({exc}). No additional request sent.") from None

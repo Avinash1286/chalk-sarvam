@@ -402,7 +402,9 @@ def _events(text: str):
     raise ReplyError("incomplete_stream")
 
 
-def read_completion(raw: bytes, *, streaming: bool) -> tuple[dict, dict]:
+def read_completion(
+    raw: bytes, *, streaming: bool, allow_complete_length: bool = False
+) -> tuple[dict, dict]:
     """Decode a private HTTP response after receipt, including the final usage-only SSE chunk."""
     try:
         text = raw.decode("utf-8")
@@ -429,23 +431,29 @@ def read_completion(raw: bytes, *, streaming: bool) -> tuple[dict, dict]:
             if reason not in (None, "stop", "length"):
                 raise ReplyError("generation_stopped")
             # Only final answer tokens belong in the plan, never reasoning deltas.
-            content = choice["delta" if streaming else "message"].get("content")
+            message = choice["delta" if streaming else "message"]
+            if allow_complete_length and message.get("refusal"):
+                raise ReplyError("generation_stopped")
+            content = message.get("content")
             if content is not None:
                 parts.append(content)
         # A dropped SSE stream remains uncertain even after a length event.
-        if reason == "length":
+        if reason == "length" and not allow_complete_length:
             raise ReplyError("truncated", metadata=receipt)
-        if reason != "stop":
+        if reason is None:
             raise ReplyError("missing_stop")
         content = "".join(parts)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
         raise ReplyError("invalid_response") from None
-    if not content.strip():
+    # The final closing brace can coincide with the provider's limit. Only
+    # accept an intact object after the full wire response, never a prefix.
+    if not content.strip() and reason != "length":
         raise ReplyError("empty_answer", metadata=receipt)
     try:
         return _object(content), receipt
     except (ValueError, RecursionError):
-        raise ReplyError("invalid_answer", metadata=receipt) from None
+        error = "truncated" if reason == "length" else "invalid_answer"
+        raise ReplyError(error, metadata=receipt) from None
 
 
 def read_reply(
@@ -457,7 +465,7 @@ def read_reply(
     legacy: bool = False,
     plan_version: int = 2,
 ) -> tuple[LessonPlan, dict]:
-    parsed, receipt = read_completion(raw, streaming=streaming)
+    parsed, receipt = read_completion(raw, streaming=streaming, allow_complete_length=True)
     try:
         # Keep the durable plan and historical array responses unchanged.
         scenes = parsed.get("scenes")

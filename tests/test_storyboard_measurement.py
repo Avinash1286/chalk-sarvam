@@ -333,7 +333,9 @@ def test_local_does_not_spend(scene, monkeypatch):
     assert _run(scene, _offline) == state
 
 
-@pytest.mark.parametrize("final", ["ok", "truncated", "outside_scope", "duplicate", "refused"])
+@pytest.mark.parametrize(
+    "final", ["ok", "complete_length", "truncated", "outside_scope", "duplicate", "refused"]
+)
 def test_replay_uses_only_valid_same_source_geometry(scene, payload, patch, monkeypatch, final):
     _inspect(monkeypatch, payload, {"outcome": "needs_selector", "selector_input": payload})
     calls = []
@@ -350,13 +352,12 @@ def test_replay_uses_only_valid_same_source_geometry(scene, payload, patch, monk
             msg["content"] = msg["content"].replace('"cube":', '"cube": {}, "cube":')
         if final == "refused":
             msg["refusal"] = "Denied"
+        if final == "truncated":
+            msg["content"] = msg["content"][:-1]
+        reason = "length" if final in {"complete_length", "truncated"} else "stop"
         return httpx.Response(
             200,
-            json={
-                "choices": [
-                    {"message": msg, "finish_reason": "length" if final == "truncated" else "stop"}
-                ]
-            },
+            json={"choices": [{"message": msg, "finish_reason": reason}]},
         )
 
     if final == "refused":
@@ -369,7 +370,7 @@ def test_replay_uses_only_valid_same_source_geometry(scene, payload, patch, monk
     assert state["selector_turns"] == 2
     expected = (
         SelectorTurn(payload, correction=True).validate(patch)
-        if final == "ok"
+        if final in {"ok", "complete_length"}
         else payload["previous_annotation"]
     )
     assert state["annotation"] == expected
@@ -419,6 +420,47 @@ def test_unavailable_measurement_uses_local_recovery_without_retry(
     assert _run(scene, _offline) == result
     (scene / "selectors.json").unlink()
     (scene / "select/request.json").write_bytes(b"{}")
+    with pytest.raises(RunError, match="Unsettled"):
+        _run(scene, _offline)
+
+
+@pytest.mark.parametrize("lost", [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError])
+@pytest.mark.parametrize("correction", [False, True])
+def test_interrupted_measurement_after_headers_preserves_prior_geometry(
+    scene, payload, monkeypatch, lost, correction
+):
+    _inspect(monkeypatch, payload, {"outcome": "needs_selector", "selector_input": payload})
+    calls = []
+
+    class Disconnected(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'{"choices":['
+            raise lost("interrupted")
+
+    def provider(request):
+        calls.append(_input(request, PNG)["stage"])
+        if correction and len(calls) == 1:
+            return _response(payload["previous_annotation"])
+        return httpx.Response(200, stream=Disconnected())
+
+    result = _run(scene, provider)
+    assert calls == (["Annotation", "SelectorPatch"] if correction else ["Annotation"])
+    assert result["selector_unavailable"]
+    assert result["annotation"] == (payload["previous_annotation"] if correction else None)
+    assert (scene / "image/board.png").read_bytes() == PNG
+    interrupted = scene / ("select-correction" if correction else "select")
+    receipt = json.loads((interrupted / "receipt.json").read_bytes())
+    assert receipt["http_status"] == 200 and receipt["status"] == "unknown"
+    assert not (interrupted / "response.bin").exists()
+    (scene / "selectors.json").unlink()
+    assert _run(scene, _offline) == result
+
+
+def test_unsafe_measurement_is_not_an_interrupted_read(scene, payload, monkeypatch):
+    _inspect(monkeypatch, payload, {})
+    with pytest.raises(RunError, match="safely store"):
+        _run(scene, lambda request: httpx.Response(200, content=KEY.encode()))
+    assert not (scene / "selectors.json").exists()
     with pytest.raises(RunError, match="Unsettled"):
         _run(scene, _offline)
 

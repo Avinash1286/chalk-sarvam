@@ -1,5 +1,6 @@
 import io
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -43,6 +44,46 @@ def generate(directory, replies, calls, *, quality="high", prompt=PROMPT):
 
 def receipt(directory):
     return json.loads((directory / "receipt.json").read_bytes())
+
+
+@pytest.fixture
+def poll_clock(monkeypatch):
+    waits = []
+    clock = SimpleNamespace(
+        monotonic=lambda: sum(waits), sleep=waits.append, perf_counter=lambda: sum(waits)
+    )
+    monkeypatch.setattr(pruna, "time", clock)
+    return waits
+
+
+def test_long_healthy_prediction_and_separate_throttles_complete_once(tmp_path, poll_clock):
+    data, calls = png(), []
+    replies = [
+        ACCEPT,
+        *[{"status": phase} for phase in ("queued", "pending", "starting")],
+        *[{"status": "processing"}] * 120,
+        httpx.Response(429, headers={"Retry-After": "65"}),
+        {"status": "processing"},
+        httpx.Response(503, headers={"Retry-After": "65"}),
+        SUCCESS,
+        image_response(data),
+    ]
+    assert generate(tmp_path, replies, calls) == data
+    assert poll_clock == [1] * 123 + [65, 1, 65]
+    assert receipt(tmp_path)["status"] == "complete"
+    assert sum(r.method == "POST" for r in calls) == 1
+    assert {r.url.path for r in calls[1:-1]} == {"/v1/predictions/status/p-1"}
+
+
+def test_persistent_status_errors_are_bounded_and_can_resume(tmp_path, poll_clock):
+    data, calls = png(), []
+    replies = [ACCEPT, *(httpx.Response(503, headers={"Retry-After": "60"}) for _ in range(2))]
+    with pytest.raises(RunError, match="Pruna status HTTP 503"):
+        generate(tmp_path, replies, calls)
+    assert poll_clock == [60]
+    assert receipt(tmp_path)["status"] == "accepted"
+    assert generate(tmp_path, [SUCCESS, image_response(data)], calls) == data
+    assert sum(r.method == "POST" for r in calls) == 1
 
 
 @pytest.mark.parametrize(("quality", "mode"), [("high", "quality"), ("medium", "speed")])

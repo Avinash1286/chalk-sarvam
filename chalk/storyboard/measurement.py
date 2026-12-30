@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from .. import pruna
 from ..languages import DEFAULT_LANGUAGE
-from ..paid import digest, exchange, freeze
+from ..paid import accepts_complete_length, digest, exchange, freeze
 from ..run import RunError, _encode
 from ..sarvam import ENDPOINT, ReplyError, read_completion
 from . import prompts
@@ -158,8 +158,12 @@ def _unavailable(directory: Path, body: dict) -> bool:
             return False
         if receipt["status"] == "rejected":
             return receipt.get("http_status") in (408, 429)
+        # A valid HTTP status can precede a broken response stream. Only an
+        # explicit read interruption permits recovery after a successful header.
         return receipt["status"] == "unknown" and (
-            "http_status" not in receipt or receipt["http_status"] in (500, 502, 503, 504)
+            "http_status" not in receipt
+            or receipt["http_status"] in (500, 502, 503, 504)
+            or (receipt["http_status"] == 200 and receipt.get("failure") == "read_interrupted")
         )
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -196,7 +200,9 @@ def _select(
     try:
         if json.loads(raw)["choices"][0]["message"].get("refusal"):
             raise RunError("Sarvam declined this visual inspection.")
-        submitted, usage = read_completion(raw, streaming=False)
+        submitted, usage = read_completion(
+            raw, streaming=False, allow_complete_length=accepts_complete_length(directory)
+        )
         freeze(directory / "usage.json", _encode(usage))
         return turn.validate(submitted), None
     except ReplyError as exc:

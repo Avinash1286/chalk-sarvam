@@ -89,7 +89,8 @@ def test_one_direction_claims_both_story_and_artwork_with_no_duplicate_on_resume
     assert [g["beat_id"] for g in result["design"]["graphics"]] == ["b1", "b2"]
 
 
-def test_director_keeps_long_plan_fields_and_art_notes_in_one_turn(job, tmp_path):
+@pytest.mark.parametrize("reason", ["stop", "length"])
+def test_director_keeps_long_plan_fields_and_art_notes_in_one_turn(job, tmp_path, reason):
     plan = job["scene_plan"]
     plan["micro_idea"] = "The stone is attracted to Earth. " * 30 + "Its path bends."
     plan["visual_topology"] = "Use a single continuous cliff edge. " * 62 + "Match the slope."
@@ -98,7 +99,8 @@ def test_director_keeps_long_plan_fields_and_art_notes_in_one_turn(job, tmp_path
     draft["scene"]["beats"][0]["illustration"] = plan["visual_topology"]
     draft["design"]["graphics"][0]["description"] = plan["visual_topology"]
     draft["design"]["reading_path"] = "Start above the cliff. " * 45 + "Finish at the ground."
-    with mock(calls := [], draft) as client:
+    choice = {"message": {"content": json.dumps(draft)}, "finish_reason": reason}
+    with mock(calls := [], httpx.Response(200, json={"choices": [choice]})) as client:
         result = direct(client, KEY, job, tmp_path)
         assert direct(client, KEY, job, tmp_path) == result
     assert len(calls) == 1

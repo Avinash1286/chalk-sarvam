@@ -272,10 +272,6 @@ def _attempt(
                     if check is not None and now >= next_check:
                         check()
                         next_check = now + 1
-                    # A continuous trickle never hits the per-read timeout.
-                    # Apply the same worker deadline to the whole planning turn.
-                    if client.timeout.read is not None and now - started > client.timeout.read:
-                        raise httpx.ReadTimeout("Incomplete planning stream")
                     if not data:
                         receipt["first_body_ms"] = round((time.perf_counter() - started) * 1000)
                     if len(data) + len(chunk) > 32 * 1024 * 1024:

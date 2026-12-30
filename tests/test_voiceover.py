@@ -17,10 +17,10 @@ from chalk.voiceover import _request, _without_echo, write_script
 KEY = "test-only-speech-header"
 
 
-def answer(value):
+def answer(value, reason="stop"):
     return httpx.Response(
         200,
-        json={"choices": [{"message": {"content": json.dumps(value)}, "finish_reason": "stop"}]},
+        json={"choices": [{"message": {"content": json.dumps(value)}, "finish_reason": reason}]},
     )
 
 
@@ -80,7 +80,8 @@ def short_draft(jobs):
 
 
 @pytest.mark.parametrize("echo", [False, True])
-def test_speakable_draft_uses_one_request_even_on_resume(tmp_path, jobs, short_draft, echo):
+@pytest.mark.parametrize("reason", ["stop", "length"])
+def test_speakable_draft_uses_one_request_even_on_resume(tmp_path, jobs, short_draft, echo, reason):
     arc = jobs[0]["lesson_plan"]["lesson_arc"]
     expected = short_draft
     if echo:
@@ -93,8 +94,8 @@ def test_speakable_draft_uses_one_request_even_on_resume(tmp_path, jobs, short_d
         assert arc["running_example"] in prompt and arc["aha_sentence"] in prompt
         assert "4 phrases averaging 10 words" in prompt
         if echo:
-            return answer({scene: [*lines, lines[0]] for scene, lines in expected.items()})
-        return answer(expected)
+            return answer({scene: [*lines, lines[0]] for scene, lines in expected.items()}, reason)
+        return answer(expected, reason)
 
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
         for _ in range(2):

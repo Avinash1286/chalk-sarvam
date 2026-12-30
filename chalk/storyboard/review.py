@@ -8,7 +8,7 @@ import httpx
 
 from ..languages import DEFAULT_LANGUAGE
 from ..models import apply_model, chat_endpoint
-from ..paid import exchange, freeze
+from ..paid import accepts_complete_length, exchange, freeze
 from ..run import RunError, _encode
 from ..sarvam import ReplyError, read_completion
 from . import planning, prompts, script_review
@@ -81,7 +81,11 @@ def _turn(client, key, jobs, root, stage, payload):
             raise RunError("Script review request changed. No additional request sent.")
     raw = exchange(turn, client=client, key=key, url=chat_endpoint(body["model"]), body=body)
     try:
-        submitted, usage = read_completion(raw, streaming=body.get("stream", False))
+        submitted, usage = read_completion(
+            raw,
+            streaming=body.get("stream", False),
+            allow_complete_length=accepts_complete_length(turn),
+        )
     except ReplyError as exc:
         # Only a completed exchange with an unusable creative answer is recoverable.
         # A refusal, transport failure, or damaged receipt must stop the run.

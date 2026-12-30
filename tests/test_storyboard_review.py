@@ -63,7 +63,7 @@ def lesson(orbit):
     return jobs, directions
 
 
-def _client(calls, *answers, model=MODEL):
+def _client(calls, *answers, model=MODEL, reason="stop"):
     def reply(request):
         if model in CEREBRAS_MODELS:
             assert str(request.url) == CEREBRAS_ENDPOINT
@@ -75,7 +75,7 @@ def _client(calls, *answers, model=MODEL):
         assert body["model"] == model
         content = json.dumps(answers[len(calls)])
         calls.append(body)
-        response = {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
+        response = {"choices": [{"finish_reason": reason, "message": {"content": content}}]}
         if body.get("stream"):
             response["choices"][0]["delta"] = {"content": content}
             return httpx.Response(200, content=f"data: {json.dumps(response)}\n\ndata: [DONE]\n\n")
@@ -128,8 +128,9 @@ def test_skip_low_risk_and_prevent_risk_downgrade(lesson, tmp_path):
 
 
 @pytest.mark.parametrize("different_visual", [False, True])
+@pytest.mark.parametrize("reason", ["stop", "length"])
 def test_shared_review_releases_only_unaffected_and_replays_both_turns(
-    lesson, tmp_path, different_visual
+    lesson, tmp_path, different_visual, reason
 ):
     jobs, directions = lesson
     original = deepcopy(directions)
@@ -137,7 +138,7 @@ def test_shared_review_releases_only_unaffected_and_replays_both_turns(
     if different_visual:
         fixed["beats"][1]["illustration"] = "The arc bends down toward Earth."
     calls = []
-    with _client(calls, _flag(), {"scenes": [fixed]}) as client:
+    with _client(calls, _flag(), {"scenes": [fixed]}, reason=reason) as client:
         for _ in range(2):
             review = check_script(client, KEY, jobs, directions, tmp_path)
             assert {i["scene_id"] for i in review["issues"]} == {"s02"}

@@ -376,7 +376,10 @@ def test_correction_exhaustion_never_commits_or_resubmits(tmp_path, orbit):
 
     def respond(wire):
         calls.append(json.loads(wire.content))
-        return plan_response(orbit, "length")
+        # End the answer inside its JSON while preserving the SSE framing.
+        choice = {"delta": {"content": json.dumps(orbit)[:-1]}, "finish_reason": "length"}
+        packet = json.dumps({"choices": [choice]})
+        return httpx.Response(200, text=f"data: {packet}\n\ndata: [DONE]\n\n")
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         with pytest.raises(RunError, match="correction unusable"):
@@ -385,6 +388,7 @@ def test_correction_exhaustion_never_commits_or_resubmits(tmp_path, orbit):
             submit(REQUEST, key=TEST_KEY, root=tmp_path, run_id="short", client=client)
     assert len(calls) == 2
     assert calls[0] != calls[1]
+    assert json.loads((tmp_path / "short/receipt.json").read_bytes())["status"] == "truncated"
     for name in ("plan.json", "directors.json"):
         assert not (tmp_path / "short" / name).exists()
 

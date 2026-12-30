@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from ..brief import SYNAPSE_RELEASE, diagram_guidance, neuron_pair, wrong_synapse_path
 from ..languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..models import apply_model, chat_endpoint
-from ..paid import exchange, freeze
+from ..paid import accepts_complete_length, exchange, freeze
 from ..pronunciation import spoken_notation
 from ..run import RunError, _encode
 from ..sarvam import ReplyError, read_completion
@@ -701,7 +701,9 @@ class _Turn:
 
     def _answer(self, raw, streaming, path, stage, payload, *, replay=False):
         try:
-            submitted, usage = read_completion(raw, streaming=streaming)
+            submitted, usage = read_completion(
+                raw, streaming=streaming, allow_complete_length=accepts_complete_length(path)
+            )
         except ReplyError as error:
             if not unusable_draft(error, raw, streaming=streaming):
                 raise RunError(f"Direction failed ({error}). No additional request sent.") from None

@@ -56,6 +56,7 @@ export async function checkChapterRetry(studio, session) {
     chapters: [],
   };
   let enabled = false;
+  let reads = 0;
   try {
     await page.route("**/v1/session", (route) =>
       route.fulfill({
@@ -94,6 +95,14 @@ export async function checkChapterRetry(studio, session) {
         case "/v1/paths/outline":
           return route.fulfill({ json: failedOutline });
         case "/v1/paths/parts":
+          // Simulate an already accepted outline and a lost status response.
+          assert.equal(req.method(), "GET");
+          reads++;
+          if (reads === 1)
+            return route.fulfill({
+              json: { ...path, status: "running", chapters: [] },
+            });
+          if (reads === 2) return route.fulfill({ status: 503 });
           return route.fulfill({ json: path });
         case "/v1/jobs":
           return route.fulfill({ json: { items: [old], cursor: null } });
@@ -117,6 +126,8 @@ export async function checkChapterRetry(studio, session) {
       await expectChapter(button, 2);
     }
     await visit();
+    assert.equal(reads, 3);
+    assert.equal(submissions.length, 0);
     assert(await button("Retry chapter").isDisabled());
     assert(await button("Open lesson").isEnabled());
     enabled = true;

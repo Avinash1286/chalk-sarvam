@@ -3,6 +3,8 @@ import { ArrowLeft, Loader2, Plus, Trash2 } from "lucide-react";
 import {
   ApiError,
   request,
+  transientRead,
+  watchProgress,
   detail,
   type Config,
   type JobRecord,
@@ -142,24 +144,24 @@ export function Paths({
     );
     if (!pending.length) return;
     const epoch = version.current;
-    let stale = false;
-    const timer = window.setTimeout(
-      async () => {
-        const updates = await Promise.all(
-          pending.map((p) =>
-            request<LearningPath>(url(p.id)).catch(() => null),
-          ),
+    return watchProgress(
+      selected && planning(items[0]) ? 1500 : 5000,
+      async (read, signal) => {
+        const updates = await Promise.allSettled(
+          pending.map((p) => read<LearningPath>(url(p.id))),
         );
-        if (stale || version.current !== epoch) return;
-        const fresh = new Map(
-          updates.flatMap((p) => (p ? [[p.id, p] as const] : [])),
-        );
+        if (signal.aborted || version.current !== epoch) return;
+        const fresh = new Map<string, LearningPath>();
+        for (const update of updates) {
+          if (update.status === "fulfilled")
+            fresh.set(update.value.id, update.value);
+          else if (!transientRead(update.reason)) throw update.reason;
+        }
+        if (!fresh.size && updates[0].status === "rejected")
+          throw updates[0].reason;
         if (selected) {
-          if (fresh.has(selected)) setCurrent(fresh.get(selected));
-          else
-            setError(
-              "Couldn’t update this path. Refresh to see the latest changes.",
-            );
+          if (!fresh.has(selected)) throw new Error("Unexpected path.");
+          setCurrent(fresh.get(selected));
         } else {
           setList(
             (old) =>
@@ -168,15 +170,15 @@ export function Paths({
                 items: old.items.map((p) => fresh.get(p.id) ?? p),
               },
           );
-          if (!fresh.size) setError("Couldn’t refresh your paths.");
         }
       },
-      selected && planning(items[0]) ? 1500 : 5000,
+      () =>
+        setError(
+          selected
+            ? "Couldn’t update this path. Refresh to see the latest changes."
+            : "Couldn’t refresh your paths.",
+        ),
     );
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
   }, [creating, busy, error, selected, current, list]);
 
   function action(run: () => Promise<void>) {
