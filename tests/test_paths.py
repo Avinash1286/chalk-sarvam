@@ -66,7 +66,17 @@ async def test_path_worker_hands_off_one_explicit_chapter_to_the_existing_planne
     assert completed["receipt"]["status"] == "complete"
     assert completed["receipt"]["total_tokens"] == 95
     assert completed["id"] == "one" and completed["lease"] == "lease"
-    assert "endpoint" not in completed["receipt"]
+    # Convex rejects extra local transport/parser fields even on a successful turn.
+    assert set(completed["receipt"]) <= {
+        "status",
+        "request_sha256",
+        "response_sha256",
+        "elapsed_ms",
+        "http_status",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+    }
     assert S_KEY not in json.dumps(completed)
     row = {**REQUEST, "status": "ready", **completed["result"]}
     assert len(row["chapters"]) == 3
@@ -128,6 +138,8 @@ def test_no_blind_retry_after_invalid_response_or_ambiguous_charge(mode):
     assert "result" not in result
     status = {"timeout": "unknown", "rejected": "rejected"}.get(mode, "complete")
     assert result["receipt"]["status"] == status
+    assert "failure" not in result["receipt"]
+    assert "allow_complete_length" not in result["receipt"]
 
 
 @pytest.mark.anyio

@@ -198,9 +198,17 @@ def process_path(service, claim, key, *, transport=None):
                 record = folder / "receipt.json"
                 if record.exists():
                     receipt = json.loads(record.read_bytes())
-                    receipt.pop("endpoint", None)
-                    finish["receipt"] = receipt
-            outline, metadata = read_completion(raw, streaming=False)
+                    # Only forward fields declared in the Convex pathReceipt.
+                    # Local replay flags and transport diagnostics stay on the worker.
+                    fields = (
+                        "status",
+                        "request_sha256",
+                        "response_sha256",
+                        "elapsed_ms",
+                        "http_status",
+                    )
+                    finish["receipt"] = {k: receipt[k] for k in fields if k in receipt}
+            outline, metadata = read_completion(raw, streaming=False, allow_complete_length=True)
             usage = metadata.get("usage")
             if isinstance(usage, dict):
                 for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
