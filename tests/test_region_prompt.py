@@ -138,3 +138,13 @@ def test_submerged_viewer_does_not_inherit_above_water_guidance(tmp_path):
     )
     _, prompt = adapter.freeze_direction(*lesson, tmp_path)
     assert "flatter in air" not in prompt
+
+
+def test_opening_observation_does_not_add_a_ray_from_an_exclusion(tmp_path):
+    lesson = _lesson()
+    design = lesson[2]
+    design["composition"] = "Submerged tip below the water surface. Eye above."
+    design["graphics"][0]["description"] = "A blue straw. No rays, no eye."
+    design["graphics"][1]["description"] = "Eye facing the straw. No light rays or lines."
+    _, prompt = adapter.freeze_direction(*lesson, tmp_path)
+    assert "flatter in air" not in prompt

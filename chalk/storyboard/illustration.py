@@ -200,8 +200,10 @@ def _surface_ray(design: dict) -> str:
             if part
         ]
     ).casefold()
+    # Opening views often explicitly withhold the path until the next scene.
+    visible = re.sub(r"\b(?:no|without|omit|hide|exclude) (?:\w+ ){0,3}(?:ray|beam)s?\b", "", art)
     if (
-        re.search(r"\b(?:ray|beam)s?\b", art)
+        re.search(r"\b(?:ray|beam)s?\b", visible)
         and re.search(r"\b(?:submerged|underwater|below the water)\b", art)
         and re.search(r"\b(?:waterline|water[ -]surface|surface of the water)\b", art)
         and re.search(r"\b(?:eye|viewer|observer)\b", art)
