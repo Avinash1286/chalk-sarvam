@@ -8,7 +8,7 @@ from ..pruna import MAX_JSON, SIZE, _object, _read
 from ..run import RunError, _encode
 from . import planning, projection
 from .core import PlanError, anchor_token_span, phrase_matches, script_tokens, utterances
-from .illustration import ILLUSTRATION_VERSION
+from .illustration import ILLUSTRATION_VERSION, align_surface_details
 
 
 def _opening_subject(scene: dict, design: dict) -> None:
@@ -203,6 +203,8 @@ def freeze_direction(
         scene["illustration_version"] = version
     size = f"{SIZE[0]}x{SIZE[1]}"
     design = planning.auto_repair_design(design, scene)
+    if version >= 11:
+        align_surface_details(design)
     design = planning.check_image_budget(design, scene, size, quality, final_layout=True)
     if version:
         _opening_subject(scene, design)

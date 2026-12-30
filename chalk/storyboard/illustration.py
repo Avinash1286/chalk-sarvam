@@ -4,7 +4,7 @@ import re
 
 from ..brief import neuron_pair
 
-ILLUSTRATION_VERSION = 10
+ILLUSTRATION_VERSION = 11
 
 _PHYSICAL = (
     "Draw a textbook plate in marker. Preserve natural proportions, characteristic contours, "
@@ -185,6 +185,62 @@ def _nerve_cell(art: str, scene: dict) -> list[str]:
     return rules
 
 
+def _surface_ray(design: dict) -> str:
+    """Recognize a plane water-to-air view from this board's English drawing evidence."""
+    art = " ".join(
+        [design["composition"], design.get("visual_hierarchy", "")]
+        + [
+            part
+            for graphic in design["graphics"]
+            for part in (
+                graphic["description"],
+                graphic.get("arrow_route", ""),
+                *graphic.get("internal_details", []),
+            )
+            if part
+        ]
+    ).casefold()
+    if (
+        re.search(r"\b(?:ray|beam)s?\b", art)
+        and re.search(r"\b(?:submerged|underwater|below the water)\b", art)
+        and re.search(r"\b(?:waterline|water[ -]surface|surface of the water)\b", art)
+        and re.search(r"\b(?:eye|viewer|observer)\b", art)
+        and re.search(r"\b(?:above|air|shallower|flatter)\b", art)
+        and not re.search(
+            r"\b(?:reflec\w*|mirror|curved surface|prism|laser|ripples?|diver)\b", art
+        )
+        and not re.search(
+            r"\b(?:underwater|submerged) (?:eye|observer|viewer)\b|"
+            r"\b(?:eye|viewer|observer) (?:is )?(?:underwater|submerged|below|under |in the water)",
+            art,
+        )
+    ):
+        return art
+    return ""
+
+
+def align_surface_details(design: dict) -> None:
+    """Repair a mirrored outgoing leg in an inset without moving its source or labels."""
+    if not _surface_ray(design):
+        return
+    # A ray entering from lower left cannot emerge at upper left through a
+    # horizontal plane interface. The same holds with left and right swapped.
+    for graphic in design["graphics"]:
+        description = graphic["description"]
+        if not re.search(r"\bhorizontal\b", description, re.I):
+            continue
+        ray = re.search(
+            r"\b(?:ray|beam) (?:arrives |enters |rises |comes )?from (?:the )?lower[ -]"
+            r"(left|right)\b[^.]*?\b(?:leaves|emerges|continues|exits)\b"
+            r"[^.]*?\bupper[ -](\1)\b",
+            description,
+            re.I,
+        )
+        if ray:
+            side = "right" if ray[1].lower() == "left" else "left"
+            graphic["description"] = description[: ray.start(2)] + side + description[ray.end(2) :]
+
+
 def illustration_direction(scene: dict, design: dict) -> str:
     """Use internal English art descriptions also for lessons narrated in other languages."""
     art = " ".join(
@@ -230,6 +286,22 @@ def illustration_direction(scene: dict, design: dict) -> str:
             _PHYSICAL
             + " Trace the conductor through the actual contacts. Preserve every specified break. No bypass wire."
         ) + extra
+    if scene.get("illustration_version", ILLUSTRATION_VERSION) >= 11 and (
+        surface := _surface_ray(design)
+    ):
+        path = (
+            " Trace the actual light in joined straight segments. Start exactly at the "
+            "submerged point, well below the waterline. At the surface continue toward "
+            "the eye, flatter in air, keeping the same horizontal direction in every view. "
+            "Keep any enlargement oriented like the full diagram."
+        )
+        if re.search(r"\b(?:apparent|phantom|virtual|backward\w*|back[- ]?trac\w*)\b", surface):
+            path += (
+                " Extend the air segment straight backward from that crossing into the water "
+                "as a dashed line without an arrow. Mark the apparent point on it BELOW the "
+                "waterline and above the real point. Keep the real object solid and intact."
+            )
+        return _PHYSICAL + path + extra
     if re.search(r"\b(?:light rays?|incident ray|refracted ray|reflected ray)\b", art):
         return (
             _PHYSICAL

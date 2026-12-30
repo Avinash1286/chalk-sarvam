@@ -99,3 +99,42 @@ def test_preserve_named_terminal_and_legacy_prompt(tmp_path, monkeypatch):
     _, current = adapter.freeze_direction(*_lesson(), tmp_path / "latest")
     assert old == resumed and "text placements" not in old
     assert "text placements" in current and "never inherits its caption" in current
+
+
+@pytest.mark.parametrize(("entry", "exit_side"), [("left", "right"), ("right", "left")])
+def test_refracted_ray_inset_keeps_direction_and_frozen_inputs(
+    tmp_path, monkeypatch, entry, exit_side
+):
+    lesson = _lesson()
+    design = lesson[2]
+    design["composition"] = (
+        f"Light travels from a submerged coin through a horizontal water surface "
+        f"to an eye above at upper {exit_side}. Show the apparent point."
+    )
+    graphic = design["graphics"][0]
+    graphic["description"] = (
+        f"Horizontal water surface. A gold ray arrives from the lower {entry}, "
+        f"touches the surface, then leaves toward the upper {entry} at a shallower slope."
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "ILLUSTRATION_VERSION", 10)
+        _, old = adapter.freeze_direction(*lesson, tmp_path / "old")
+    _, current = adapter.freeze_direction(*lesson, tmp_path / "new")
+    _, replay = adapter.freeze_direction(*lesson, tmp_path / "old")
+    assert old == replay and f"leaves toward the upper {entry}" in replay
+    assert f"leaves toward the upper {exit_side}" in current
+    assert "apparent point on it BELOW the waterline" in current
+    assert "apparent point on it BELOW the waterline" not in old
+    design["composition"] += " Also include a reflected ray."
+    _, reflection = adapter.freeze_direction(*lesson, tmp_path / "reflected")
+    assert f"leaves toward the upper {entry}" in reflection
+    assert "apparent point on it BELOW the waterline" not in reflection
+
+
+def test_submerged_viewer_does_not_inherit_above_water_guidance(tmp_path):
+    lesson = _lesson()
+    lesson[2]["composition"] = (
+        "An incident ray from above crosses the water surface to a submerged observer."
+    )
+    _, prompt = adapter.freeze_direction(*lesson, tmp_path)
+    assert "flatter in air" not in prompt
