@@ -85,13 +85,30 @@ export async function checkModels(studio, config) {
     const menu = page.getByRole("listbox", { name: "Explainer model options" });
     await menu.waitFor();
     assert.equal(await menu.getByRole("option").count(), config.models.length);
+    const rows = menu.getByRole("option");
+    assert.equal(
+      await rows.nth(0).getAttribute("data-option-value"),
+      "deepseekv4.1-flash-1017-interactive",
+    );
+    assert.equal(
+      await rows.nth(1).getAttribute("data-option-value"),
+      "qwen38-27b",
+    );
+    assert.equal(await menu.getByText("Reliable", { exact: true }).count(), 2);
+    assert.equal(
+      await menu.getByText("May be less reliable", { exact: true }).count(),
+      2,
+    );
+    assert.match(await rows.nth(2).innerText(), /Cerebras · Default/);
     await picker.press("Enter");
     assert.equal(await picker.innerText(), "Inkling 2 Small · Cerebras");
     assert.equal(await page.locator("#notes-recipient").count(), 0);
     await picker.press("End");
     await menu.waitFor();
-    const last = menu.getByRole("option", { name: /Qwen 3.8 27B Cerebras/ });
-    assert.equal(await last.getAttribute("data-option-value"), "qwen-3.8-27b");
+    assert.equal(
+      await rows.last().getAttribute("data-option-value"),
+      "glm5.3-flash",
+    );
     await page.waitForFunction(() => {
       const active = document.querySelector(
         '[role="combobox"][aria-expanded="true"]',
@@ -99,7 +116,7 @@ export async function checkModels(studio, config) {
       const item = document.getElementById(
         active?.getAttribute("aria-activedescendant") ?? "",
       );
-      if (!item || item.dataset.optionValue !== "qwen-3.8-27b") return false;
+      if (!item || item.dataset.optionValue !== "glm5.3-flash") return false;
       const row = item.getBoundingClientRect();
       const box = item.closest('[role="listbox"]').getBoundingClientRect();
       return row.top >= box.top && row.bottom <= box.bottom;
@@ -116,6 +133,9 @@ export async function checkModels(studio, config) {
       }),
     );
     await picker.press("Enter");
+    assert.equal(await picker.innerText(), "GLM 5.3 Flash");
+    await picker.click();
+    await menu.getByRole("option", { name: /Qwen 3.8 27B Cerebras/ }).click();
     assert.equal(await picker.innerText(), cerebrasChoice);
     await saveAndReturn(page);
     assert.equal(await question.inputValue(), "How does sound travel?");

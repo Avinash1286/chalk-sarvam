@@ -207,6 +207,26 @@
   font-size: 10px;
   line-height: 1.45;
 }
+.az-model-option small:has(.wb-option-tag) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.wb-option-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.wb-option-tag.positive {
+  background: #def7ec;
+  color: #056043;
+}
+.wb-option-tag.caution {
+  background: #fff2d9;
+  color: #884507;
+}
 .wb-pill {
   display: inline-flex;
   align-items: center;

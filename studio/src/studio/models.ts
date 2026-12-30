@@ -9,6 +9,33 @@ export function providerLabel(model: Model) {
   return model.provider === "cerebras" ? "Cerebras" : "Sarvam Token Factory";
 }
 
+// This ranking is for lesson authoring only. Match provider IDs so the two
+// Qwen deployments never inherit each other's labels or saved selections.
+const preferredSarvam = ["deepseekv4.1-flash-1017-interactive", "qwen38-27b"];
+
+export function explainerOptions(models: Model[], defaultModel: string) {
+  function rank(model: Model) {
+    if (model.provider === "cerebras") return preferredSarvam.length;
+    const index = preferredSarvam.indexOf(model.id);
+    return index === -1 ? preferredSarvam.length + 1 : index;
+  }
+  return [...models]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((entry) => ({
+      value: entry.id,
+      label: entry.name,
+      selectedLabel: modelLabel(models, entry.id),
+      description:
+        providerLabel(entry) + (entry.id === defaultModel ? " · Default" : ""),
+      badge:
+        entry.provider === "cerebras"
+          ? undefined
+          : preferredSarvam.includes(entry.id)
+            ? { label: "Reliable", tone: "positive" as const }
+            : { label: "May be less reliable", tone: "caution" as const },
+    }));
+}
+
 // Lessons and pending requests saved before the picker used this exact model.
 // A future deployment changing its default must not relabel them.
 export const legacyModel = "sarvam-105b";

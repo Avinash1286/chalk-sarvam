@@ -2,11 +2,56 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  explainerOptions,
   initialModel,
   legacyModel,
   modelLabel,
   providerLabel,
 } from "../src/studio/models.ts";
+
+test("rank Sarvam lesson choices without losing IDs, defaults or saved preferences", () => {
+  const models = [
+    { id: "glm5.3", name: "GLM 5.3", provider: "sarvam" },
+    { id: "qwen38-27b", name: "Qwen 3.8 27B", provider: "sarvam" },
+    { id: "inkling-2-small", name: "Inkling 2 Small", provider: "cerebras" },
+    { id: "deepseekv4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017" },
+    { id: "qwen-3.8-27b", name: "Qwen 3.8 27B", provider: "cerebras" },
+    {
+      id: "deepseekv4.1-flash-1017-interactive",
+      name: "Interactive",
+      provider: "sarvam",
+    },
+  ];
+  const default_model = "inkling-2-small";
+  const options = explainerOptions(Object.freeze(models), default_model);
+  assert.deepEqual(
+    options.map((item) => item.value),
+    [
+      "deepseekv4.1-flash-1017-interactive",
+      "qwen38-27b",
+      "inkling-2-small",
+      "qwen-3.8-27b",
+      "glm5.3",
+      "deepseekv4.1-flash-1017",
+    ],
+  );
+  assert.deepEqual(
+    options.map((item) => item.badge?.label),
+    [
+      "Reliable",
+      "Reliable",
+      undefined,
+      undefined,
+      "May be less reliable",
+      "May be less reliable",
+    ],
+  );
+  assert.equal(options[2].description, "Cerebras · Default");
+  assert.equal(options[1].selectedLabel, "Qwen 3.8 27B · Sarvam");
+  assert.equal(options[3].selectedLabel, "Qwen 3.8 27B · Cerebras");
+  assert.equal(initialModel({ models, default_model }, "glm5.3"), "glm5.3");
+  assert.deepEqual(explainerOptions([], default_model), []);
+});
 
 const config = {
   models: [

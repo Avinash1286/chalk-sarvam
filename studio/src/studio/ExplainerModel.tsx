@@ -1,5 +1,5 @@
 import type { Config } from "./api";
-import { modelLabel, providerLabel } from "./models";
+import { explainerOptions } from "./models";
 import { SelectMenu } from "./SelectMenu";
 
 export function ExplainerModel({
@@ -16,16 +16,9 @@ export function ExplainerModel({
   return (
     <SelectMenu
       label="Explainer model"
-      menuHeading={[...new Set(config.models.map(providerLabel))].join(" · ")}
+      menuHeading={`${config.models.length} ${config.models.length === 1 ? "model" : "models"} · Based on Chalk AI lesson tests`}
       value={model}
-      options={config.models.map((entry) => ({
-        value: entry.id,
-        label: entry.name,
-        selectedLabel: modelLabel(config.models, entry.id),
-        description:
-          providerLabel(entry) +
-          (entry.id === config.default_model ? " · Default" : ""),
-      }))}
+      options={explainerOptions(config.models, config.default_model)}
       onChange={onChange}
       disabled={disabled || !config.models.length}
     />

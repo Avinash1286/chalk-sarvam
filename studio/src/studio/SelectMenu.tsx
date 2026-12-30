@@ -8,6 +8,7 @@ export interface SelectOption {
   label: string;
   selectedLabel?: string;
   description?: string;
+  badge?: { label: string; tone: "positive" | "caution" };
   lang?: string;
 }
 interface Props {
@@ -36,7 +37,7 @@ export function SelectMenu({
   const reveal = useRef(false);
   const Icon = pill?.icon;
   const isPill = !!pill;
-  const menuWidth = pill?.width ?? 280;
+  const menuWidth = pill?.width ?? (menuHeading ? 360 : 280);
   const heightLimit = pill ? 480 : 320;
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -308,7 +309,14 @@ export function SelectMenu({
                 <span>
                   <strong>{option.label}</strong>
                   {option.description && (
-                    <small lang={option.lang}>{option.description}</small>
+                    <small lang={option.lang}>
+                      {option.description}
+                      {option.badge && (
+                        <span className={"wb-option-tag " + option.badge.tone}>
+                          {option.badge.label}
+                        </span>
+                      )}
+                    </small>
                   )}
                 </span>
                 <span aria-hidden="true">
